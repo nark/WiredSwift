@@ -331,12 +331,6 @@ struct FilesTabView: View {
                             model.chooseFilesDirectory()
                         }
                     }
-
-                    if model.filesDirectory.hasPrefix("/Users/") {
-                        Label(L("files.daemon_userpath_warning"), systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                            .font(.footnote)
-                    }
                 }
 
                 Section(L("files.index.section")) {
