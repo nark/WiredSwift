@@ -810,7 +810,10 @@ extension ServerController {
             account.comment = comment
         }
         var passwordChanged = false
-        if let password = message.string(forField: "wired.account.password"), !password.isEmpty {
+        // Clients send back the stored hash when the password was left untouched. It must not be
+        // hashed again: a legacy SHA-1 hash would be mistaken for a new plaintext password.
+        if let password = message.string(forField: "wired.account.password"), !password.isEmpty,
+           password.lowercased() != account.password?.lowercased() {
             let result = normalizedPasswordForStorage(password)
             if result.hash != account.password {
                 account.password = result.hash
