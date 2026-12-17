@@ -39,7 +39,18 @@ public class Client {
     public var userID: UInt32
     public var user: User?
     public var socket: P7Socket
-    public var transfer: Transfer?
+    public private(set) var transfer: Transfer?
+    /// Messages are sent from here, in order, so that a client that reads slowly or not at all
+    /// only delays itself.
+    private let outbox = DispatchQueue(label: "fr.read-write.wired3.client-outbox")
+    private let pendingLock = NSCondition()
+    private var pendingMessages = 0
+    private static let maxPendingMessages = 5000
+    private static let replyBacklog = 500
+    /// Set when the connection cannot be used any more, for example after an interrupted transfer.
+    var mustClose = false
+    /// Thread serving this connection.
+    var servingThread: Foundation.Thread?
     public var isSubscribedToAccounts: Bool = false
     public var isSubscribedToBoards: Bool = false
     public var isSubscribedToEvents: Bool = false
@@ -67,5 +78,62 @@ public class Client {
     public init(userID: UInt32, socket: P7Socket) {
         self.userID = userID
         self.socket = socket
+    }
+
+    // MARK: - Sending
+
+    /// Queues `message`. Returns `false` if the client is gone or busy with a transfer.
+    func send(_ message: P7Message) -> Bool {
+        guard transfer == nil, !mustClose, socket.connected else { return false }
+
+        pendingLock.lock()
+        if Foundation.Thread.current === servingThread {
+            // Long replies wait for the client instead of piling up in memory.
+            while pendingMessages >= Self.replyBacklog { pendingLock.wait() }
+        } else if pendingMessages >= Self.maxPendingMessages {
+            pendingLock.unlock()
+            Logger.warning("Client \(userID) does not read its messages, disconnecting")
+            mustClose = true
+            socket.abort()
+            return false
+        }
+        pendingMessages += 1
+        pendingLock.unlock()
+
+        outbox.async { [self] in
+            _ = write(message)
+            pendingLock.lock()
+            pendingMessages -= 1
+            pendingLock.broadcast()
+            pendingLock.unlock()
+        }
+        return true
+    }
+
+    /// Sends `message` after the queued ones and returns whether it was written.
+    func sendAndWait(_ message: P7Message) -> Bool {
+        outbox.sync { write(message) }
+    }
+
+    /// Waits for queued messages to leave, at most `timeout` seconds.
+    func flush(timeout: TimeInterval) {
+        let done = DispatchSemaphore(value: 0)
+        outbox.async { done.signal() }
+        _ = done.wait(timeout: .now() + timeout)
+    }
+
+    /// Starts or ends a transfer. Earlier messages are sent first; none is sent during a
+    /// transfer, where it would end up in the middle of the file.
+    func setTransfer(_ transfer: Transfer?) {
+        outbox.sync { self.transfer = transfer }
+    }
+
+    private func write(_ message: P7Message) -> Bool {
+        guard transfer == nil, socket.connected else { return false }
+        // Sending a log entry must not itself produce entries to send.
+        let isLogEntry = message.name == "wired.log.message"
+        if isLogEntry { Foundation.Thread.current.threadDictionary[LogsController.sendingKey] = true }
+        defer { if isLogEntry { Foundation.Thread.current.threadDictionary.removeObject(forKey: LogsController.sendingKey) } }
+        return socket.write(message)
     }
 }

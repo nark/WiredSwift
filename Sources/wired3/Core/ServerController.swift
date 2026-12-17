@@ -580,11 +580,7 @@ public class ServerController: ServerDelegate {
 
     @discardableResult
     public func send(message: P7Message, client: Client) -> Bool {
-        if client.transfer == nil {
-            return client.socket.write(message) ?? false
-        }
-
-        return false
+        client.send(message)
     }
 
     public func reply(client: Client, reply: P7Message, message: P7Message) {
@@ -1003,10 +999,17 @@ public class ServerController: ServerDelegate {
 
             pendingConnectionLock.withLock { pendingConnectionCount += 1 }
 
-            DispatchQueue.global(qos: .default).async {
-                defer {
+            // One thread per connection: shared queues only run 64 blocking tasks at a time, after
+            // which neither new connections nor anything else in the server would be served.
+            let thread = Foundation.Thread {
+                // Counted as pending until it is registered or refused, never in both totals.
+                var isPending = true
+                func endPending() {
+                    guard isPending else { return }
+                    isPending = false
                     self.pendingConnectionLock.withLock { self.pendingConnectionCount -= 1 }
                 }
+                defer { endPending() }
 
                 let p7Socket = P7Socket(socket: socket, spec: self.spec)
 
@@ -1017,6 +1020,7 @@ public class ServerController: ServerDelegate {
 
                 let userID = App.usersController.nextUserID()
                 let client = Client(userID: userID, socket: p7Socket)
+                client.servingThread = Foundation.Thread.current
 
                 do {
                     try p7Socket.accept(
@@ -1028,6 +1032,7 @@ public class ServerController: ServerDelegate {
                     Logger.info("Connect from \(p7Socket.remoteAddress ?? "unknown")")
 
                     App.clientsController.addClient(client: client)
+                    endPending()
 
                     client.state = .CONNECTED
 
@@ -1037,6 +1042,9 @@ public class ServerController: ServerDelegate {
                     p7Socket.disconnect()
                 }
             }
+            thread.name = "wired3.client"
+            thread.stackSize = 1 << 20
+            thread.start()
 
         } catch let error {
             if !self.isRunning {
@@ -1051,35 +1059,23 @@ public class ServerController: ServerDelegate {
     }
 
     private func clientLoop(_ client: Client) {
-        while self.isRunning {
-            if client.socket.connected == false {
-                client.state = .DISCONNECTED
-
-                for delegate in delegates {
-                    delegate.clientDisconnected(client: client)
-                }
-                break
-            }
-
-            if !client.socket.isInteractive() {
-                break
-            }
-
+        while self.isRunning && client.socket.connected {
             Logger.debug("ClientLoop \(client.userID) before readMessage() interactive: \(client.socket.isInteractive())")
 
-            do {
-                let message = try client.socket.readMessage()
+            guard let message = try? client.socket.readMessage() else { break }
 
-                for delegate in delegates {
-                    delegate.receiveMessage(client: client, message: message)
-                }
-            } catch {
-                for delegate in delegates {
-                    delegate.clientDisconnected(client: client)
-                }
-
-                break
+            for delegate in delegates {
+                delegate.receiveMessage(client: client, message: message)
             }
+
+            if client.mustClose { break }
+        }
+
+        guard self.isRunning else { return }
+
+        // Whatever ended the loop, the connection must be released and no longer counted.
+        for delegate in delegates {
+            delegate.clientDisconnected(client: client)
         }
     }
 }

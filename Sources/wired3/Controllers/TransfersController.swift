@@ -8,7 +8,6 @@
 
 import Foundation
 import WiredSwift
-import Queuer
 #if os(Linux)
 import Glibc
 #else
@@ -27,7 +26,6 @@ public class TransfersController {
     var usersUploadTransfers: [String: [Transfer]] = [:]
 
     let transfersLock = Lock()
-    let queue = Queuer(name: "WiredTransfersQueue", maxConcurrentOperationCount: 10, qualityOfService: .default)
 
     // MARK: - Queueing (Wired 2/3 style)
     //
@@ -35,9 +33,8 @@ public class TransfersController {
     // with fairness between users (round-robin) while respecting global and per-user
     // concurrency limits separately for downloads and uploads.
     //
-    // We keep the existing `Queuer` usage (so we don't break scheduling semantics), but add
-    // a lightweight queue-position layer on top. By default, limits are *disabled*, meaning
-    // behaviour is identical to the previous implementation (no queue messages, immediate start).
+    // Each transfer runs on the thread of its connection. By default, limits are *disabled*:
+    // no queue messages, immediate start.
     // Configure limits externally if/when needed.
     public var totalDownloadLimit: Int?
     public var totalUploadLimit: Int?
@@ -66,11 +63,7 @@ public class TransfersController {
     private var userActiveDownloads: [String: Int] = [:]
     private var userActiveUploads: [String: Int] = [:]
     private let uploadPathStateLock = NSLock()
-    private var activeUploadTargets: Set<String> = []
-
-    private enum MessageReadTimeout: Error {
-        case timeout
-    }
+    private var activeUploadTargets: [String: Transfer] = [:]
 
     private func effectiveLimit(_ value: Int?) -> Int? {
         guard let value else { return nil }
@@ -100,7 +93,7 @@ public class TransfersController {
                 self.usersUploadTransfers   = dictionary
             }
 
-            // Register queue entry (independent of Queuer scheduling).
+            // Register queue entry.
             self.registerQueueEntry(for: transfer, user: user)
         }
 
@@ -193,45 +186,6 @@ public class TransfersController {
 
         queueRecalcDispatchQueue.async { [weak self] in
             self?.drainQueueRecomputes()
-        }
-    }
-
-    private func readMessageWithTimeout(socket: P7Socket, timeout: TimeInterval) throws -> P7Message {
-        let semaphore = DispatchSemaphore(value: 0)
-        let resultLock = NSLock()
-        var result: Result<P7Message, Error>?
-
-        DispatchQueue.global(qos: .userInitiated).async {
-            let localResult: Result<P7Message, Error>
-            do {
-                localResult = .success(try socket.readMessage())
-            } catch {
-                localResult = .failure(error)
-            }
-
-            resultLock.lock()
-            result = localResult
-            resultLock.unlock()
-            semaphore.signal()
-        }
-
-        if semaphore.wait(timeout: .now() + timeout) == .timedOut {
-            throw MessageReadTimeout.timeout
-        }
-
-        resultLock.lock()
-        let resolvedResult = result
-        resultLock.unlock()
-
-        guard let resolvedResult else {
-            throw MessageReadTimeout.timeout
-        }
-
-        switch resolvedResult {
-        case .success(let message):
-            return message
-        case .failure(let error):
-            throw error
         }
     }
 
@@ -362,25 +316,20 @@ public class TransfersController {
 
         self.add(transfer: transfer, user: client.user!)
 
-        let runLock = Semaphore()
-        let synchronousOperation = ConcurrentOperation { _ in
-            if self.wait(untilReady: transfer, client: client, message: message) {
-                transfer.state = .running
+        // Runs on the thread of this connection, so a slow client does not take another one's turn.
+        if self.wait(untilReady: transfer, client: client, message: message) {
+            transfer.state = .running
 
-                if transfer.type == .download {
-                    result = self.runDownload(transfer: transfer, client: client, message: message)
-                } else {
-                    result = self.runUpload(transfer: transfer, client: client, message: message)
-                }
+            if transfer.type == .download {
+                result = self.runDownload(transfer: transfer, client: client, message: message)
+            } else {
+                result = self.runUpload(transfer: transfer, client: client, message: message)
             }
-
-            runLock.continue()
         }
 
-        self.queue.addOperation(synchronousOperation)
-        runLock.wait()
-
         self.remove(transfer: transfer, user: client.user!)
+        try? transfer.dataFd?.close()
+        releaseUploadTarget(of: transfer)
 
         return result
     }
@@ -431,20 +380,26 @@ public class TransfersController {
         var virtualPath = path
         var targetRealPath = filesController.resolvedVirtualPathByResolvingParent(for: virtualPath).resolvedRealPath
         let isSyncUpload = filesController.isWithinSyncTree(virtualPath: virtualPath)
-        var isDirectory: ObjCBool = false
-        let targetExists = FileManager.default.fileExists(atPath: targetRealPath, isDirectory: &isDirectory)
 
-        if !isSyncUpload && targetExists {
+        func targetIsTaken() -> Bool {
+            var isDirectory: ObjCBool = false
+            let exists = FileManager.default.fileExists(atPath: targetRealPath, isDirectory: &isDirectory)
+            return exists && (!isSyncUpload || isDirectory.boolValue)
+        }
+
+        if targetIsTaken() {
             App.serverController.replyError(client: client, error: "wired.error.file_exists", message: message)
             return nil
         }
 
-        if isSyncUpload && targetExists && isDirectory.boolValue {
-            App.serverController.replyError(client: client, error: "wired.error.file_exists", message: message)
-            return nil
-        }
-
-        if !reserveUploadTarget(targetRealPath) {
+        if reserveUploadTarget(targetRealPath, for: transfer, waitingForOwnUpload: true) {
+            // The previous upload may have completed while waiting for its end.
+            if targetIsTaken() {
+                releaseUploadTarget(targetRealPath)
+                App.serverController.replyError(client: client, error: "wired.error.file_exists", message: message)
+                return nil
+            }
+        } else {
             if !isSyncUpload {
                 App.serverController.replyError(client: client, error: "wired.error.file_exists", message: message)
                 return nil
@@ -456,7 +411,7 @@ public class TransfersController {
             var conflictIsDirectory: ObjCBool = false
             if FileManager.default.fileExists(atPath: targetRealPath, isDirectory: &conflictIsDirectory) ||
                 conflictIsDirectory.boolValue ||
-                !reserveUploadTarget(targetRealPath) {
+                !reserveUploadTarget(targetRealPath, for: transfer) {
                 App.serverController.replyError(client: client, error: "wired.error.file_exists", message: message)
                 return nil
             }
@@ -482,8 +437,8 @@ public class TransfersController {
             return nil
         }
 
-        // A partial file larger than the announced size belongs to another version: start over.
-        if dataOffset > dataSize {
+        // Resuming a partial file of another version would mix both: start over.
+        if dataOffset > 0, !PartialUpload.matches(size: dataSize, fileDescriptor: fd) || dataOffset > dataSize {
             guard ftruncate(fd, 0) == 0 else {
                 Logger.error("Could not reset partial upload \(realPath)")
                 close(fd)
@@ -494,8 +449,13 @@ public class TransfersController {
             dataOffset = 0
         }
 
+        if dataOffset == 0 {
+            PartialUpload.remember(size: dataSize, fileDescriptor: fd)
+        }
+
         if lseek(fd, off_t(dataOffset), SEEK_SET) < 0 {
             Logger.error("Could not seek to \(dataOffset) in upload \(realPath)")
+            close(fd)
             App.serverController.replyError(client: client, error: "wired.error.file_not_found", message: message)
             releaseUploadTarget(targetRealPath)
             return nil
@@ -603,29 +563,17 @@ public class TransfersController {
             return false
         }
 
-        do {
-            try client.socket.set(interactive: false)
-        } catch let error {
-            return false
-        }
+        try? client.socket.set(interactive: false)
 
         let result = self.download(transfer: transfer)
 
-        do {
-            try client.socket.set(interactive: true)
-        } catch let error {
-            return false
-        }
+        // Fails when the client already left, which does not change the result.
+        try? client.socket.set(interactive: true)
 
         return result
     }
 
     private func runUpload(transfer: Transfer, client: Client, message: P7Message) -> Bool {
-        let finalTargetPath = transfer.realDataPath.stringByDeletingPathExtension
-        defer {
-            releaseUploadTarget(finalTargetPath)
-        }
-
         let reply = P7Message(withName: "wired.transfer.upload_ready", spec: message.spec)
         reply.addParameter(field: "wired.file.path", value: transfer.path)
         reply.addParameter(field: "wired.transfer.data_offset", value: transfer.dataOffset)
@@ -644,10 +592,7 @@ public class TransfersController {
         while true {
             let incoming: P7Message
             do {
-                incoming = try readMessageWithTimeout(socket: transfer.client.socket, timeout: WiredTransferTimeout)
-            } catch MessageReadTimeout.timeout {
-                Logger.error("Timed out waiting for upload message from \(client.user!.username!) for \(transfer.path)")
-                return false
+                incoming = try transfer.client.socket.readMessage(timeout: WiredTransferTimeout, enforceDeadline: true)
             } catch {
                 Logger.error("Could not read message from \(client.user!.username!) while waiting for upload \(transfer.path): \(error)")
                 return false
@@ -692,24 +637,31 @@ public class TransfersController {
         transfer.remainingDataSize = remainingDataSize
         transfer.remainingRsrcSize = remainingRsrcSize
 
-        do {
-            try client.socket.set(interactive: false)
-        } catch {
-            return false
-        }
+        // Fails when the client already left; what it sent before leaving is still to be read.
+        try? client.socket.set(interactive: false)
 
         let result = self.upload(transfer: transfer)
 
-        do {
-            try client.socket.set(interactive: true)
-        } catch {
-            return false
-        }
+        // Fails when the client already left, which is usual once everything is sent.
+        try? client.socket.set(interactive: true)
+
+        guard result else { return false }
 
         if transfer.transferred == (transfer.dataSize + transfer.rsrcSize) {
             let url = URL(fileURLWithPath: transfer.realDataPath.stringByDeletingPathExtension)
 
             do {
+                // Some disks only report a failed write here.
+                try transfer.dataFd.synchronize()
+                guard FileManager.sizeOfFile(atPath: transfer.realDataPath) == transfer.dataSize else {
+                    Logger.error("Upload of \(transfer.realDataPath!) is not complete on disk: " +
+                        "\(FileManager.sizeOfFile(atPath: transfer.realDataPath) ?? 0) bytes, \(transfer.dataSize!) expected, " +
+                        "resumed at \(transfer.dataOffset!)")
+                    try? FileManager.default.removeItem(atPath: transfer.realDataPath)
+                    return false
+                }
+                PartialUpload.forget(at: transfer.realDataPath)
+
                 if filesController.isWithinSyncTree(virtualPath: transfer.path) &&
                     FileManager.default.fileExists(atPath: url.path) {
                     try FileManager.default.removeItem(at: url)
@@ -734,10 +686,12 @@ public class TransfersController {
                 App.filesController.notifyDirectoryChanged(path: transfer.path.stringByDeletingLastPathComponent)
             } catch let error {
                 Logger.error("Could not move \(transfer.realDataPath!) to \(url.path): \(error)")
+                return false
             }
+        } else {
+            return false
         }
 
-        return result
         return true
     }
 
@@ -757,7 +711,9 @@ public class TransfersController {
                 break
             }
 
-            let buffer = transfer.dataFd.readData(ofLength: WiredTransferBufferSize)
+            // The file may have grown since its size was announced: never send more than that.
+            let wanted = min(transfer.remainingDataSize, UInt64(WiredTransferBufferSize))
+            let buffer = (try? transfer.dataFd.read(upToCount: Int(wanted))) ?? Data()
             let readbytes = UInt64(buffer.count)
 
             if readbytes <= 0 {
@@ -842,25 +798,23 @@ public class TransfersController {
 
             var readBytes: UInt64 = 0
 
-            let writtenBytes: Int = inData.withUnsafeBytes { rawBuffer in
+            let written: Bool = inData.withUnsafeBytes { rawBuffer in
                 readBytes = UInt64(rawBuffer.count)
+                guard let baseAddress = rawBuffer.baseAddress else { return false }
 
-                guard let baseAddress = rawBuffer.baseAddress else {
-                    return -1
+                // A nearly full disk may accept only part of the data.
+                var offset = 0
+                while offset < rawBuffer.count {
+                    let count = write(transfer.dataFd.fileDescriptor, baseAddress + offset, rawBuffer.count - offset)
+                    if count < 0 && errno == EINTR { continue }
+                    guard count > 0 else { return false }
+                    offset += count
                 }
-
-                return write(
-                    transfer.dataFd.fileDescriptor,
-                    baseAddress,
-                    rawBuffer.count
-                )
+                return true
             }
 
-            if writtenBytes <= 0 {
-                if writtenBytes < 0 {
-                    Logger.error("Could not write upload \(transfer.realDataPath!) to \(transfer.client.user!.username!)")
-                }
-
+            if !written {
+                Logger.error("Could not write upload \(transfer.realDataPath!): \(String(cString: strerror(errno)))")
                 result = false
                 break
             }
@@ -881,20 +835,38 @@ public class TransfersController {
 }
 
 private extension TransfersController {
-    func reserveUploadTarget(_ path: String) -> Bool {
-        uploadPathStateLock.lock()
-        defer { uploadPathStateLock.unlock() }
-        if activeUploadTargets.contains(path) {
-            return false
+    /// Reserves `path`, which only one upload may write at a time.
+    ///
+    /// After a network loss, the interrupted upload may still hold the path when its user
+    /// resumes it. In that case wait for it to end, and end it if nothing arrives any more.
+    func reserveUploadTarget(_ path: String, for transfer: Transfer, waitingForOwnUpload: Bool = false) -> Bool {
+        let deadline = Date().addingTimeInterval(5)
+        while true {
+            let holder: Transfer? = uploadPathStateLock.withLock {
+                if let holder = activeUploadTargets[path] { return holder }
+                activeUploadTargets[path] = transfer
+                return nil
+            }
+            guard let holder else { return true }
+            guard waitingForOwnUpload, Date() < deadline,
+                  let login = transfer.client.user?.username,
+                  holder.client.user?.username == login else { return false }
+
+            if holder.idleDuration > 3 { holder.client.socket.abort() }
+            usleep(50_000)
         }
-        activeUploadTargets.insert(path)
-        return true
     }
 
     func releaseUploadTarget(_ path: String) {
         uploadPathStateLock.lock()
-        activeUploadTargets.remove(path)
+        activeUploadTargets[path] = nil
         uploadPathStateLock.unlock()
+    }
+
+    func releaseUploadTarget(of transfer: Transfer) {
+        uploadPathStateLock.withLock {
+            activeUploadTargets = activeUploadTargets.filter { $0.value !== transfer }
+        }
     }
 
     func conflictVirtualPath(for path: String, username: String) -> String {
@@ -907,5 +879,41 @@ private extension TransfersController {
             candidate += ".\(ext)"
         }
         return candidate
+    }
+}
+
+/// Size announced for a partial upload, kept with the file to recognise it when resuming.
+private enum PartialUpload {
+    private static let attribute = "user.fr.read-write.wired.upload-size"
+
+    static func remember(size: UInt64, fileDescriptor: Int32) {
+        let value = Array(String(size).utf8)
+        #if os(Linux)
+        _ = fsetxattr(fileDescriptor, attribute, value, value.count, 0)
+        #else
+        _ = fsetxattr(fileDescriptor, attribute, value, value.count, 0, 0)
+        #endif
+    }
+
+    /// Without a known size, only file systems unable to store it are trusted as before.
+    static func matches(size: UInt64, fileDescriptor: Int32) -> Bool {
+        var buffer = [UInt8](repeating: 0, count: 32)
+        #if os(Linux)
+        let count = fgetxattr(fileDescriptor, attribute, &buffer, buffer.count)
+        let unsupported = count < 0 && errno == EOPNOTSUPP
+        #else
+        let count = fgetxattr(fileDescriptor, attribute, &buffer, buffer.count, 0, 0)
+        let unsupported = count < 0 && errno == ENOTSUP
+        #endif
+        guard count >= 0 else { return unsupported }
+        return String(decoding: buffer.prefix(count), as: UTF8.self) == String(size)
+    }
+
+    static func forget(at path: String) {
+        #if os(Linux)
+        _ = removexattr(path, attribute)
+        #else
+        _ = removexattr(path, attribute, 0)
+        #endif
     }
 }

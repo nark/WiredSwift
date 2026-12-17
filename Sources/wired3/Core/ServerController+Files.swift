@@ -54,7 +54,7 @@ extension ServerController {
                                                            dataOffset: dataOffset,
                                                            rsrcOffset: rsrcOffset,
                                                            client: client, message: message) {
-            client.transfer = transfer
+            client.setTransfer(transfer)
             self.broadcastUserStatusForRelatedSessions(of: client)
 
             self.recordEvent(.transferStartedFileDownload, client: client, parameters: [normalizedPath])
@@ -72,9 +72,11 @@ extension ServerController {
                     client: client,
                     parameters: [normalizedPath, String(transfer.actualTransferred ?? 0)]
                 )
+                // The client is still waiting for the rest of the file: only closing tells it.
+                client.mustClose = true
             }
 
-            client.transfer = nil
+            client.setTransfer(nil)
             if client.state == .LOGGED_IN {
                 self.broadcastUserStatusForRelatedSessions(of: client)
             }
@@ -150,22 +152,13 @@ extension ServerController {
                                                          rsrcSize: rsrcSize,
                                                          executable: executable,
                                                          client: client, message: message) {
-            client.transfer = transfer
+            client.setTransfer(transfer)
             self.broadcastUserStatusForRelatedSessions(of: client)
 
             self.recordEvent(.transferStartedFileUpload, client: client, parameters: [normalizedPath])
 
-            do {
-                try client.socket.set(interactive: false)
-            } catch {
-                App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
-                client.state = .DISCONNECTED
-                client.transfer = nil
-                if client.state == .LOGGED_IN {
-                    self.broadcastUserStatusForRelatedSessions(of: client)
-                }
-                return
-            }
+            // Fails when the client already left: the transfer then ends by itself.
+            try? client.socket.set(interactive: false)
 
             if !App.transfersController.run(transfer: transfer, client: client, message: message) {
                 self.recordEvent(
@@ -173,8 +166,13 @@ extension ServerController {
                     client: client,
                     parameters: [normalizedPath, String(transfer.actualTransferred ?? 0)]
                 )
+                client.setTransfer(nil)
                 App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
-                client.state = .DISCONNECTED
+                client.flush(timeout: 2)
+                // What the client is still sending is the file, not messages. Closing while it
+                // sends would discard the error before it reads it.
+                client.socket.discardIncoming(for: 5)
+                client.mustClose = true
             } else {
                 self.recordEvent(
                     .transferCompletedFileUpload,
@@ -183,7 +181,7 @@ extension ServerController {
                 )
             }
 
-            client.transfer = nil
+            client.setTransfer(nil)
             if client.state == .LOGGED_IN {
                 self.broadcastUserStatusForRelatedSessions(of: client)
             }
