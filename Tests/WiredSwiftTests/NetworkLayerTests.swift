@@ -401,6 +401,22 @@ final class NetworkLayerTests: XCTestCase {
         XCTAssertNil(second)
     }
 
+    func testAsyncConnectionFailsPendingRequestsWhenDisconnected() async throws {
+        let pair = try makeConnectedPair()
+        let connection = AsyncConnection(withSpec: spec)
+        connection.socket = pair.client
+
+        let stream = try connection.sendAndWaitMany(P7Message(withName: "wired.chat.get_chats", spec: spec))
+        connection.disconnect()
+
+        do {
+            for try await _ in stream {}
+            XCTFail("An interrupted reply must not look like a complete one")
+        } catch {
+            XCTAssertTrue(error is AsyncConnectionError)
+        }
+    }
+
     func testAsyncConnectionSendAndWaitManyYieldsAndFinishesOnDoneMessage() async throws {
         let pair = try makeConnectedPair()
         let connection = AsyncConnection(withSpec: spec)
@@ -420,6 +436,54 @@ final class NetworkLayerTests: XCTestCase {
         XCTAssertEqual(first?.name, "wired.chat.chat_list.done")
         let second = try await iterator.next()
         XCTAssertNil(second)
+    }
+
+    func testAsyncConnectionKeepsTheOrderOfReplies() async throws {
+        let pair = try makeConnectedPair()
+        let connection = AsyncConnection(withSpec: spec)
+        connection.socket = pair.client
+        let expected = (1...20).map { UInt32($0) }
+
+        for _ in 0..<200 {
+            let request = P7Message(withName: "wired.chat.get_chats", spec: spec)
+            let stream = try connection.sendAndWaitMany(request)
+            let transaction = try XCTUnwrap(request.uint32(forField: "wired.transaction"))
+
+            for id in expected {
+                let reply = P7Message(withName: "wired.chat.chat_list", spec: spec)
+                reply.addParameter(field: "wired.transaction", value: transaction)
+                reply.addParameter(field: "wired.chat.id", value: id)
+                connection.handleMessage(reply)
+            }
+            let done = P7Message(withName: "wired.chat.chat_list.done", spec: spec)
+            done.addParameter(field: "wired.transaction", value: transaction)
+            connection.handleMessage(done)
+
+            var received: [UInt32] = []
+            for try await reply in stream {
+                if let id = reply.uint32(forField: "wired.chat.id") { received.append(id) }
+            }
+            XCTAssertEqual(received, expected)
+        }
+    }
+
+    func testMessagesOfAConnectionNeverShareATransaction() throws {
+        let pair = try makeConnectedPair()
+        let connection = AsyncConnection(withSpec: spec)
+        connection.socket = pair.client
+        var transactions: [UInt32] = []
+
+        for _ in 0..<5 {
+            let awaited = P7Message(withName: "wired.chat.get_chats", spec: spec)
+            _ = try connection.sendAndWaitMany(awaited)
+            let simple = P7Message(withName: "wired.chat.get_chats", spec: spec)
+            _ = connection.send(message: simple)
+            for message in [awaited, simple] {
+                transactions.append(try XCTUnwrap(message.uint32(forField: "wired.transaction")))
+            }
+        }
+
+        XCTAssertEqual(Set(transactions).count, transactions.count)
     }
 
     func testAsyncConnectionSendAndWaitManyPropagatesServerError() async throws {
@@ -461,14 +525,14 @@ final class NetworkLayerTests: XCTestCase {
             continuation = c
         }
         let cont = try XCTUnwrap(continuation)
-        await manager.register(transaction: transaction, continuation: cont)
-        await manager.yield(transaction: transaction, message: message)
+        manager.register(transaction: transaction, continuation: cont)
+        manager.yield(transaction: transaction, message: message)
 
         var iterator = stream.makeAsyncIterator()
         let first = try await iterator.next()
         XCTAssertEqual(first?.name, "wired.okay")
 
-        await manager.finish(transaction: transaction)
+        manager.finish(transaction: transaction)
         let second = try await iterator.next()
         XCTAssertNil(second)
     }
@@ -484,8 +548,8 @@ final class NetworkLayerTests: XCTestCase {
             continuation = c
         }
         let cont = try XCTUnwrap(continuation)
-        await manager.register(transaction: transaction, continuation: cont)
-        await manager.fail(transaction: transaction, error: Marker.boom)
+        manager.register(transaction: transaction, continuation: cont)
+        manager.fail(transaction: transaction, error: Marker.boom)
 
         var iterator = stream.makeAsyncIterator()
         do {

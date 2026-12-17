@@ -96,6 +96,7 @@ open class Connection: NSObject {
 
     /// Monotonically-increasing counter used to tag each outgoing message with a unique transaction ID.
     public var transactionCounter: UInt32 = 1
+    private let transactionLock = NSLock()
 
     public var userID: UInt32!
     public var userInfo: UserInfo?
@@ -387,9 +388,7 @@ open class Connection: NSObject {
     @discardableResult
     public func send(message: P7Message) -> Bool {
         if self.socket.connected {
-            message.addParameter(field: "wired.transaction", value: transactionCounter)
-
-            transactionCounter += 1
+            message.addParameter(field: "wired.transaction", value: nextTransaction())
 
             let r = self.socket.write(message)
 
@@ -462,6 +461,15 @@ open class Connection: NSObject {
             l.cancel()
             listener = nil
         }
+    }
+
+    /// Returns a transaction identifier that no other message of this connection uses.
+    internal func nextTransaction() -> UInt32 {
+        transactionLock.lock()
+        defer { transactionLock.unlock() }
+        let transaction = transactionCounter
+        transactionCounter += 1
+        return transaction
     }
 
     internal func handleMessage(_ message: P7Message) {
