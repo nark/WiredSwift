@@ -402,6 +402,14 @@ public class TransfersController {
         transfer.rsrcFd = nil // not implemented
         transfer.dataSize = File.size(path: transfer.realDataPath)
         transfer.rsrcSize = UInt64(0)
+
+        // Offsets come from the client.
+        guard dataOffset <= transfer.dataSize, rsrcOffset <= transfer.rsrcSize else {
+            try? transfer.dataFd.close()
+            Logger.error("Invalid download offset for \(transfer.realDataPath ?? "")")
+            return nil
+        }
+
         transfer.transferred = dataOffset + rsrcOffset
         transfer.remainingDataSize = transfer.dataSize - dataOffset
         transfer.remainingRsrcSize = transfer.rsrcSize - rsrcOffset
@@ -463,7 +471,7 @@ public class TransfersController {
             }
         }
 
-        let dataOffset = FileManager.sizeOfFile(atPath: realPath) ?? UInt64(0)
+        var dataOffset = FileManager.sizeOfFile(atPath: realPath) ?? UInt64(0)
 
         let fd = open(realPath, O_WRONLY | O_APPEND | O_CREAT, S_IWUSR | S_IRUSR)
 
@@ -472,6 +480,18 @@ public class TransfersController {
             App.serverController.replyError(client: client, error: "wired.error.file_not_found", message: message)
             releaseUploadTarget(targetRealPath)
             return nil
+        }
+
+        // A partial file larger than the announced size belongs to another version: start over.
+        if dataOffset > dataSize {
+            guard ftruncate(fd, 0) == 0 else {
+                Logger.error("Could not reset partial upload \(realPath)")
+                close(fd)
+                App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
+                releaseUploadTarget(targetRealPath)
+                return nil
+            }
+            dataOffset = 0
         }
 
         if lseek(fd, off_t(dataOffset), SEEK_SET) < 0 {
@@ -660,8 +680,17 @@ public class TransfersController {
             return false
         }
 
-        transfer.remainingDataSize = reply2.uint64(forField: "wired.transfer.data")
-        transfer.remainingRsrcSize = reply2.uint64(forField: "wired.transfer.rsrc")
+        // The client may not send more than it announced when requesting the upload.
+        guard let remainingDataSize = reply2.uint64(forField: "wired.transfer.data"),
+              let remainingRsrcSize = reply2.uint64(forField: "wired.transfer.rsrc"),
+              remainingDataSize <= transfer.remainingDataSize,
+              remainingRsrcSize <= transfer.remainingRsrcSize else {
+            Logger.error("Invalid upload size from \(client.user!.username!) for \(transfer.path)")
+            return false
+        }
+
+        transfer.remainingDataSize = remainingDataSize
+        transfer.remainingRsrcSize = remainingRsrcSize
 
         do {
             try client.socket.set(interactive: false)
@@ -800,6 +829,13 @@ public class TransfersController {
                 inData = try transfer.client.socket.readOOB(timeout: WiredTransferTimeout)
             } catch {
                 Logger.error("Could not read upload from \(transfer.realDataPath!): \(error)")
+                result = false
+                break
+            }
+
+            let expectedBytes: UInt64 = data ? transfer.remainingDataSize : transfer.remainingRsrcSize
+            guard UInt64(inData.count) <= expectedBytes else {
+                Logger.error("Upload of \(transfer.realDataPath!) exceeds its announced size")
                 result = false
                 break
             }
