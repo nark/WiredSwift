@@ -34,6 +34,19 @@ final class TransactionManager: @unchecked Sendable {
         removeStream(for: transaction)?.finish(throwing: error)
     }
 
+    func failAll(error: Error) {
+        lock.lock()
+        let pending = Array(streams.values)
+        streams = [:]
+        lock.unlock()
+        pending.forEach { $0.finish(throwing: error) }
+    }
+
+    /// Forgets a stream that nobody reads any more.
+    func forget(transaction: UInt32) {
+        _ = removeStream(for: transaction)
+    }
+
     private func stream(for transaction: UInt32) -> Continuation? {
         lock.lock()
         defer { lock.unlock() }

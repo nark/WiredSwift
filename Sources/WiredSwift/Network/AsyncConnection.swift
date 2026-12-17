@@ -73,6 +73,11 @@ open class AsyncConnection: Connection {
                 continuation: continuation
             )
 
+            // Some replies, such as `wired.file.info`, do not tell that they are the last one.
+            continuation.onTermination = { [transactions] _ in
+                transactions.forget(transaction: transaction)
+            }
+
             Task {
                 if !socket.write(message) {
                     transactions.fail(
@@ -84,6 +89,12 @@ open class AsyncConnection: Connection {
         }
 
         return stream
+    }
+
+    /// Closes the connection; the requests still waiting for a reply fail.
+    public override func disconnect() {
+        super.disconnect()
+        transactions.failAll(error: AsyncConnectionError.notConnected)
     }
 
     // MARK: - Incoming messages
