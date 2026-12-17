@@ -123,6 +123,8 @@ final class IntegrationServerRuntime {
     let specPath: String
     let port: Int
 
+    private static var userIDBase: UInt32 = 0
+
     private let app: AppController
     private let serverStopped = DispatchSemaphore(value: 0)
     private var started = false
@@ -199,6 +201,14 @@ final class IntegrationServerRuntime {
         }
 
         try waitForLoopbackPort(port, timeout: 20)
+
+        // A client of a previous runtime may disconnect late and be handled by the current
+        // global App. Distinct ID ranges keep it from removing one of this runtime's clients.
+        Self.userIDBase += 10_000
+        app.usersController.lastUserIDLock.withLock {
+            app.usersController.lastUserID += Self.userIDBase
+        }
+
         started = true
         didStart = true
     }
