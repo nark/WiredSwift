@@ -134,7 +134,6 @@ extension ServerController {
         loginAttemptsLock.unlock()
 
         client.user     = user
-        client.state    = .LOGGED_IN
 
         let response = P7Message(withName: "wired.login", spec: self.spec)
         response.addParameter(field: "wired.user.id", value: client.userID)
@@ -167,6 +166,9 @@ extension ServerController {
         Logger.info("Login from \(clientIP) as '\(login)' succeeded using \(clientInfo.isEmpty ? "unknown client" : clientInfo)")
 
         App.serverController.reply(client: client, reply: accountPrivilegesMessage(for: user), message: message)
+
+        // Only now may the client receive what other users do: it expects these two replies first.
+        client.state = .LOGGED_IN
         self.recordEvent(
             .userLoggedIn,
             client: client,
