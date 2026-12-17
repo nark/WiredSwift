@@ -33,6 +33,13 @@ public class IndexController: TableController {
     // exactly one extra rebuild is scheduled after the current one finishes.
     private var pendingRebuild: Bool = false
 
+    // ── Retry after a failed rebuild (accessed only from indexQueue) ─────────
+    // Delays before each successive retry; the last one repeats until a rebuild
+    // succeeds. Avoids a busy loop when the database stays unwritable (disk full…).
+    var rebuildRetryDelays: [TimeInterval] = [5, 30, 300]
+    private var consecutiveFailures = 0
+    private var retryWorkItem: DispatchWorkItem?
+
     // ── Cancellation flag — may be written from any thread (signal handler),
     //    read from indexQueue inside the traversal loop.
     //    Protected by cancelLock so there is no data race.
@@ -210,8 +217,23 @@ public class IndexController: TableController {
 
     // MARK: - Private — rebuild
 
+    /// Schedule a new rebuild after a failure, waiting longer after each consecutive one.
+    /// Always called from `indexQueue`.
+    private func scheduleRebuildRetry() {
+        let delay = rebuildRetryDelays[min(consecutiveFailures, rebuildRetryDelays.count - 1)]
+        consecutiveFailures += 1
+
+        let workItem = DispatchWorkItem { [weak self] in self?.performFullRebuild() }
+        retryWorkItem = workItem
+        indexQueue.asyncAfter(deadline: .now() + delay, execute: workItem)
+        Logger.info("IndexController: next rebuild attempt in \(delay)s (consecutive failures: \(consecutiveFailures))")
+    }
+
     /// Full filesystem traversal. Runs entirely on `indexQueue`.
     private func performFullRebuild() {
+        // This rebuild supersedes any retry still waiting.
+        retryWorkItem?.cancel()
+        retryWorkItem = nil
         isIndexing = true
         let startTime = Date()
         Logger.info("IndexController: starting full rebuild of \(filesController.rootPath)")
@@ -339,6 +361,7 @@ public class IndexController: TableController {
                     """)
                 }
             }
+            consecutiveFailures = 0
             currentGeneration = newGen
             totalFilesSize        = newSize
             totalFilesCount       = newFiles
@@ -351,10 +374,9 @@ public class IndexController: TableController {
             let elapsed = String(format: "%.2f", Date().timeIntervalSince(startTime))
             Logger.error("IndexController: rebuild finalisation failed after \(elapsed)s: \(error) — attempting FTS5 recovery")
             // Nuclear reset: drop + recreate FTS5 and all triggers so the next rebuild
-            // starts from a clean state. pendingRebuild causes the defer block to schedule
-            // a fresh traversal immediately after this function returns.
+            // starts from a clean state.
             recoverIndexAndFTS5()
-            pendingRebuild = true
+            scheduleRebuildRetry()
         }
     }
 
