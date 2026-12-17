@@ -134,6 +134,12 @@ extension ServerController {
         let rsrcSize = message.uint64(forField: "wired.transfer.rsrc_size") ?? UInt64(0)
         let executable = message.bool(forField: "wired.file.executable") ?? false
 
+        // Keeps every later sum and file offset within range.
+        guard dataSize <= UInt64(Int64.max), rsrcSize <= UInt64(Int64.max) else {
+            App.serverController.replyError(client: client, error: "wired.error.invalid_message", message: message)
+            return
+        }
+
         if !App.filesController.validateSyncQuotaForUpload(path: normalizedPath, incomingDataSize: dataSize) {
             App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
             return
