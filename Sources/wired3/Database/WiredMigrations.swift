@@ -458,7 +458,7 @@ enum WiredMigrations {
                        WHERE recipient_login = NEW.recipient_login
                          AND recipient_key IS NEW.recipient_key) >= 100
                    OR (SELECT COUNT(*) FROM offline_messages
-                       WHERE recipient_login = NEW.recipient_login) >= 500;
+                       WHERE recipient_login = NEW.recipient_login) >= 1000;
             END;
         """)
     }
