@@ -81,13 +81,21 @@ extension ServerController {
             return
         }
         let username = client.user?.username ?? ""
-        try? App.databaseController.dbQueue.write { db in
-            try db.execute(
-                sql: "UPDATE users SET offline_public_key = ?, offline_key_id = 'x25519' WHERE username = ?",
-                arguments: [keyData, username]
-            )
+        do {
+            try App.databaseController.dbQueue.write { db in
+                try db.execute(
+                    sql: "UPDATE users SET offline_public_key = ?, offline_key_id = 'x25519' WHERE username = ?",
+                    arguments: [keyData, username]
+                )
+            }
+        } catch {
+            Logger.error("Failed to store public key of '\(username)': \(error)")
+            replyError(client: client, error: "wired.error.internal_error", message: message)
+            return
         }
+        client.offlinePublicKey = keyData
         replyOK(client: client, message: message)
+        deliverOfflineMessages(to: client)
     }
 
     func receiveUserGetPublicKey(_ client: Client, _ message: P7Message) {
