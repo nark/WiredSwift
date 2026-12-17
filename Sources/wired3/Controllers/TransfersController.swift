@@ -662,12 +662,15 @@ public class TransfersController {
                 }
                 PartialUpload.forget(at: transfer.realDataPath)
 
-                if filesController.isWithinSyncTree(virtualPath: transfer.path) &&
-                    FileManager.default.fileExists(atPath: url.path) {
-                    try FileManager.default.removeItem(at: url)
+                if filesController.isWithinSyncTree(virtualPath: transfer.path) {
+                    // Replaces the previous version at once. If the file were missing, even briefly,
+                    // another synchronised client could delete its own copy.
+                    guard rename(transfer.realDataPath, url.path) == 0 else {
+                        throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: String(cString: strerror(errno))])
+                    }
+                } else {
+                    try FileManager.default.moveItem(at: URL(fileURLWithPath: transfer.realDataPath), to: url)
                 }
-
-                try FileManager.default.moveItem(at: URL(fileURLWithPath: transfer.realDataPath), to: url)
 
                 if transfer.executable {
                     if !FileManager.set(mode: 0o755, toPath: url.path) {
