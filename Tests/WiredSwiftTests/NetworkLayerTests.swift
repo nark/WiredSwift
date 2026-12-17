@@ -401,6 +401,22 @@ final class NetworkLayerTests: XCTestCase {
         XCTAssertNil(second)
     }
 
+    func testAsyncConnectionFailsPendingRequestsWhenDisconnected() async throws {
+        let pair = try makeConnectedPair()
+        let connection = AsyncConnection(withSpec: spec)
+        connection.socket = pair.client
+
+        let stream = try connection.sendAndWaitMany(P7Message(withName: "wired.chat.get_chats", spec: spec))
+        connection.disconnect()
+
+        do {
+            for try await _ in stream {}
+            XCTFail("An interrupted reply must not look like a complete one")
+        } catch {
+            XCTAssertTrue(error is AsyncConnectionError)
+        }
+    }
+
     func testAsyncConnectionSendAndWaitManyYieldsAndFinishesOnDoneMessage() async throws {
         let pair = try makeConnectedPair()
         let connection = AsyncConnection(withSpec: spec)
