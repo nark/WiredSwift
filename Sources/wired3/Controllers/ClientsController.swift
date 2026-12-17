@@ -43,6 +43,7 @@ public class ClientsController {
     ///
     /// - Parameter client: The client to remove.
     public func removeClient(client: Client) {
+        client.flush(timeout: 2)
         client.socket.disconnect()
 
         self.clientsLock.exclusivelyWrite {
@@ -52,18 +53,12 @@ public class ClientsController {
         WiredSwift.Logger.debug("Client \(client.userID) removed — connected: \(self.connectedClientsSnapshot().count)")
     }
 
-    /// Sends `message` to every currently connected client asynchronously.
-    ///
-    /// Dispatched on a global default-priority queue to avoid blocking the caller.
+    /// Queues `message` for every currently connected client.
     ///
     /// - Parameter message: The P7 message to broadcast.
     public func broadcast(message: P7Message) {
-        DispatchQueue.global(qos: .default).async {
-            self.clientsLock.concurrentlyRead {
-                for (_, client) in self.connectedClients {
-                    _ = App.serverController.send(message: message, client: client)
-                }
-            }
+        for client in self.connectedClientsSnapshot() {
+            App.serverController.send(message: message, client: client)
         }
     }
 

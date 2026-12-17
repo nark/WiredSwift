@@ -328,10 +328,7 @@ extension ServerController {
             if msg.isEncrypted {
                 delivery.addParameter(field: "wired.message.offline.encrypted", value: true)
             }
-            if let messageID = msg.messageID {
-                delivery.addParameter(field: "wired.message.offline.id", value: messageID)
-            }
-            if self.send(message: delivery, client: client) {
+            if client.sendAndWait(delivery) {
                 deliveredIDs.append(msg.id)
             }
         }

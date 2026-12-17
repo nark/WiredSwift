@@ -228,12 +228,17 @@ final class TransfersControllerTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
 
         let partialPath = root.appendingPathComponent("resume.dat.\(WiredTransferPartialExtension)").path
-        let existing = Data(repeating: 0x11, count: 16)
-        FileManager.default.createFile(atPath: partialPath, contents: existing)
-
         let transfers = makeTransfersController(root: root)
         let client = makeClientWithWiredSpec(userID: 4)
         let message = P7Message(withName: "wired.transfer.upload_file", spec: client.socket.spec)
+
+        // A first upload of the same file, interrupted after 16 bytes.
+        let interrupted = try XCTUnwrap(
+            makeTransfersController(root: root)
+                .upload(path: "/resume.dat", dataSize: 32, rsrcSize: 0, executable: false, client: client, message: message)
+        )
+        try interrupted.dataFd.write(contentsOf: Data(repeating: 0x11, count: 16))
+        try interrupted.dataFd.close()
 
         let transfer = try XCTUnwrap(
             transfers.upload(path: "/resume.dat", dataSize: 32, rsrcSize: 0, executable: false, client: client, message: message)
@@ -244,6 +249,25 @@ final class TransfersControllerTests: XCTestCase {
         XCTAssertEqual(transfer.dataOffset, 16)
         XCTAssertEqual(transfer.transferred, 16)
         XCTAssertEqual(transfer.remainingDataSize, 16)
+    }
+
+    func testUploadDoesNotResumePartialFileOfUnknownOrigin() throws {
+        let root = try makeTemporaryDirectory()
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+
+        let partialPath = root.appendingPathComponent("resume.dat.\(WiredTransferPartialExtension)").path
+        FileManager.default.createFile(atPath: partialPath, contents: Data(repeating: 0x11, count: 16))
+
+        let client = makeClientWithWiredSpec(userID: 4)
+        let message = P7Message(withName: "wired.transfer.upload_file", spec: client.socket.spec)
+        let transfer = try XCTUnwrap(
+            makeTransfersController(root: root)
+                .upload(path: "/resume.dat", dataSize: 32, rsrcSize: 0, executable: false, client: client, message: message)
+        )
+        defer { try? transfer.dataFd.close() }
+
+        XCTAssertEqual(transfer.dataOffset, 0)
+        XCTAssertEqual(FileManager.sizeOfFile(atPath: partialPath), 0)
     }
 
     func testUploadResolvesSymlinkParentOutsideRoot() throws {

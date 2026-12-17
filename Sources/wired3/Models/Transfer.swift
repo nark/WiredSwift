@@ -70,6 +70,7 @@ public class Transfer: Equatable {
     var speed: UInt32 = 0
     private let metricsLock = NSLock()
     private let speedCalculator = SpeedCalculator()
+    private var lastActivity: TimeInterval = Date.timeIntervalSinceReferenceDate
     private var speedSampleBytes: Int = 0
     private var speedSampleStart: TimeInterval = Date.timeIntervalSinceReferenceDate
 
@@ -97,6 +98,11 @@ public class Transfer: Equatable {
         lhs === rhs
     }
 
+    /// Time elapsed since the last byte went through.
+    var idleDuration: TimeInterval {
+        metricsLock.withLock { Date.timeIntervalSinceReferenceDate - lastActivity }
+    }
+
     func beginSpeedMeasurement(at now: TimeInterval = Date.timeIntervalSinceReferenceDate) {
         metricsLock.lock()
         speed = 0
@@ -109,6 +115,7 @@ public class Transfer: Equatable {
         metricsLock.lock()
         transferred += bytes
         actualTransferred += bytes
+        lastActivity = now
         speedSampleBytes += Int(bytes)
 
         let elapsed = now - speedSampleStart

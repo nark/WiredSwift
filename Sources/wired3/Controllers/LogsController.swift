@@ -175,8 +175,11 @@ public class LogsController: LoggerDelegate {
 
     // MARK: - Private
 
+    static let sendingKey = "fr.read-write.wired3.sending-log-entry"
+
     /// Push a new entry to all clients currently subscribed to the log feed.
     private func broadcastEntry(_ entry: LogEntry) {
+        guard Foundation.Thread.current.threadDictionary[Self.sendingKey] == nil else { return }
         // App may not be initialised yet during early startup logging.
         guard let controller = App?.clientsController,
               let serverController = App?.serverController else { return }

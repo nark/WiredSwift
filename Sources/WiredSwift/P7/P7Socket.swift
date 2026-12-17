@@ -89,6 +89,9 @@ public class P7Socket: NSObject {
     /// Prevents thread-pool exhaustion from clients that connect but never complete auth.
     private static let handshakeTimeout: TimeInterval = 30.0
 
+    /// Longest time a write may wait without the peer accepting a single byte.
+    static let writeStallTimeout: TimeInterval = 30
+
     /// Wire serialisation format used for P7 messages.
     public enum Serialization: Int {
         /// Human-readable XML framing (debug / legacy).
@@ -366,6 +369,8 @@ public class P7Socket: NSObject {
     private let readLock = NSLock()
     private let writeLock = NSLock()
     private let connectionStateLock = NSLock()
+    private var activeOperations = 0
+    private var socketAwaitingClose: Socket?
 
     public  var ecdh: ECDH!
     public var digest: Digest = Digest(type: .SHA2_256)
@@ -487,16 +492,16 @@ public class P7Socket: NSObject {
     ///   `false` to enable it (higher throughput).
     /// - Throws: `P7SocketError.interactiveSocketFailed` if `setsockopt` fails.
     public func set(interactive: Bool) throws {
+        // Keep the flag right even if the peer is already gone: the option below then fails.
+        self.interactive = interactive
         var option = interactive ? 1 : 0
 
-        if let socket {
+        try withOpenSocket { socket in
             if setsockopt(socket.fileDescriptor, Int32(IPPROTO_TCP), TCP_NODELAY, &option, socklen_t(MemoryLayout.size(ofValue: option))) < 0 {
                 Logger.error("Cannot setsockopt TCP_NODELAY (interactive socket)")
                 throw P7SocketError.interactiveSocketFailed
             }
         }
-
-        self.interactive = interactive
     }
 
     // MARK: - CONNECTION
@@ -629,11 +634,18 @@ public class P7Socket: NSObject {
         connectionStateLock.lock()
         let socketToClose = self.socket
         self.socket = nil
-        connectionStateLock.unlock()
-
-        socketToClose?.close()
-
         self.connected = false
+        if let socketToClose {
+            if activeOperations == 0 {
+                socketToClose.close()
+            } else {
+                // The system gives the number of a closed descriptor to the next file or connection
+                // opened. Wake up the threads using it and let the last one close it.
+                _ = shutdown(socketToClose.fileDescriptor, Int32(SHUT_RDWR))
+                socketAwaitingClose = socketToClose
+            }
+        }
+        connectionStateLock.unlock()
 
         self.compressionEnabled = false
         self.compressionConfigured = false
@@ -645,6 +657,51 @@ public class P7Socket: NSObject {
         self.remoteCompatibilityCheck = false
 
         self.ecdh = nil
+    }
+
+    /// Runs `body` with the socket, which is not closed before `body` returns.
+    func withOpenSocket<T>(_ body: (Socket) throws -> T) rethrows -> T? {
+        connectionStateLock.lock()
+        guard let socket = self.socket else {
+            connectionStateLock.unlock()
+            return nil
+        }
+        activeOperations += 1
+        connectionStateLock.unlock()
+
+        defer {
+            connectionStateLock.lock()
+            activeOperations -= 1
+            if activeOperations == 0 {
+                socketAwaitingClose?.close()
+                socketAwaitingClose = nil
+            }
+            connectionStateLock.unlock()
+        }
+        return try body(socket)
+    }
+
+    /// Ends the connection in both directions without releasing the socket, so that a thread
+    /// blocked while reading or writing returns and can call `disconnect()`.
+    public func abort() {
+        connectionStateLock.lock()
+        defer { connectionStateLock.unlock() }
+        if let socket = self.socket {
+            _ = shutdown(socket.fileDescriptor, Int32(SHUT_RDWR))
+        }
+    }
+
+    /// Reads and drops whatever the peer still sends, until it closes or `duration` elapses.
+    public func discardIncoming(for duration: TimeInterval) {
+        let end = Date().addingTimeInterval(duration)
+        var buffer = [UInt8](repeating: 0, count: 65536)
+        _ = withOpenSocket { socket in
+            while Date() < end, connected {
+                guard let readable = try? socket.wait(for: .read, timeout: 1.0) else { return }
+                guard readable else { continue }
+                guard recv(socket.fileDescriptor, &buffer, buffer.count, 0) > 0 else { return }
+            }
+        }
     }
 
     // MARK: - MESSAGE READ/WRITE
@@ -713,12 +770,15 @@ public class P7Socket: NSObject {
 
                 let wroteLength = self.write(Array(lengthData), maxLength: lengthData.count)
                 if wroteLength != lengthData.count {
+                    self.abort()
                     return false
                 }
 
                 let payloadBytes = Array(messageData)
                 let wrotePayload = self.write(payloadBytes, maxLength: payloadBytes.count)
                 if wrotePayload != payloadBytes.count {
+                    // The peer cannot make sense of what follows a truncated message.
+                    self.abort()
                     return false
                 }
 
@@ -729,6 +789,7 @@ public class P7Socket: NSObject {
 
                         let wroteChecksum = self.write(Array(c), maxLength: self.checksumLength(self.digest.type))
                         if wroteChecksum != self.checksumLength(self.digest.type) {
+                            self.abort()
                             return false
                         }
 
@@ -846,15 +907,33 @@ public class P7Socket: NSObject {
         enforceDeadline: Bool = false
     ) -> Int {
         guard len > 0 else { return 0 }
+        return withOpenSocket { socket in
+            write(buffer, to: socket, maxLength: len, timeout: timeout, enforceDeadline: enforceDeadline)
+        } ?? 0
+    }
 
+    private func write(
+        _ buffer: [UInt8],
+        to socket: Socket,
+        maxLength len: Int,
+        timeout: TimeInterval,
+        enforceDeadline: Bool
+    ) -> Int {
         var written = 0
         let start = Date()
+        var lastProgress = start
         while self.connected == true && written < len {
             if enforceDeadline && Date().timeIntervalSince(start) >= timeout {
                 break
             }
 
-            guard let available = try? socket?.wait(for: .write, timeout: timeout) else {
+            // A peer that stopped reading must not hold this thread forever.
+            if Date().timeIntervalSince(lastProgress) >= Self.writeStallTimeout {
+                Logger.error("Peer stopped reading, giving up")
+                break
+            }
+
+            guard let available = try? socket.wait(for: .write, timeout: timeout) else {
                 break
             }
             guard available else { continue }
@@ -863,7 +942,7 @@ public class P7Socket: NSObject {
             let n: Int = buffer.withUnsafeBytes { raw in
                 guard let base = raw.baseAddress else { return 0 }
                 let ptr = base.advanced(by: written)
-                return (try? socket?.write(ptr, size: remaining)) ?? 0
+                return (try? socket.write(ptr, size: remaining)) ?? 0
             }
 
             if n <= 0 {
@@ -871,6 +950,7 @@ public class P7Socket: NSObject {
             }
 
             written += n
+            lastProgress = Date()
         }
 
         return written
@@ -881,10 +961,20 @@ public class P7Socket: NSObject {
         timeout: TimeInterval = 1.0,
         enforceDeadline: Bool = false
     ) throws -> Data {
-        guard let socket = socket else {
+        guard let data = try withOpenSocket({ socket in
+            try readExactly(from: socket, size: size, timeout: timeout, enforceDeadline: enforceDeadline)
+        }) else {
             throw Socket.Error(errno: -1)
         }
+        return data
+    }
 
+    private func readExactly(
+        from socket: Socket,
+        size: Int,
+        timeout: TimeInterval,
+        enforceDeadline: Bool
+    ) throws -> Data {
         var buffer = Data()
         buffer.reserveCapacity(size)
         let start = Date()
@@ -1964,22 +2054,14 @@ public class P7Socket: NSObject {
     ///
     /// - Returns: Dotted-decimal IPv4 or colon-separated IPv6 string, or `nil` on failure.
     public func getClientIP() -> String? {
-        if let fileDescriptor = self.socket?.fileDescriptor {
-            return peerIPAddress(socketFD: fileDescriptor)
-        }
-
-        return nil
+        return withOpenSocket { peerIPAddress(socketFD: $0.fileDescriptor) } ?? nil
     }
 
     /// Returns the remote peer's hostname via reverse DNS, falling back to the IP address.
     ///
     /// - Returns: Hostname string, or `nil` on failure.
     public func getClientHostname() -> String? {
-        if let fileDescriptor = self.socket?.fileDescriptor {
-            return peerIPAddress(socketFD: fileDescriptor)
-        }
-
-        return nil
+        return withOpenSocket { peerIPAddress(socketFD: $0.fileDescriptor) } ?? nil
     }
 
     /// Returns the local socket address as a numeric IP string.
