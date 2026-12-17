@@ -19,7 +19,8 @@ public enum AsyncConnectionError: Error {
 ///
 /// Each outgoing message gets its own `AsyncThrowingStream`; callers await individual replies
 /// via `sendAsync(_:)` or consume a multi-reply stream via `sendAndWaitMany(_:)`.
-/// Internally a `TransactionManager` actor routes each incoming message to the correct stream.
+/// Internally a `TransactionManager` routes each incoming message to the correct stream,
+/// in the order the messages were received.
 open class AsyncConnection: Connection {
 
     private let transactions = TransactionManager()
@@ -62,19 +63,19 @@ open class AsyncConnection: Connection {
             throw AsyncConnectionError.notConnected
         }
 
-        transactionCounter += 1
-        let transaction = transactionCounter
+        let transaction = nextTransaction()
         message.addParameter(field: "wired.transaction", value: transaction)
 
         let stream = AsyncThrowingStream<P7Message, Error> { continuation in
-            Task {
-                await transactions.register(
-                    transaction: transaction,
-                    continuation: continuation
-                )
+            // Registered before writing, so that no reply can arrive first.
+            transactions.register(
+                transaction: transaction,
+                continuation: continuation
+            )
 
+            Task {
                 if !socket.write(message) {
-                    await transactions.fail(
+                    transactions.fail(
                         transaction: transaction,
                         error: AsyncConnectionError.writeFailed
                     )
@@ -94,30 +95,30 @@ open class AsyncConnection: Connection {
             return
         }
 
-        Task {
-            switch message.name {
+        // Handled here rather than in a `Task`: tasks may run in any order, so the end of a list
+        // could be handled before its last elements.
+        switch message.name {
 
-            case "wired.send_ping":
-                super.pingReply()
+        case "wired.send_ping":
+            Task { super.pingReply() }
 
-            case "wired.error":
-                await transactions.fail(
-                    transaction: transaction,
-                    error: AsyncConnectionError.serverError(message)
-                )
+        case "wired.error":
+            transactions.fail(
+                transaction: transaction,
+                error: AsyncConnectionError.serverError(message)
+            )
 
-            default:
-                await transactions.yield(
-                    transaction: transaction,
-                    message: message
-                )
+        default:
+            transactions.yield(
+                transaction: transaction,
+                message: message
+            )
 
-                if message.name == "wired.okay"
-                    || message.name == "wired.ping"
-                    || message.name.hasSuffix(".done") {
+            if message.name == "wired.okay"
+                || message.name == "wired.ping"
+                || message.name.hasSuffix(".done") {
 
-                    await transactions.finish(transaction: transaction)
-                }
+                transactions.finish(transaction: transaction)
             }
         }
     }
