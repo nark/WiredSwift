@@ -145,7 +145,7 @@ public class BoardsController {
         guard let databasePath else { return nil }
 
         var db: OpaquePointer?
-        guard sqlite3_open_v2(databasePath, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK, let db else {
+        guard openSharedDatabase(databasePath, &db) == SQLITE_OK, let db else {
             sqlite3_close(db)
             return nil
         }
@@ -244,7 +244,7 @@ public class BoardsController {
 
             // Recreate the table with the new constraint (SQLite cannot drop constraints).
             let steps: [String] = [
-                "BEGIN TRANSACTION",
+                "BEGIN IMMEDIATE TRANSACTION",
                 """
                 CREATE TABLE board_reactions_new (
                   id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -585,7 +585,7 @@ public class BoardsController {
         return withLock {
             guard boards[path] != nil else { return false }
             if let persisted = withDatabase({ db -> Bool? in
-                guard sqlite3_exec(db, "BEGIN TRANSACTION;", nil, nil, nil) == SQLITE_OK else { return false }
+                guard sqlite3_exec(db, "BEGIN IMMEDIATE TRANSACTION;", nil, nil, nil) == SQLITE_OK else { return false }
                 defer { _ = sqlite3_exec(db, "COMMIT;", nil, nil, nil) }
 
                 var postsStatement: OpaquePointer?
@@ -657,7 +657,7 @@ public class BoardsController {
         return withLock {
             guard let board = boards.removeValue(forKey: path) else { return false }
             if let persisted = withDatabase({ db -> Bool? in
-                guard sqlite3_exec(db, "BEGIN TRANSACTION;", nil, nil, nil) == SQLITE_OK else { return false }
+                guard sqlite3_exec(db, "BEGIN IMMEDIATE TRANSACTION;", nil, nil, nil) == SQLITE_OK else { return false }
                 defer { _ = sqlite3_exec(db, "COMMIT;", nil, nil, nil) }
 
                 var boardStatement: OpaquePointer?
@@ -892,7 +892,7 @@ public class BoardsController {
         return withLock {
             let key = canonicalUUID(uuid)
             if let persisted = withDatabase({ db -> Bool? in
-                guard sqlite3_exec(db, "BEGIN TRANSACTION;", nil, nil, nil) == SQLITE_OK else { return false }
+                guard sqlite3_exec(db, "BEGIN IMMEDIATE TRANSACTION;", nil, nil, nil) == SQLITE_OK else { return false }
                 defer { _ = sqlite3_exec(db, "COMMIT;", nil, nil, nil) }
 
                 var postsStatement: OpaquePointer?
@@ -1028,7 +1028,7 @@ public class BoardsController {
             post.editDate = Date()
             threads[post.thread]?.editDate = post.editDate
             if let persisted = withDatabase({ db -> Bool? in
-                guard sqlite3_exec(db, "BEGIN TRANSACTION;", nil, nil, nil) == SQLITE_OK else { return false }
+                guard sqlite3_exec(db, "BEGIN IMMEDIATE TRANSACTION;", nil, nil, nil) == SQLITE_OK else { return false }
                 defer { _ = sqlite3_exec(db, "COMMIT;", nil, nil, nil) }
 
                 var postStatement: OpaquePointer?
@@ -1074,7 +1074,7 @@ public class BoardsController {
         return withLock {
             let key = canonicalUUID(uuid)
             if let persisted = withDatabase({ db -> Bool? in
-                guard sqlite3_exec(db, "BEGIN TRANSACTION;", nil, nil, nil) == SQLITE_OK else { return false }
+                guard sqlite3_exec(db, "BEGIN IMMEDIATE TRANSACTION;", nil, nil, nil) == SQLITE_OK else { return false }
                 defer { _ = sqlite3_exec(db, "COMMIT;", nil, nil, nil) }
 
                 var reactionsStmt: OpaquePointer?
@@ -1884,7 +1884,7 @@ public class BoardsController {
         let now = Date().timeIntervalSince1970
 
         return withDatabase { db in
-            guard sqlite3_exec(db, "BEGIN TRANSACTION;", nil, nil, nil) == SQLITE_OK else { return nil }
+            guard sqlite3_exec(db, "BEGIN IMMEDIATE TRANSACTION;", nil, nil, nil) == SQLITE_OK else { return nil }
 
             // Find the user's existing reaction on this target (any emoji).
             var checkStmt: OpaquePointer?
