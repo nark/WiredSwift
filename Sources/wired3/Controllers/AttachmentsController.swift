@@ -629,7 +629,7 @@ public final class AttachmentsController {
 
     private func createTablesIfNeeded() {
         var db: OpaquePointer?
-        guard sqlite3_open(databasePath, &db) == SQLITE_OK, let db else { return }
+        guard openSharedDatabase(databasePath, &db) == SQLITE_OK, let db else { return }
         defer { sqlite3_close(db) }
 
         let statements = [
@@ -908,7 +908,7 @@ public final class AttachmentsController {
     private func messageAttachmentDescriptor(id: String, client: Client) -> AttachmentDescriptor? {
         guard let login = client.user?.username, !login.isEmpty else { return nil }
         var db: OpaquePointer?
-        guard sqlite3_open(databasePath, &db) == SQLITE_OK, let db else { return nil }
+        guard openSharedDatabase(databasePath, &db) == SQLITE_OK, let db else { return nil }
         defer { sqlite3_close(db) }
 
         let sql = """
@@ -948,7 +948,7 @@ public final class AttachmentsController {
 
     private func boardAttachmentDescriptor(id: String) -> AttachmentDescriptor? {
         var db: OpaquePointer?
-        guard sqlite3_open(databasePath, &db) == SQLITE_OK, let db else { return nil }
+        guard openSharedDatabase(databasePath, &db) == SQLITE_OK, let db else { return nil }
         defer { sqlite3_close(db) }
 
         let sql = """
@@ -975,7 +975,7 @@ public final class AttachmentsController {
 
     private func boardAttachmentDescriptors(where clause: String, arguments: [String]) -> [AttachmentDescriptor] {
         var db: OpaquePointer?
-        guard sqlite3_open(databasePath, &db) == SQLITE_OK, let db else { return [] }
+        guard openSharedDatabase(databasePath, &db) == SQLITE_OK, let db else { return [] }
         defer { sqlite3_close(db) }
 
         let sql = """
@@ -1011,7 +1011,7 @@ public final class AttachmentsController {
 
     private func upsertMessageAttachmentRow(_ row: MessageAttachmentRow) -> Bool {
         var db: OpaquePointer?
-        guard sqlite3_open(databasePath, &db) == SQLITE_OK, let db else { return false }
+        guard openSharedDatabase(databasePath, &db) == SQLITE_OK, let db else { return false }
         defer { sqlite3_close(db) }
 
         let sql = """
@@ -1051,7 +1051,7 @@ public final class AttachmentsController {
 
     private func refreshMessageAttachmentLifetime(id: String) -> Bool {
         var db: OpaquePointer?
-        guard sqlite3_open(databasePath, &db) == SQLITE_OK, let db else { return false }
+        guard openSharedDatabase(databasePath, &db) == SQLITE_OK, let db else { return false }
         defer { sqlite3_close(db) }
 
         let sql = """
@@ -1069,7 +1069,7 @@ public final class AttachmentsController {
 
     private func cleanupExpiredMessageAttachments(now: Date) {
         var db: OpaquePointer?
-        guard sqlite3_open(databasePath, &db) == SQLITE_OK, let db else { return }
+        guard openSharedDatabase(databasePath, &db) == SQLITE_OK, let db else { return }
         defer { sqlite3_close(db) }
 
         let selectSQL = "SELECT id FROM message_attachments WHERE expires_at <= ?;"
@@ -1109,7 +1109,7 @@ public final class AttachmentsController {
 
     private func boardAttachmentIDs(where clause: String, arguments: [String]) -> [String] {
         var db: OpaquePointer?
-        guard sqlite3_open(databasePath, &db) == SQLITE_OK, let db else { return [] }
+        guard openSharedDatabase(databasePath, &db) == SQLITE_OK, let db else { return [] }
         defer { sqlite3_close(db) }
 
         let sql = "SELECT id FROM board_attachments WHERE \(clause);"
@@ -1217,7 +1217,7 @@ public final class AttachmentsController {
 
     private func totalBoardAttachmentBytes() -> UInt64 {
         var db: OpaquePointer?
-        guard sqlite3_open(databasePath, &db) == SQLITE_OK, let db else { return 0 }
+        guard openSharedDatabase(databasePath, &db) == SQLITE_OK, let db else { return 0 }
         defer { sqlite3_close(db) }
         let sql = "SELECT COALESCE(SUM(size), 0) FROM board_attachments;"
         var statement: OpaquePointer?
@@ -1229,7 +1229,7 @@ public final class AttachmentsController {
 
     private func insertBoardAttachmentRow(_ row: BoardAttachmentRow) -> Bool {
         var db: OpaquePointer?
-        guard sqlite3_open(databasePath, &db) == SQLITE_OK, let db else { return false }
+        guard openSharedDatabase(databasePath, &db) == SQLITE_OK, let db else { return false }
         defer { sqlite3_close(db) }
 
         let sql = """
@@ -1272,7 +1272,7 @@ public final class AttachmentsController {
     private func deleteBoardAttachmentRows(ids: [String]) {
         guard !ids.isEmpty else { return }
         var db: OpaquePointer?
-        guard sqlite3_open(databasePath, &db) == SQLITE_OK, let db else { return }
+        guard openSharedDatabase(databasePath, &db) == SQLITE_OK, let db else { return }
         defer { sqlite3_close(db) }
 
         let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
@@ -1290,7 +1290,7 @@ public final class AttachmentsController {
     private func purgeUnreferencedStoredBlobs() {
         var referenced = Set<String>()
         var db: OpaquePointer?
-        guard sqlite3_open(databasePath, &db) == SQLITE_OK, let db else { return }
+        guard openSharedDatabase(databasePath, &db) == SQLITE_OK, let db else { return }
         defer { sqlite3_close(db) }
 
         let sql = "SELECT DISTINCT sha256 FROM board_attachments;"
@@ -1318,7 +1318,7 @@ public final class AttachmentsController {
         client: Client
     ) -> Bool {
         var db: OpaquePointer?
-        guard sqlite3_open(databasePath, &db) == SQLITE_OK, let db else { return false }
+        guard openSharedDatabase(databasePath, &db) == SQLITE_OK, let db else { return false }
         defer { sqlite3_close(db) }
 
         let sql = "SELECT board_path, thread_uuid, post_uuid FROM board_attachments WHERE lower(id) = lower(?) LIMIT 1;"

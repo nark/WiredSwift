@@ -1640,6 +1640,7 @@ strict_identity = yes
         guard sqlite3_open(databasePath, &db) == SQLITE_OK, let db else {
             throw WiredServerError.databaseOpenFailed
         }
+        sqlite3_busy_timeout(db, 10_000) // the server may be writing
         defer { sqlite3_close(db) }
 
         guard try tableExists(db, table: "users") else {
@@ -1685,6 +1686,7 @@ strict_identity = yes
         guard sqlite3_open(databasePath, &db) == SQLITE_OK, let db else {
             throw WiredServerError.databaseOpenFailed
         }
+        sqlite3_busy_timeout(db, 10_000) // the server may be writing
         defer { sqlite3_close(db) }
 
         return try body(db)

@@ -405,7 +405,7 @@ public class UsersController: TableController, SocketPasswordDelegate {
     /// idempotent — each is a no-op if the schema is already up to date.
     public func migrateLegacyPrivilegesSchemaIfNeeded() {
         var db: OpaquePointer?
-        guard sqlite3_open(databaseController.baseURL.path, &db) == SQLITE_OK, let db else {
+        guard openSharedDatabase(databaseController.baseURL.path, &db) == SQLITE_OK, let db else {
             WiredSwift.Logger.warning("Cannot open database for privileges migration")
             return
         }
@@ -576,7 +576,7 @@ public class UsersController: TableController, SocketPasswordDelegate {
 
         let migratedTable = "\(table)_migrated"
         let statements = [
-            "BEGIN TRANSACTION;",
+            "BEGIN IMMEDIATE TRANSACTION;",
             // swiftlint:disable:next line_length
             "CREATE TABLE IF NOT EXISTS \"\(migratedTable)\" (\"id\" UUID PRIMARY KEY, \"name\" TEXT NOT NULL, \"value\" INTEGER NOT NULL, \"\(ownerColumn)\" UUID NOT NULL, CONSTRAINT \"\(constraintName)\" UNIQUE (\"name\", \"\(ownerColumn)\"));",
             "INSERT OR IGNORE INTO \"\(migratedTable)\" (\"id\", \"name\", \"value\", \"\(ownerColumn)\") SELECT \"id\", \"name\", \"value\", \"\(ownerColumn)\" FROM \"\(table)\";",
