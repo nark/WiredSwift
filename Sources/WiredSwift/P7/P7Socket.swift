@@ -472,17 +472,21 @@ public class P7Socket: NSObject {
         self.spec       = spec
         self.connected  = true
         super.init()
-        enableKeepAlive()
+        configureDescriptor()
     }
 
-    /// Lets the system notice, within about two minutes, a peer that vanished without closing the
+    /// Also lets the system notice, within about two minutes, a peer that vanished without closing the
     /// connection (network loss, sleep). Waiting for its next message would otherwise never end.
-    private func enableKeepAlive() {
+    private func configureDescriptor() {
         guard let descriptor = socket?.fileDescriptor else { return }
         func set(_ level: Int32, _ option: Int32, _ value: Int32) {
             var value = value
             _ = setsockopt(descriptor, level, option, &value, socklen_t(MemoryLayout<Int32>.size))
         }
+        #if !os(Linux)
+        // Writing to a connection the peer just closed must fail, not terminate the process.
+        set(SOL_SOCKET, SO_NOSIGPIPE, 1)
+        #endif
         set(SOL_SOCKET, SO_KEEPALIVE, 1)
         #if os(Linux)
         set(Int32(IPPROTO_TCP), TCP_KEEPIDLE, 60)
@@ -556,7 +560,7 @@ public class P7Socket: NSObject {
                 )
             }
 
-            enableKeepAlive()
+            configureDescriptor()
             try socket?.connect(address: addr)
             self.connected = true
 
