@@ -445,6 +445,13 @@ public class FilesController {
         }
 
         let normalizedPath = NSString(string: path).standardizingPath
+
+        // Write access to a managed folder does not imply the right to administer it.
+        guard user.hasPrivilege(name: "wired.account.file.set_type") else {
+            App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
+            return
+        }
+
         let privileges = dropBoxPrivileges(forVirtualPath: normalizedPath)
 
         if let privileges {
@@ -452,9 +459,6 @@ public class FilesController {
                 App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
                 return
             }
-        } else if !user.hasPrivilege(name: "wired.account.file.set_type") {
-            App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
-            return
         }
 
         guard let typeValue = message.enumeration(forField: "wired.file.type"),
@@ -603,17 +607,19 @@ public class FilesController {
             return
         }
 
+        // Write access to a managed folder does not imply the right to administer it.
+        guard user.hasPrivilege(name: "wired.account.file.set_permissions") else {
+            App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
+            return
+        }
+
         if let privileges = dropBoxPrivileges(forVirtualPath: normalizedPath) {
             let access = managedAccess(forVirtualPath: normalizedPath, user: user, privilege: privileges)
             let type = File.FileType.type(path: realPath)
-            let mayManageSyncPermissions = type == .sync && user.hasPrivilege(name: "wired.account.file.set_permissions")
-            if !access.writable && !mayManageSyncPermissions {
+            if !access.writable && type != .sync {
                 App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
                 return
             }
-        } else if !user.hasPrivilege(name: "wired.account.file.set_permissions") {
-            App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
-            return
         }
 
         guard let owner = message.string(forField: "wired.file.owner"),
@@ -722,13 +728,8 @@ public class FilesController {
             return
         }
 
-        if let privileges = dropBoxPrivileges(forVirtualPath: normalizedPath) {
-            let access = managedAccess(forVirtualPath: normalizedPath, user: user, privilege: privileges)
-            if !access.writable && !user.hasPrivilege(name: "wired.account.file.set_permissions") {
-                App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
-                return
-            }
-        } else if !user.hasPrivilege(name: "wired.account.file.set_permissions") {
+        // Write access to a managed folder does not imply the right to administer it.
+        guard user.hasPrivilege(name: "wired.account.file.set_permissions") else {
             App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
             return
         }
