@@ -3,6 +3,7 @@
 //  wired3
 //
 
+import Foundation
 import GRDB
 
 enum WiredMigrations {
@@ -55,6 +56,12 @@ enum WiredMigrations {
         }
         migrator.registerMigration("v16_offline_messages_encrypted") { db in
             try WiredMigrations.v16(db)
+        }
+        migrator.registerMigration("v17_offline_message_recipient_key") { db in
+            try WiredMigrations.v17(db)
+        }
+        migrator.registerMigration("v18_offline_devices") { db in
+            try WiredMigrations.v18(db)
         }
     }
 
@@ -435,6 +442,50 @@ enum WiredMigrations {
                 SELECT RAISE(ABORT, 'per-recipient offline message limit exceeded')
                 WHERE (SELECT COUNT(*) FROM offline_messages
                        WHERE recipient_identity = NEW.recipient_identity) >= 100;
+            END;
+        """)
+    }
+
+    // v18: Remember one key per device, and identify messages so that clients can confirm them.
+    static func v18(_ db: Database) throws {
+        try db.create(table: "offline_devices") { t in
+            t.column("username", .text).notNull()
+            t.column("public_key", .blob).notNull()
+            t.column("last_seen_at", .real).notNull()
+            t.primaryKey(["username", "public_key"])
+        }
+        try db.execute(sql: """
+            INSERT OR IGNORE INTO offline_devices (username, public_key, last_seen_at)
+            SELECT username, offline_public_key, COALESCE(last_login_at, 0) FROM users
+            WHERE username IS NOT NULL AND length(offline_public_key) = 32
+        """)
+
+        try db.alter(table: "offline_messages") { t in
+            t.add(column: "message_id", .text)
+        }
+        for id in try Int64.fetchAll(db, sql: "SELECT id FROM offline_messages") {
+            try db.execute(sql: "UPDATE offline_messages SET message_id = ? WHERE id = ?",
+                           arguments: [UUID().uuidString, id])
+        }
+    }
+
+    // v17: Record which key a message was encrypted for, so that it waits for the device able to
+    //      read it. The limit applies per key: an abandoned device must not block the account.
+    static func v17(_ db: Database) throws {
+        try db.alter(table: "offline_messages") { t in
+            t.add(column: "recipient_key", .blob)
+        }
+        try db.execute(sql: "DROP TRIGGER IF EXISTS offline_messages_per_recipient_limit")
+        try db.execute(sql: """
+            CREATE TRIGGER offline_messages_per_recipient_limit
+            BEFORE INSERT ON offline_messages
+            BEGIN
+                SELECT RAISE(ABORT, 'per-recipient offline message limit exceeded')
+                WHERE (SELECT COUNT(*) FROM offline_messages
+                       WHERE recipient_login = NEW.recipient_login
+                         AND recipient_key IS NEW.recipient_key) >= 100
+                   OR (SELECT COUNT(*) FROM offline_messages
+                       WHERE recipient_login = NEW.recipient_login) >= 1000;
             END;
         """)
     }

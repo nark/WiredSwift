@@ -884,6 +884,11 @@ extension ServerController {
 
         let updatedName = account.username ?? name
         if updatedName != name {
+            do {
+                try App.databaseController.dbQueue.write { try OfflineDevices.rename(name, to: updatedName, $0) }
+            } catch {
+                Logger.error("Failed to move offline messages of '\(name)' to '\(updatedName)': \(error)")
+            }
             self.broadcastAccountsChangedToSubscribers()
         }
 

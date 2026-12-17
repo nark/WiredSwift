@@ -60,6 +60,11 @@ public class ServerController: ServerDelegate {
     private let maxConcurrentConnections = 100
     private var pendingConnectionCount: Int = 0
     private let pendingConnectionLock = NSLock()
+
+    // Session each offline message is being delivered to, so that another one does not receive it
+    // too. An entry is only valid while its session is connected.
+    var offlineDeliveries: [Int64: UInt32] = [:]
+    let offlineDeliveriesLock = NSLock()
     private var idleUpdateTask: Task<Void, Never>?
 
     var startTime: Date?
@@ -76,6 +81,9 @@ public class ServerController: ServerDelegate {
 
     // SECURITY (FINDING_C_012): Rate limiting for broadcast messages per user
     static let broadcastRateLimitPerMinute: Int = 5
+
+    /// Largest encrypted offline message kept for a recipient.
+    static let maxOfflineMessageBytes = 64 * 1024
     var broadcastTimestamps: [UInt32: [Date]] = [:]
     let broadcastRateLock = NSLock()
 
@@ -516,6 +524,7 @@ public class ServerController: ServerDelegate {
         let leftNick = client.nick
 
         let app = App
+        let wasPresent = app?.clientsController?.isPresent(client) ?? false
         app?.filesController?.unsubscribeAll(client: client)
         client.isSubscribedToAccounts = false
         client.isSubscribedToBoards = false
@@ -524,9 +533,14 @@ public class ServerController: ServerDelegate {
         app?.chatsController?.removeUserFromAllChats(client: client, broadcastLeaves: broadcastLeaves)
         client.state = .DISCONNECTED
         app?.clientsController?.removeClient(client: client)
+        if let key = client.offlinePublicKey, let leftLogin {
+            _ = try? app?.databaseController?.dbQueue?.write { try OfflineDevices.touch(key, of: leftLogin, $0) }
+        }
 
-        if let login = leftLogin, !login.isEmpty,
-           let nick = leftNick, !nick.isEmpty {
+        if wasPresent,
+           let login = leftLogin, !login.isEmpty,
+           let nick = leftNick, !nick.isEmpty,
+           app?.clientsController?.presentLogins().contains(login) == false {
             self.broadcastOfflineUserEntry(login: login, nick: nick)
         }
     }
@@ -750,6 +764,10 @@ public class ServerController: ServerDelegate {
             self.receiveMessageSendMessage(client: client, message: message)
         } else if message.name == "wired.message.send_offline_message" {
             self.receiveMessageSendOfflineMessage(client: client, message: message)
+        } else if message.name == "wired.message.send_offline_copies" {
+            self.receiveMessageSendOfflineCopies(client: client, message: message)
+        } else if message.name == "wired.message.offline_received" {
+            self.receiveMessageOfflineReceived(client: client, message: message)
         } else if message.name == "wired.message.send_broadcast" {
             self.receiveMessageSendBroadcast(client: client, message: message)
         } else if message.name == "wired.attachment.create" {

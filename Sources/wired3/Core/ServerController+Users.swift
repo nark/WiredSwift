@@ -81,13 +81,30 @@ extension ServerController {
             return
         }
         let username = client.user?.username ?? ""
-        try? App.databaseController.dbQueue.write { db in
-            try db.execute(
-                sql: "UPDATE users SET offline_public_key = ?, offline_key_id = 'x25519' WHERE username = ?",
-                arguments: [keyData, username]
-            )
+        // Anyone can use the guest account: it must not receive private messages for later.
+        guard !username.isEmpty, username != "guest" else {
+            replyError(client: client, error: "wired.error.permission_denied", message: message)
+            return
         }
+        let connectedKeys = App.clientsController.messagingClients(withLogin: username).compactMap(\.offlinePublicKey)
+        do {
+            try App.databaseController.dbQueue.write { db in
+                // Devices still connected are in use, whenever they logged in.
+                for key in connectedKeys { try OfflineDevices.touch(key, of: username, db) }
+                try OfflineDevices.register(keyData, of: username, db)
+                try db.execute(
+                    sql: "UPDATE users SET offline_public_key = ?, offline_key_id = 'x25519' WHERE username = ?",
+                    arguments: [keyData, username]
+                )
+            }
+        } catch {
+            Logger.error("Failed to store public key of '\(username)': \(error)")
+            replyError(client: client, error: "wired.error.internal_error", message: message)
+            return
+        }
+        client.offlinePublicKey = keyData
         replyOK(client: client, message: message)
+        deliverOfflineMessages(to: client)
     }
 
     func receiveUserGetPublicKey(_ client: Client, _ message: P7Message) {
@@ -99,16 +116,16 @@ extension ServerController {
             replyError(client: client, error: "wired.error.invalid_message", message: message)
             return
         }
-        let keyData: Data? = try? App.databaseController.dbQueue.read { db in
-            guard let row = try Row.fetchOne(db, sql: "SELECT offline_public_key FROM users WHERE username = ?", arguments: [login]) else {
-                return nil
-            }
-            return row["offline_public_key"] as? Data
+        guard client.user?.hasPrivilege(name: "wired.account.message.send_offline_messages") == true else {
+            replyError(client: client, error: "wired.error.permission_denied", message: message)
+            return
         }
+        let keys = (try? App.databaseController.dbQueue.read { try OfflineDevices.keys(of: login, $0) }) ?? []
         let reply = P7Message(withName: "wired.user.public_key", spec: self.spec)
         reply.addParameter(field: "wired.message.offline.recipient_login", value: login)
-        if let data = keyData, !data.isEmpty {
-            reply.addParameter(field: "wired.user.public_key", value: data)
+        if let latestKey = keys.first {
+            reply.addParameter(field: "wired.user.public_key", value: latestKey)
+            reply.addParameter(field: "wired.user.public_keys", value: keys.map { $0.base64EncodedString() })
         }
         self.reply(client: client, reply: reply, message: message)
     }

@@ -124,83 +124,125 @@ extension ServerController {
 
     // MARK: - Offline messages
 
+    /// Clients older than protocol 3.3 send a single copy, for the last device the recipient used.
     func receiveMessageSendOfflineMessage(client: Client, message: P7Message) {
-        guard let senderUser = client.user else {
+        guard let recipientLogin = offlineRecipient(client: client, message: message) else { return }
+
+        // The server never stores a message that its administrator could read.
+        guard message.bool(forField: "wired.message.offline.encrypted") == true else {
+            App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
+            Logger.warning("Rejected unencrypted offline message for '\(recipientLogin)'")
+            return
+        }
+        guard let body = message.string(forField: "wired.message.message"), isValidOfflineBody(body) else {
+            App.serverController.replyError(client: client, error: "wired.error.invalid_message", message: message)
+            return
+        }
+
+        storeOfflineMessage(for: recipientLogin, client: client, message: message) { keys in
+            keys.first.map { [($0, body)] } ?? []
+        }
+    }
+
+    func receiveMessageSendOfflineCopies(client: Client, message: P7Message) {
+        guard let recipientLogin = offlineRecipient(client: client, message: message) else { return }
+
+        let keys = (message.stringList(forField: "wired.message.offline.recipient_keys") ?? [])
+            .compactMap { Data(base64Encoded: $0) }
+        let bodies = message.stringList(forField: "wired.message.offline.bodies") ?? []
+        guard !keys.isEmpty, keys.count == bodies.count, keys.count <= OfflineDevices.maxPerAccount,
+              Set(keys).count == keys.count, bodies.allSatisfy(isValidOfflineBody) else {
+            App.serverController.replyError(client: client, error: "wired.error.invalid_message", message: message)
+            return
+        }
+
+        storeOfflineMessage(for: recipientLogin, client: client, message: message) { knownKeys in
+            // A device may have been forgotten since the sender asked for the keys.
+            zip(keys, bodies).filter { knownKeys.contains($0.0) }
+        }
+    }
+
+    /// Deletes the copy that `client` confirms it has saved.
+    func receiveMessageOfflineReceived(client: Client, message: P7Message) {
+        guard let login = client.user?.username, let key = client.offlinePublicKey else {
             App.serverController.replyError(client: client, error: "wired.error.message_out_of_sequence", message: message)
             return
         }
-
-        guard senderUser.hasPrivilege(name: "wired.account.message.send_offline_messages") else {
-            App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
-            return
-        }
-
-        guard let recipientLogin = message.string(forField: "wired.message.offline.recipient_login"),
-              !recipientLogin.isEmpty else {
+        guard let messageID = message.string(forField: "wired.message.offline.id") else {
             App.serverController.replyError(client: client, error: "wired.error.invalid_message", message: message)
             return
         }
-
-        guard let body = message.string(forField: "wired.message.message"),
-              !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            App.serverController.replyError(client: client, error: "wired.error.invalid_message", message: message)
-            return
-        }
-
-        // Verify the recipient account exists. Reply with permission_denied (not
-        // user_not_found) to avoid leaking which logins are registered on the server.
-        guard App.usersController.userExists(withUsername: recipientLogin) else {
-            App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
-            return
-        }
-
-        // If the recipient is currently online, deliver immediately instead
-        if let onlineClient = App.clientsController.user(withLogin: recipientLogin) {
-            let reply = P7Message(withName: "wired.message.message", spec: self.spec)
-            reply.addParameter(field: "wired.user.id", value: client.userID)
-            reply.addParameter(field: "wired.message.message", value: body)
-            _ = self.send(message: reply, client: onlineClient)
-            App.serverController.replyOK(client: client, message: message)
-            return
-        }
-
-        let senderLogin = senderUser.username ?? ""
-        let isEncrypted = message.bool(forField: "wired.message.offline.encrypted") ?? false
-
-        // Offline messages are always stored encrypted. The recipient must have registered
-        // a public key (so the sender can encrypt), and the client must set is_encrypted=true.
-        // Plaintext storage is never acceptable — it would let server admins read private messages.
-        let recipientPublicKey: Data? = (try? App.databaseController.dbQueue.read { db in
-            let row = try Row.fetchOne(db,
-                sql: "SELECT offline_public_key FROM users WHERE username = ?",
-                arguments: [recipientLogin])
-            let keyData = row?["offline_public_key"] as? Data
-            return (keyData != nil && !keyData!.isEmpty) ? keyData : nil
-        }) ?? nil
-
-        guard let _ = recipientPublicKey else {
-            App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
-            Logger.warning("Rejected offline message for '\(recipientLogin)' — no public key registered (encryption required)")
-            return
-        }
-
-        guard isEncrypted else {
-            App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
-            Logger.warning("Rejected unencrypted offline message for '\(recipientLogin)' — is_encrypted must be true")
-            return
-        }
-
-        var offlineMessage = OfflineMessage(
-            senderLogin: senderLogin,
-            recipientLogin: recipientLogin,
-            body: body,
-            sentAt: Date(),
-            isEncrypted: isEncrypted
-        )
 
         do {
             try App.databaseController.dbQueue.write { db in
-                try offlineMessage.insert(db)
+                try db.execute(sql: """
+                    DELETE FROM offline_messages
+                    WHERE message_id = ? AND recipient_login = ? AND (recipient_key IS NULL OR recipient_key = ?)
+                """, arguments: [messageID, login, key])
+            }
+            App.serverController.replyOK(client: client, message: message)
+        } catch {
+            Logger.error("Failed to delete received offline message for '\(login)': \(error)")
+            App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
+        }
+    }
+
+    /// Checks that `client` may send an offline message and returns its recipient. Replies on failure.
+    private func offlineRecipient(client: Client, message: P7Message) -> String? {
+        guard let sender = client.user else {
+            App.serverController.replyError(client: client, error: "wired.error.message_out_of_sequence", message: message)
+            return nil
+        }
+        guard let recipient = message.string(forField: "wired.message.offline.recipient_login"), !recipient.isEmpty else {
+            App.serverController.replyError(client: client, error: "wired.error.invalid_message", message: message)
+            return nil
+        }
+        // An unknown recipient gets the same error, to avoid leaking which logins exist.
+        guard sender.hasPrivilege(name: "wired.account.message.send_offline_messages"),
+              App.usersController.userExists(withUsername: recipient) else {
+            App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
+            return nil
+        }
+        return recipient
+    }
+
+    private func isValidOfflineBody(_ body: String) -> Bool {
+        !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && body.utf8.count <= Self.maxOfflineMessageBytes
+    }
+
+    /// Stores the copies returned by `copies`, which receives the keys of the recipient, then
+    /// delivers them to the devices already connected.
+    private func storeOfflineMessage(for recipientLogin: String,
+                                     client: Client,
+                                     message: P7Message,
+                                     copies: ([Data]) -> [(key: Data, body: String)]) {
+        let senderLogin = client.user?.username ?? ""
+        do {
+            let hasDevice: Bool = try App.databaseController.dbQueue.write { db in
+                let copies = copies(try OfflineDevices.keys(of: recipientLogin, db))
+                let messageID = UUID().uuidString
+                let date = Date()
+                var stored = 0
+                var lastError: Error?
+                for copy in copies {
+                    var offlineMessage = OfflineMessage(senderLogin: senderLogin, recipientLogin: recipientLogin,
+                                                        body: copy.body, sentAt: date, isEncrypted: true,
+                                                        recipientKey: copy.key, messageID: messageID)
+                    do {
+                        try offlineMessage.insert(db)
+                        stored += 1
+                    } catch {
+                        // The queue of an unused device may be full: the others must still receive it.
+                        lastError = error
+                    }
+                }
+                if stored == 0, let lastError { throw lastError }
+                return stored > 0
+            }
+            guard hasDevice else {
+                App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
+                Logger.warning("Rejected offline message for '\(recipientLogin)' — no matching public key")
+                return
             }
         } catch {
             Logger.error("Failed to store offline message for '\(recipientLogin)': \(error)")
@@ -210,10 +252,16 @@ extension ServerController {
 
         App.serverController.replyOK(client: client, message: message)
         Logger.info("Offline message from '\(senderLogin)' stored for '\(recipientLogin)'")
+
+        // The recipient may have connected since the sender saw them offline.
+        for recipient in App.clientsController.messagingClients(withLogin: recipientLogin) {
+            self.deliverOfflineMessages(to: recipient)
+        }
     }
 
     func deliverOfflineMessages(to client: Client) {
-        guard let recipientLogin = client.user?.username else { return }
+        guard let recipientLogin = client.user?.username,
+              let recipientKey = client.offlinePublicKey else { return }
 
         struct PendingMessage {
             let id: Int64
@@ -222,19 +270,24 @@ extension ServerController {
             let body: String
             let sentAt: Date
             let isEncrypted: Bool
+            let messageID: String?
         }
 
+        // Two sessions may be served at the same time. Reading and claiming under one lock
+        // ensures that each message goes to only one of them.
+        offlineDeliveriesLock.lock()
         let messages: [PendingMessage]
         do {
-            messages = try App.databaseController.dbQueue.read { db in
+            let pending: [PendingMessage] = try App.databaseController.dbQueue.read { db in
                 let rows = try Row.fetchAll(db, sql: """
-                    SELECT om.id, om.sender_login, om.body, om.sent_at, om.is_encrypted,
+                    SELECT om.id, om.sender_login, om.body, om.sent_at, om.is_encrypted, om.message_id,
                            u.last_nick AS sender_nick
                     FROM offline_messages om
                     LEFT JOIN users u ON u.username = om.sender_login
                     WHERE om.recipient_login = ?
-                    ORDER BY om.sent_at ASC
-                """, arguments: [recipientLogin])
+                      AND (om.recipient_key IS NULL OR om.recipient_key = ?)
+                    ORDER BY om.sent_at ASC, om.id ASC
+                """, arguments: [recipientLogin, recipientKey])
                 return rows.map {
                     let encryptedInt: Int = $0["is_encrypted"] ?? 0
                     return PendingMessage(
@@ -243,20 +296,25 @@ extension ServerController {
                         senderNick: $0["sender_nick"],
                         body: $0["body"],
                         sentAt: $0["sent_at"],
-                        isEncrypted: encryptedInt != 0
+                        isEncrypted: encryptedInt != 0,
+                        messageID: $0["message_id"]
                     )
                 }
             }
+            messages = pending.filter { message in
+                guard let session = offlineDeliveries[message.id] else { return true }
+                return App.clientsController.user(withID: session)?.state != .LOGGED_IN
+            }
+            for message in messages { offlineDeliveries[message.id] = client.userID }
+            offlineDeliveriesLock.unlock()
         } catch {
+            offlineDeliveriesLock.unlock()
             Logger.error("Failed to load offline messages for '\(recipientLogin)': \(error)")
             return
         }
 
         guard !messages.isEmpty else { return }
 
-        // Track which message IDs were successfully written to the socket.
-        // Only those are deleted — if the connection drops mid-delivery the
-        // remaining messages stay in the DB and will be re-delivered on next login.
         var deliveredIDs: [Int64] = []
 
         for msg in messages {
@@ -270,12 +328,20 @@ extension ServerController {
             if msg.isEncrypted {
                 delivery.addParameter(field: "wired.message.offline.encrypted", value: true)
             }
+            if let messageID = msg.messageID {
+                delivery.addParameter(field: "wired.message.offline.id", value: messageID)
+            }
             if self.send(message: delivery, client: client) {
                 deliveredIDs.append(msg.id)
             }
         }
 
-        guard !deliveredIDs.isEmpty else { return }
+        let undeliveredIDs = messages.map(\.id).filter { !deliveredIDs.contains($0) }
+        offlineDeliveriesLock.withLock { undeliveredIDs.forEach { offlineDeliveries[$0] = nil } }
+
+        // Recent clients confirm each message once saved. For the others, sending it has to be enough.
+        guard !client.socket.peerKnows(messageNamed: "wired.message.offline_received"), !deliveredIDs.isEmpty else { return }
+        defer { offlineDeliveriesLock.withLock { deliveredIDs.forEach { offlineDeliveries[$0] = nil } } }
 
         do {
             _ = try App.databaseController.dbQueue.write { db in
@@ -296,7 +362,8 @@ extension ServerController {
             return
         }
 
-        let onlineLogins = Set(App.clientsController.allConnectedLogins())
+        var onlineLogins = App.clientsController.presentLogins()
+        if let ownLogin = user.username { onlineLogins.insert(ownLogin) }
 
         let entries: [(login: String, nick: String)]
         do {

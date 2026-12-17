@@ -174,9 +174,8 @@ extension ServerController {
             loginOverride: login
         )
 
-        // Send list of offline registered users, then deliver any queued offline messages
+        // Queued offline messages are delivered once the session registers its public key.
         self.sendOfflineUserList(to: client)
-        self.deliverOfflineMessages(to: client)
 
         return true
     }
