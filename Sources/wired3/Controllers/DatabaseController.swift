@@ -16,6 +16,16 @@ import SQLite3
 
 private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
+/// How long a connection waits for another one to finish writing.
+let sharedDatabaseTimeout: TimeInterval = 10
+
+/// Opens another connection to the database of the server, which waits while the file is in use.
+func openSharedDatabase(_ path: String, _ db: inout OpaquePointer?) -> Int32 {
+    let result = sqlite3_open(path, &db)
+    if result == SQLITE_OK { sqlite3_busy_timeout(db, Int32(sharedDatabaseTimeout * 1000)) }
+    return result
+}
+
 /// Owns the GRDB `DatabaseQueue` and runs all registered schema migrations.
 ///
 /// Every controller that needs database access receives a reference to the single
@@ -45,6 +55,9 @@ public class DatabaseController {
         do {
             var config = Configuration()
             config.label = "wired3"
+            // Other connections write to the same file: wait for them instead of failing.
+            config.busyMode = .timeout(sharedDatabaseTimeout)
+            config.defaultTransactionKind = .immediate
             config.prepareDatabase { db in
                 try db.execute(sql: "PRAGMA foreign_keys = ON")
                 try db.execute(sql: "PRAGMA journal_mode = WAL")
@@ -60,7 +73,7 @@ public class DatabaseController {
             // On a fresh server start there are no active readers, so TRUNCATE is safe.
             // This prevents accumulated stale FTS5 shadow-table writes in the WAL from
             // causing SQLITE_IOERR on the first write transaction after a crash.
-            try dbQueue.write { db in
+            try dbQueue.writeWithoutTransaction { db in
                 try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)")
             }
 
