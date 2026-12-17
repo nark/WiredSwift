@@ -92,6 +92,52 @@ final class AccountAndFolderPrivilegeIntegrationTests: SerializedIntegrationTest
         XCTAssertEqual(File.FileType.type(path: dropbox), .directory)
     }
 
+    // MARK: - Moving files out of managed folders
+
+    func testMovingFileOutOfDropBoxRequiresReadAccess() throws {
+        let runtime = try startRuntime()
+        defer { try? runtime.stop(cleanup: true) }
+        try addUser("writer", passwordHash: "pw".sha256())
+        let source = makeFolder(runtime, "Drop", type: .dropbox)
+        let target = makeFolder(runtime, "Open", type: .dropbox, mode: [.everyoneRead, .everyoneWrite])
+        for name in ["kept.txt", "moved.txt"] {
+            try Data("content".utf8).write(to: URL(fileURLWithPath: source).appendingPathComponent(name))
+        }
+        try FileManager.default.createDirectory(atPath: source + "/Sub", withIntermediateDirectories: false)
+
+        let writer = try connectAndAuthenticate(runtime: runtime, username: "writer", password: "pw").socket
+        defer { writer.disconnect() }
+        let denied = try send(moveMessage(writer, from: "/Drop/kept.txt", to: "/Open/kept.txt"), on: writer)
+        XCTAssertEqual(denied.string(forField: "wired.error.string"), "wired.error.permission_denied")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target + "/kept.txt"))
+        XCTAssertEqual(
+            try send(moveMessage(writer, from: "/Drop/kept.txt", to: "/Drop/Sub/kept.txt"), on: writer).name,
+            "wired.okay"
+        )
+
+        let admin = try connectAndAuthenticate(runtime: runtime, username: "it_admin", password: "secret").socket
+        defer { admin.disconnect() }
+        XCTAssertEqual(
+            try send(moveMessage(admin, from: "/Drop/moved.txt", to: "/Open/moved.txt"), on: admin).name,
+            "wired.okay"
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: target + "/moved.txt"))
+    }
+
+    func testMovingFileOutOfSyncFolderOnlyRequiresWriteAccess() throws {
+        let runtime = try startRuntime()
+        defer { try? runtime.stop(cleanup: true) }
+        try addUser("writer", passwordHash: "pw".sha256())
+        let source = makeFolder(runtime, "Sync", type: .sync)
+        let target = makeFolder(runtime, "Open", type: .dropbox, mode: [.everyoneRead, .everyoneWrite])
+        try Data("content".utf8).write(to: URL(fileURLWithPath: source).appendingPathComponent("a.txt"))
+
+        let writer = try connectAndAuthenticate(runtime: runtime, username: "writer", password: "pw").socket
+        defer { writer.disconnect() }
+        XCTAssertEqual(try send(moveMessage(writer, from: "/Sync/a.txt", to: "/Open/a.txt"), on: writer).name, "wired.okay")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: target + "/a.txt"))
+    }
+
     // MARK: - Helpers
 
     private func startRuntime() throws -> IntegrationServerRuntime {
@@ -142,6 +188,13 @@ final class AccountAndFolderPrivilegeIntegrationTests: SerializedIntegrationTest
             message.addParameter(field: "wired.file.\(scope).read", value: true)
             message.addParameter(field: "wired.file.\(scope).write", value: true)
         }
+        return message
+    }
+
+    private func moveMessage(_ socket: P7Socket, from: String, to: String) -> P7Message {
+        let message = P7Message(withName: "wired.file.move", spec: socket.spec)
+        message.addParameter(field: "wired.file.path", value: from)
+        message.addParameter(field: "wired.file.new_path", value: to)
         return message
     }
 

@@ -829,7 +829,12 @@ public class FilesController {
         let isRenameOnly = fromDirectory == toDirectory
 
         if let privilege = dropBoxPrivileges(forVirtualPath: normalizedFromPath) {
-            if !managedAccess(forVirtualPath: normalizedFromPath, user: user, privilege: privilege).writable {
+            let access = managedAccess(forVirtualPath: normalizedFromPath, user: user, privilege: privilege)
+            // As for deletion, leaving a drop box requires read access. Sync folders only need write access.
+            let leavesDropBox = !isRenameOnly
+                && syncRealPath(inVirtualPath: normalizedFromPath) == nil
+                && managedRealPath(inVirtualPath: normalizedFromPath) != managedRealPath(inVirtualPath: normalizedToPath)
+            if !access.writable || (leavesDropBox && !access.readable) {
                 App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
                 return
             }
