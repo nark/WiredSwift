@@ -115,6 +115,7 @@ open class Connection: NSObject {
     private var pingCheckTimer: Timer!
 
     private var listener: DispatchWorkItem!
+    private var earlyMessages: [P7Message] = []
 
     /// A compact human-readable identifier for this connection in the form `login@hostname:port`.
     public var URI: String {
@@ -434,7 +435,11 @@ open class Connection: NSObject {
         self.stopListening()
 
         // we use a worker to ensure previous thread was terminated
+        let earlyMessages = self.earlyMessages
+        self.earlyMessages = []
         listener = DispatchWorkItem {
+           earlyMessages.forEach(self.handleMessage)
+
            while self.interactive == true && self.socket.connected == true {
                do {
                    let message = try self.socket.readMessage()
@@ -551,7 +556,7 @@ open class Connection: NSObject {
 
         _ = self.send(message: message)
 
-        let response = try self.socket.readMessage()
+        let response = try self.readLoginReply(named: "wired.login")
 
         if let uid = response.uint32(forField: "wired.user.id") {
             self.userID = uid
@@ -569,7 +574,7 @@ open class Connection: NSObject {
         }
 
         // read account priviledges
-        let privilegesMessage = try self.socket.readMessage()
+        let privilegesMessage = try self.readLoginReply(named: "wired.account.privileges")
 
         privilegesMessage.parameterKeys.forEach({ (key) in
             self.privileges.append(key)
@@ -579,6 +584,18 @@ open class Connection: NSObject {
             for d in self.delegates {
                 d.connectionDidReceivePriviledges(connection: self, message: privilegesMessage)
             }
+        }
+    }
+
+    /// Reads the expected reply, or the refusal sent instead.
+    ///
+    /// Some servers may already notify the client of other users' activity at this point: these
+    /// messages are handled once the login is complete.
+    private func readLoginReply(named name: String) throws -> P7Message {
+        while true {
+            let message = try self.socket.readMessage()
+            if [name, "wired.error", "wired.banned"].contains(message.name) { return message }
+            self.earlyMessages.append(message)
         }
     }
 

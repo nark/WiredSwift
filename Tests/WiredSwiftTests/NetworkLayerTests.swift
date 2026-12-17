@@ -226,7 +226,7 @@ final class NetworkLayerTests: XCTestCase {
         XCTAssertNil(serverError)
         XCTAssertEqual(connection.userID, 123)
         XCTAssertEqual(connection.serverInfo?.serverName, "Test Wired")
-        XCTAssertTrue(connection.privileges.contains("wired.account.settings.get_settings"))
+        XCTAssertEqual(connection.privileges, ["wired.account.settings.get_settings"])
 
         connection.disconnect()
         listener.close()
@@ -573,13 +573,23 @@ final class NetworkLayerTests: XCTestCase {
         }
 
         _ = try socket.readMessage(timeout: 2.0, enforceDeadline: true) // wired.send_login
-        let loginReply = P7Message(withName: "wired.okay", spec: spec)
+        _ = socket.write(otherUserStatus(spec: spec))
+        let loginReply = P7Message(withName: "wired.login", spec: spec)
         loginReply.addParameter(field: "wired.user.id", value: userID)
         _ = socket.write(loginReply)
 
-        let privileges = P7Message(withName: "wired.okay", spec: spec)
+        _ = socket.write(otherUserStatus(spec: spec))
+        let privileges = P7Message(withName: "wired.account.privileges", spec: spec)
         privileges.addParameter(field: "wired.account.settings.get_settings", value: UInt32(1))
         _ = socket.write(privileges)
+    }
+
+    /// Activity of another user, which a server may notify while a client logs in.
+    private func otherUserStatus(spec: P7Spec) -> P7Message {
+        let message = P7Message(withName: "wired.chat.user_status", spec: spec)
+        message.addParameter(field: "wired.chat.id", value: UInt32(1))
+        message.addParameter(field: "wired.user.id", value: UInt32(999))
+        return message
     }
 }
 
