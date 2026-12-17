@@ -3,7 +3,7 @@
              xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
              xsi:schemaLocation="http://www.read-write.fr/wired/html/p7-specification.xsd"
              name="Wired"
-             version="3.2">
+             version="3.3">
     <p7:documentation>
         TBD
         
@@ -409,6 +409,28 @@
         <p7:field name="wired.message.offline.encrypted" type="bool" id="5015" version="3.0">
             <p7:documentation>
                 If true, the message body is an ECIES-encrypted blob rather than plaintext.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.user.public_keys" type="list" listtype="string" id="5016" version="3.3">
+            <p7:documentation>
+                Base64-encoded X25519 public keys of the devices of a user, most recently used first.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.message.offline.recipient_keys" type="list" listtype="string" id="5017" version="3.3">
+            <p7:documentation>
+                Base64-encoded public keys, in the same order as [field:wired.message.offline.bodies].
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.message.offline.bodies" type="list" listtype="string" id="5018" version="3.3">
+            <p7:documentation>
+                Copies of one message, each encrypted for the key at the same position in
+                [field:wired.message.offline.recipient_keys].
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.message.offline.id" type="string" id="5019" version="3.3">
+            <p7:documentation>
+                Stable identifier (UUID) of an offline message, shared by all its copies. A message
+                delivered again after an interruption keeps the same identifier.
             </p7:documentation>
         </p7:field>
 
@@ -1975,6 +1997,7 @@
             <p7:parameter field="wired.transaction" version="3.0" />
             <p7:parameter field="wired.message.offline.recipient_login" use="required" version="3.0" />
             <p7:parameter field="wired.user.public_key" version="3.0" />
+            <p7:parameter field="wired.user.public_keys" version="3.3" />
         </p7:message>
 
         <p7:message name="wired.chat.join_chat" id="4000" version="2.0">
@@ -2439,6 +2462,28 @@
             <p7:parameter field="wired.message.offline.date" use="required" version="3.0" />
             <p7:parameter field="wired.message.offline.sender_nick" use="optional" version="3.0" />
             <p7:parameter field="wired.message.offline.encrypted" use="optional" version="3.0" />
+            <p7:parameter field="wired.message.offline.id" use="optional" version="3.3" />
+        </p7:message>
+
+        <p7:message name="wired.message.send_offline_copies" id="5012" version="3.3">
+            <p7:documentation>
+                Send one private message to every device of an offline user. The sender encrypts a
+                copy for each key returned in [field:wired.user.public_keys].
+                Requires [field:wired.account.message.send_offline_messages] privilege.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.3" />
+            <p7:parameter field="wired.message.offline.recipient_login" use="required" version="3.3" />
+            <p7:parameter field="wired.message.offline.recipient_keys" use="required" version="3.3" />
+            <p7:parameter field="wired.message.offline.bodies" use="required" version="3.3" />
+        </p7:message>
+
+        <p7:message name="wired.message.offline_received" id="5013" version="3.3">
+            <p7:documentation>
+                Confirms that an offline message was saved by the client. The server then deletes the
+                copy of this device. Without confirmation it is delivered again at the next login.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.3" />
+            <p7:parameter field="wired.message.offline.id" use="required" version="3.3" />
         </p7:message>
 
         <p7:message name="wired.board.get_boards" id="6000" version="2.0">

@@ -255,6 +255,10 @@ public class UsersController: TableController, SocketPasswordDelegate {
                     .filter(Column("user_id") == userID)
                     .deleteAll(db)
                 try user.delete(db)
+                // A new account with the same login must not inherit messages or devices.
+                if let username = user.username {
+                    try OfflineDevices.deleteAll(of: username, db)
+                }
             }
             return true
         } catch {

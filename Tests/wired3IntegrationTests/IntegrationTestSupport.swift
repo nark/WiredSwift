@@ -294,8 +294,8 @@ final class IntegrationServerRuntime {
         app.indexController.totalFilesCount
     }
 
-    func connectClient(username: String, password plainPassword: String) throws -> P7Socket {
-        let spec = P7Spec(withPath: specPath)
+    func connectClient(username: String, password plainPassword: String, specPath: String? = nil) throws -> P7Socket {
+        let spec = P7Spec(withPath: specPath ?? self.specPath)
         let socket = P7Socket(hostname: "127.0.0.1", port: port, spec: spec)
         socket.cipherType = .ECDH_AES256_SHA256
         socket.checksum = .SHA2_256
@@ -468,9 +468,10 @@ final class ConcurrentStartBarrier {
 func connectAndAuthenticate(
     runtime: IntegrationServerRuntime,
     username: String,
-    password: String
+    password: String,
+    specPath: String? = nil
 ) throws -> SyncUserClient {
-    let socket = try runtime.connectClient(username: username, password: password)
+    let socket = try runtime.connectClient(username: username, password: password, specPath: specPath)
     try sendClientInfoAndExpectServerInfo(socket: socket)
     let login = try sendLoginAndExpectSuccess(socket: socket, username: username, password: password)
     drainMessages(socket: socket)

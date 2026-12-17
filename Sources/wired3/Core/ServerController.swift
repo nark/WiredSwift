@@ -61,8 +61,9 @@ public class ServerController: ServerDelegate {
     private var pendingConnectionCount: Int = 0
     private let pendingConnectionLock = NSLock()
 
-    // Offline messages being delivered, so that concurrent sessions do not receive them twice.
-    var offlineDeliveries: Set<Int64> = []
+    // Session each offline message is being delivered to, so that another one does not receive it
+    // too. An entry is only valid while its session is connected.
+    var offlineDeliveries: [Int64: UInt32] = [:]
     let offlineDeliveriesLock = NSLock()
     private var idleUpdateTask: Task<Void, Never>?
 
@@ -532,6 +533,9 @@ public class ServerController: ServerDelegate {
         app?.chatsController?.removeUserFromAllChats(client: client, broadcastLeaves: broadcastLeaves)
         client.state = .DISCONNECTED
         app?.clientsController?.removeClient(client: client)
+        if let key = client.offlinePublicKey, let leftLogin {
+            _ = try? app?.databaseController?.dbQueue?.write { try OfflineDevices.touch(key, of: leftLogin, $0) }
+        }
 
         if wasPresent,
            let login = leftLogin, !login.isEmpty,
@@ -760,6 +764,10 @@ public class ServerController: ServerDelegate {
             self.receiveMessageSendMessage(client: client, message: message)
         } else if message.name == "wired.message.send_offline_message" {
             self.receiveMessageSendOfflineMessage(client: client, message: message)
+        } else if message.name == "wired.message.send_offline_copies" {
+            self.receiveMessageSendOfflineCopies(client: client, message: message)
+        } else if message.name == "wired.message.offline_received" {
+            self.receiveMessageOfflineReceived(client: client, message: message)
         } else if message.name == "wired.message.send_broadcast" {
             self.receiveMessageSendBroadcast(client: client, message: message)
         } else if message.name == "wired.attachment.create" {
