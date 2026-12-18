@@ -370,8 +370,8 @@ level = info
         _ = Logger.setFileDestination(logFilePath)
         // Rotate at most once per day (not every minute, which is the default).
         Logger.setTimeLimit(.Day)
-        // Allow up to 50 MB before size-based rotation.
-        Logger.setLimitLogSize(50 * 1024 * 1024)
+        // Rotated, not erased: seven previous files are kept, 80 MB at most in all.
+        Logger.setLimitLogSize(10 * 1024 * 1024)
 
         // --debug flag forces DEBUG level and overrides config.
         if debugMode {

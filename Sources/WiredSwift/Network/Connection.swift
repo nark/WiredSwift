@@ -226,12 +226,12 @@ open class Connection: NSObject {
     ///
     /// - Parameters:
     ///   - url: The `Url` containing hostname, port, login, and password.
-    ///   - cipher: TLS cipher suite to negotiate. Defaults to ECDH + AES-256 + SHA-256.
+    ///   - cipher: Cipher suite to negotiate. Defaults to ECDH + ChaCha20-Poly1305.
     ///   - compression: Payload compression algorithm. Defaults to DEFLATE.
-    ///   - checksum: Checksum algorithm for message integrity. Defaults to SHA-256.
+    ///   - checksum: Checksum algorithm for message integrity. Defaults to HMAC-SHA-256.
     /// - Throws: Any `Error` thrown by the socket or handshake steps. Delegates also receive
     ///   `connectionDidFailToConnect` when the initial TCP connect fails.
-    public func connect(withUrl url: Url, cipher: P7Socket.CipherType = .ECDH_AES256_SHA256, compression: P7Socket.Compression = .DEFLATE, checksum: P7Socket.Checksum = .SHA2_256) throws {
+    public func connect(withUrl url: Url, cipher: P7Socket.CipherType = .ECDH_CHACHA20_POLY1305, compression: P7Socket.Compression = .DEFLATE, checksum: P7Socket.Checksum = .HMAC_256) throws {
         self.url    = url
         self.socket = P7Socket(hostname: self.url.hostname, port: self.url.port, spec: self.spec)
 

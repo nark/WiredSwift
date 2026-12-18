@@ -30,6 +30,49 @@ final class LoggerRuntimeTests: XCTestCase {
         super.tearDown()
     }
 
+    /// A full log used to be erased: whoever filled it also removed what came before.
+    func testFullLogIsPutAsideInsteadOfErased() throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory); Logger.setKeptLogFiles(7) }
+        XCTAssertTrue(Logger.setFileDestination(directory.path))
+        let path = try XCTUnwrap(Logger.getFileDestination())
+        Logger.setDestinations([.File])
+        Logger.setTimeLimit(.Day)
+        Logger.setLimitLogSize(200)
+        Logger.setKeptLogFiles(2)
+        Logger.setMaxLevel(.INFO)
+
+        for rank in 1...4 {
+            Logger.info("entry \(rank) " + String(repeating: "x", count: 220))
+        }
+
+        // Each entry fills the file: the next one puts it aside. Only two previous files are kept.
+        func content(_ suffix: String) -> String { (try? String(contentsOfFile: path + suffix, encoding: .utf8)) ?? "" }
+        XCTAssertTrue(content("").contains("entry 4 "))
+        XCTAssertTrue(content(".1").contains("entry 3 "))
+        XCTAssertTrue(content(".2").contains("entry 2 "))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path + ".3"))
+    }
+
+    func testLoggedTextCannotForgeALine() throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        XCTAssertTrue(Logger.setFileDestination(directory.path))
+        let path = try XCTUnwrap(Logger.getFileDestination())
+        Logger.setDestinations([.File])
+        Logger.setTimeLimit(.Day)
+        Logger.setLimitLogSize(1_000_000)
+        Logger.setMaxLevel(.INFO)
+
+        Logger.info("nick is evil\r\n01-01-2026 00:00:00 INFO -> [Wired3]\t admin logged in\u{1B}[2J\u{2028}end")
+
+        let lines = try String(contentsOfFile: path, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertTrue(lines[0].contains("evil\\r\\n01-01-2026"))
+        XCTAssertTrue(lines[0].contains("\\u{1b}[2J\\u{2028}end"))
+        XCTAssertEqual(Logger.singleLine("plain text\twith a tab, é and 🙂"), "plain text\twith a tab, é and 🙂")
+    }
+
     func testSetFileDestinationNilReturnsFalse() {
         XCTAssertFalse(Logger.setFileDestination(nil))
     }

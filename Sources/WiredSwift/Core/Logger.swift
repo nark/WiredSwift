@@ -116,6 +116,8 @@ public class Logger {
     lazy var filePath: URL? = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.appendingPathComponent(fileName)
     public var outputs: [Output]     = [.Stdout]
     public var sizeLimit: UInt64     = 1_000_000
+    /// How many previous log files are kept beside the current one (`name.1` is the most recent).
+    public var keptFiles: Int        = 7
     public var timeLimit: TimeLimit  = .Minute
     public var startDate: Date       = Date()
 
@@ -189,6 +191,8 @@ public class Logger {
         let tagName: String = tag ?? self.targetName
 
         /* DATE SEVERITY -> [TAG]        MESSAGE */
+        // What is logged often comes from the network: it must not be able to forge log lines.
+        let string = Logger.singleLine(string)
         let outputString: String = "\(df.string(from: date)) \(severity.description) -> [\(tagName)]\t \(string)"
 
         if let d = Logger.delegate {
@@ -237,9 +241,7 @@ public class Logger {
         let path = fileURL.path
 
         if getFileSize(atPath: path) > self.sizeLimit {
-            do {
-                try FileManager.default.removeItem(at: fileURL)
-            } catch {}
+            rotate(fileURL)
         }
 
         Logger.eraseFileByTime()
@@ -362,12 +364,61 @@ public class Logger {
 
         if t >= 1 {
             if let path = shared.withFileLock({ shared.filePath }) {
-                Logger.removeLogFile(path)
                 shared.withFileLock {
+                    shared.rotate(path)
                     shared.startDate = Date()
                 }
             }
         }
+    }
+
+    /// Puts the current file aside as `name.1` and shifts the previous ones, dropping the oldest:
+    /// what happened before a rotation stays readable.
+    private func rotate(_ fileURL: URL) {
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: fileURL.path) else { return }
+        func aside(_ rank: Int) -> URL { URL(fileURLWithPath: fileURL.path + ".\(rank)") }
+
+        guard keptFiles > 0 else {
+            try? manager.removeItem(at: fileURL)
+            return
+        }
+        try? manager.removeItem(at: aside(keptFiles))
+        for rank in stride(from: keptFiles - 1, through: 1, by: -1) {
+            try? manager.moveItem(at: aside(rank), to: aside(rank + 1))
+        }
+        do {
+            try manager.moveItem(at: fileURL, to: aside(1))
+        } catch {
+            // Never let a file that cannot be moved grow without limit.
+            try? manager.removeItem(at: fileURL)
+        }
+    }
+
+    /// Sets how many previous log files are kept beside the current one.
+    public static func setKeptLogFiles(_ count: Int) {
+        shared.withFileLock { shared.keptFiles = max(0, count) }
+    }
+
+    /// The message on one line: line breaks and other control characters are written as escapes.
+    static func singleLine(_ string: String) -> String {
+        func isUnsafe(_ scalar: Unicode.Scalar) -> Bool {
+            (scalar.value < 0x20 && scalar != "\t") || scalar.value == 0x7F
+                || (0x80...0x9F).contains(scalar.value) || scalar.value == 0x2028 || scalar.value == 0x2029
+        }
+        guard string.unicodeScalars.contains(where: isUnsafe) else { return string }
+
+        var result = String.UnicodeScalarView()
+        for scalar in string.unicodeScalars {
+            switch scalar {
+            case "\n": result.append(contentsOf: "\\n".unicodeScalars)
+            case "\r": result.append(contentsOf: "\\r".unicodeScalars)
+            case _ where isUnsafe(scalar):
+                result.append(contentsOf: "\\u{\(String(scalar.value, radix: 16))}".unicodeScalars)
+            default: result.append(scalar)
+            }
+        }
+        return String(result)
     }
 
     /**

@@ -46,4 +46,16 @@ final class OlderClientsIntegrationTests: SerializedIntegrationTestCase {
         try sendClientInfoAndExpectServerInfo(socket: current)
         current.disconnect()
     }
+
+    func testOlderClientNoticeIsNotRepeatedForEveryConnection() {
+        let notice = OlderClientNotice(interval: 3600, capacity: 2)
+        let start = Date()
+
+        XCTAssertTrue(notice.isDue(for: "192.0.2.1", now: start))
+        XCTAssertFalse(notice.isDue(for: "192.0.2.1", now: start.addingTimeInterval(60)))
+        XCTAssertTrue(notice.isDue(for: "192.0.2.2", now: start.addingTimeInterval(61)))
+        // Full: a third address within the hour is not remembered, and not announced.
+        XCTAssertFalse(notice.isDue(for: "192.0.2.3", now: start.addingTimeInterval(62)))
+        XCTAssertTrue(notice.isDue(for: "192.0.2.1", now: start.addingTimeInterval(3601)))
+    }
 }

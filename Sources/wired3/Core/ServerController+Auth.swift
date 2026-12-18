@@ -12,27 +12,27 @@ extension ServerController {
         client.state = .GAVE_CLIENT_INFO
 
         if let applicationName = message.string(forField: "wired.info.application.name") {
-            client.applicationName = applicationName
+            client.applicationName = ServerController.clipped(applicationName, to: ServerController.clientInfoLengthLimit)
         }
 
         if let applicationVersion = message.string(forField: "wired.info.application.version") {
-            client.applicationVersion = applicationVersion
+            client.applicationVersion = ServerController.clipped(applicationVersion, to: ServerController.clientInfoLengthLimit)
         }
 
         if let applicationBuild = message.string(forField: "wired.info.application.build") {
-            client.applicationBuild = applicationBuild
+            client.applicationBuild = ServerController.clipped(applicationBuild, to: ServerController.clientInfoLengthLimit)
         }
 
         if let osName = message.string(forField: "wired.info.os.name") {
-            client.osName = osName
+            client.osName = ServerController.clipped(osName, to: ServerController.clientInfoLengthLimit)
         }
 
         if let osVersion = message.string(forField: "wired.info.os.version") {
-            client.osVersion = osVersion
+            client.osVersion = ServerController.clipped(osVersion, to: ServerController.clientInfoLengthLimit)
         }
 
         if let arch = message.string(forField: "wired.info.arch") {
-            client.arch = arch
+            client.arch = ServerController.clipped(arch, to: ServerController.clientInfoLengthLimit)
         }
 
         if let supportsRsrc = message.bool(forField: "wired.info.supports_rsrc") {

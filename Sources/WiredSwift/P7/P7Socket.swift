@@ -1650,7 +1650,7 @@ public class P7Socket: NSObject {
             throw P7SocketError.keyExchangeFailed(message)
         }
         let clientKeyMsg = P7Message(withName: "p7.encryption.client_key", spec: self.spec)
-        clientKeyMsg.addParameter(field: "p7.encryption.client_password", value: passwordSignature)
+        clientKeyMsg.addParameter(field: "p7.encryption.client_password", value: try self.sealedProof(passwordSignature))
         clientKeyMsg.addParameter(field: "p7.encryption.password_salt", value: sessionSalt)
         _ = self.write(clientKeyMsg)
 
@@ -1667,11 +1667,12 @@ public class P7Socket: NSObject {
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
         }
-        guard let serverPasswordSignature = acknowledgeMsg.data(forField: "p7.encryption.server_password") else {
+        guard let sealedServerPassword = acknowledgeMsg.data(forField: "p7.encryption.server_password") else {
             let message = "Message has no 'p7.encryption.server_password' field"
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
         }
+        let serverPasswordSignature = try self.openedProof(sealedServerPassword)
         if !ecdsa.verify(data: clientPassword2, withSignature: serverPasswordSignature) {
             let message = "Server password mismatch for '\(self.username)' during key exchange"
             Logger.error(message)
@@ -1841,11 +1842,12 @@ public class P7Socket: NSObject {
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
         }
-        guard let clientPasswordSignature = clientKeyMsg.data(forField: "p7.encryption.client_password") else {
+        guard let sealedClientPassword = clientKeyMsg.data(forField: "p7.encryption.client_password") else {
             let message = "Message has no 'p7.encryption.client_password' field"
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
         }
+        let clientPasswordSignature = try self.openedProof(sealedClientPassword)
 
         // Step 5-6: derive base_hash then saltedPasswordData (mirror client derivation)
         let passwordData = self.password.data(using: .utf8)!
@@ -1904,7 +1906,7 @@ public class P7Socket: NSObject {
             throw P7SocketError.keyExchangeFailed(message)
         }
         let acknowledgeMsg = P7Message(withName: "p7.encryption.acknowledge", spec: self.spec)
-        acknowledgeMsg.addParameter(field: "p7.encryption.server_password", value: serverPasswordSignature)
+        acknowledgeMsg.addParameter(field: "p7.encryption.server_password", value: try self.sealedProof(serverPasswordSignature))
         if !self.write(acknowledgeMsg) {
             let message = "Cannot write acknowledge message"
             Logger.error(message)
@@ -2061,6 +2063,26 @@ public class P7Socket: NSObject {
         }
         self.digest = Digest(type: self.checksum, key: keys[isClient ? 0 : 1].hexEncodedString())
         self.receiveDigest = Digest(type: self.checksum, key: keys[isClient ? 1 : 0].hexEncodedString())
+    }
+
+    /// From P7 1.4 on the password proofs travel encrypted with the keys of the exchange: anyone
+    /// who could read one could try passwords against it at leisure, without asking the server.
+    private func sealedProof(_ proof: Data) throws -> Data {
+        guard self.usesDirectionalKeys else { return proof }
+        do {
+            return try self.sslCipher.encrypt(data: proof)
+        } catch {
+            throw P7SocketError.keyExchangeFailed("Cannot encrypt the password proof")
+        }
+    }
+
+    private func openedProof(_ sealed: Data) throws -> Data {
+        guard self.usesDirectionalKeys else { return sealed }
+        do {
+            return try self.sslCipher.decrypt(data: sealed)
+        } catch {
+            throw P7SocketError.keyExchangeFailed("Cannot decrypt the password proof")
+        }
     }
 
     /// Both peers build the same key here: the proof it signs shows knowledge of the password.

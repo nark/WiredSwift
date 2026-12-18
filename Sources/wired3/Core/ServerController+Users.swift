@@ -49,10 +49,20 @@ extension ServerController {
         }
     }
 
+    /// What a user says about itself is kept in memory and repeated to everyone: it is bounded.
+    static let nickLengthLimit = 128
+    static let statusLengthLimit = 256
+    static let iconSizeLimit = 256 * 1024
+    static let clientInfoLengthLimit = 128
+
+    static func clipped(_ string: String, to limit: Int) -> String {
+        string.count > limit ? String(string.prefix(limit)) : string
+    }
+
     func receiveUserSetNick(_ client: Client, _ message: P7Message) {
         let previousNick = client.nick ?? ""
         if let nick = message.string(forField: "wired.user.nick") {
-            client.nick = nick
+            client.nick = ServerController.clipped(nick, to: ServerController.nickLengthLimit)
         }
 
         let response = P7Message(withName: "wired.okay", spec: self.spec)
@@ -142,7 +152,7 @@ extension ServerController {
 
     func receiveUserSetStatus(_ client: Client, _ message: P7Message) {
         if let status = message.string(forField: "wired.user.status") {
-            client.status = status
+            client.status = ServerController.clipped(status, to: ServerController.statusLengthLimit)
         }
 
         let response = P7Message(withName: "wired.okay", spec: self.spec)
@@ -156,6 +166,11 @@ extension ServerController {
 
     func receiveUserSetIcon(_ client: Client, _ message: P7Message) {
         if let icon = message.data(forField: "wired.user.icon") {
+            // Every icon is kept in memory and sent again to each user of the server.
+            guard icon.count <= ServerController.iconSizeLimit else {
+                replyError(client: client, error: "wired.error.invalid_message", message: message)
+                return
+            }
             client.icon = icon
         }
 

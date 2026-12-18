@@ -63,9 +63,37 @@ final class HostileInputIntegrationTests: SerializedIntegrationTestCase {
         try withServer { runtime in
             let client = try connectAndAuthenticate(runtime: runtime, username: "user", password: "pw").socket
 
+            let status = P7Message(withName: "wired.user.set_status", spec: client.spec)
+            status.addParameter(field: "wired.user.status", value: String(repeating: "s", count: 3 * 1024 * 1024))
+            XCTAssertTrue(client.write(status))
+            _ = try readMessage(from: client, expectedName: "wired.okay", maxReads: 20)
+        }
+    }
+
+    /// Nickname, status and icon are kept in memory and repeated to every user.
+    func testWhatAUserSaysAboutItselfIsBounded() throws {
+        try withServer { runtime in
+            let client = try connectAndAuthenticate(runtime: runtime, username: "user", password: "pw").socket
+
+            for (name, field) in [("wired.user.set_nick", "wired.user.nick"), ("wired.user.set_status", "wired.user.status")] {
+                let message = P7Message(withName: name, spec: client.spec)
+                message.addParameter(field: field, value: String(repeating: "é", count: 5000))
+                XCTAssertTrue(client.write(message))
+                _ = try readMessage(from: client, expectedName: "wired.okay", maxReads: 20)
+            }
             let icon = P7Message(withName: "wired.user.set_icon", spec: client.spec)
-            icon.addParameter(field: "wired.user.icon", value: Data(repeating: 7, count: 3 * 1024 * 1024))
+            icon.addParameter(field: "wired.user.icon", value: Data(repeating: 7, count: 300 * 1024))
             XCTAssertTrue(client.write(icon))
+            _ = try readMessage(from: client, expectedName: "wired.error", maxReads: 20)
+
+            let seen = try XCTUnwrap(App.clientsController.user(withLogin: "user"))
+            XCTAssertEqual(seen.nick?.count, 128)
+            XCTAssertEqual(seen.status?.count, 256)
+            XCTAssertLessThan(seen.icon?.count ?? 0, 300 * 1024)
+
+            let small = P7Message(withName: "wired.user.set_icon", spec: client.spec)
+            small.addParameter(field: "wired.user.icon", value: Data(repeating: 7, count: 100 * 1024))
+            XCTAssertTrue(client.write(small))
             _ = try readMessage(from: client, expectedName: "wired.okay", maxReads: 20)
         }
     }

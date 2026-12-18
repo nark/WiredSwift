@@ -54,7 +54,8 @@ final class DirectionalKeysTests: XCTestCase {
     private func connect(suite: P7Socket.CipherType = .ECDH_CHACHA20_POLY1305,
                          clientVersion: String? = nil, serverVersion: String? = nil,
                          clientRequires: Bool = false, serverRequires: Bool = false,
-                         relayReplacing: (String, String)? = nil) throws -> Outcome {
+                         relayReplacing: (String, String)? = nil,
+                         recordingClientBytes: ((Data) -> Void)? = nil) throws -> Outcome {
         let clientSpec = try XCTUnwrap(P7Spec(withUrl: TestResources.specURL)), serverSpec = try XCTUnwrap(P7Spec(withUrl: TestResources.specURL))
         if let clientVersion { clientSpec.builtinProtocolVersion = clientVersion }
         if let serverVersion { serverSpec.builtinProtocolVersion = serverVersion }
@@ -64,7 +65,7 @@ final class DirectionalKeysTests: XCTestCase {
         var outcome = Outcome()
         var stopRelay = {}
         if let relayReplacing {
-            let relay = try startRelay(to: port, replacing: relayReplacing.0, with: relayReplacing.1)
+            let relay = try startRelay(to: port, replacing: relayReplacing.0, with: relayReplacing.1, record: recordingClientBytes)
             port = relay.port
             stopRelay = relay.stop
         }
@@ -156,7 +157,8 @@ final class DirectionalKeysTests: XCTestCase {
     }
 
     /// A relay that changes the version the client announces, as someone on the path could.
-    private func startRelay(to port: Int, replacing original: String, with replacement: String) throws -> (port: Int, stop: () -> Void) {
+    private func startRelay(to port: Int, replacing original: String, with replacement: String,
+                            record: ((Data) -> Void)? = nil) throws -> (port: Int, stop: () -> Void) {
         let listener = try Socket.tcpListening(port: 0, address: "127.0.0.1")
         var sockets: [Socket] = [listener]
         let lock = NSLock()
@@ -170,6 +172,7 @@ final class DirectionalKeysTests: XCTestCase {
                         chunk.replaceSubrange(range, with: Data(replacement.utf8))
                     }
                     first = false
+                    if rewriteFirst { record?(chunk) }
                     guard (try? destination.write(Array(chunk))) != nil else { break }
                 }
                 source.close()
@@ -196,5 +199,36 @@ final class DirectionalKeysTests: XCTestCase {
             XCTAssertEqual(outcome.clientError == nil, works, replacement)
             XCTAssertEqual(outcome.echoed == "wired.ping", works, replacement)
         }
+    }
+
+    /// What the client sends to prove its password, as someone listening on the path reads it.
+    private func observedProof(clientVersion: String) throws -> Data {
+        var sent = Data()
+        let lock = NSLock()
+        let outcome = try connect(clientVersion: clientVersion, relayReplacing: ("\u{0}", "\u{0}"),
+                                  recordingClientBytes: { chunk in lock.lock(); sent.append(chunk); lock.unlock() })
+        XCTAssertNil(outcome.clientError)
+
+        let spec = try XCTUnwrap(P7Spec(withUrl: TestResources.specURL))
+        lock.lock(); var rest = sent; lock.unlock()
+        while rest.count >= 4 {
+            let length = Int(rest.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) })
+            guard length > 0, rest.count >= 4 + length else { break }
+            let message = P7Message(withData: rest.subdata(in: rest.startIndex + 4 ..< rest.startIndex + 4 + length), spec: spec)
+            if message.name == "p7.encryption.client_key" {
+                return try XCTUnwrap(message.data(forField: "p7.encryption.client_password"))
+            }
+            rest = rest.subdata(in: rest.startIndex + 4 + length ..< rest.endIndex)
+        }
+        XCTFail("no proof seen on the wire")
+        return Data()
+    }
+
+    /// A readable proof lets a listener try passwords against it without asking the server.
+    func testPasswordProofIsNotReadableOnTheWire() throws {
+        // Before 1.4 the signature travels as it is: 64 bytes for this curve.
+        XCTAssertEqual(try observedProof(clientVersion: "1.3").count, 64)
+        // From 1.4 on it is sealed with the keys of the exchange: the authentication tag shows it.
+        XCTAssertEqual(try observedProof(clientVersion: "1.4").count, 64 + 16)
     }
 }
