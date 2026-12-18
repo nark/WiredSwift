@@ -53,6 +53,12 @@ targets.append(
         dependencies: ["WiredSwift"]
     )
 )
+// Extended attributes are not part of the Glibc module on Linux.
+#if os(Linux)
+let wired3SystemDependencies: [Target.Dependency] = [.byName(name: "CXattr")]
+#else
+let wired3SystemDependencies: [Target.Dependency] = []
+#endif
 targets.append(
     .target(
         name: "wired3Lib",
@@ -60,7 +66,7 @@ targets.append(
             .byName(name: "WiredSwift"),
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
             .product(name: "GRDB", package: "GRDB.swift"),
-        ],
+        ] + wired3SystemDependencies,
         path: "Sources/wired3",
         exclude: ["main.swift"]
     )
@@ -140,6 +146,7 @@ targets.append(
         ]
     )
 )
+targets.append(.systemLibrary(name: "CXattr"))
 targets.append(
     .systemLibrary(
         name: "CLZ4",
