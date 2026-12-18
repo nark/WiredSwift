@@ -171,12 +171,14 @@ public class AppController {
             Logger.warning("Could not load server identity key — TOFU will be disabled for this session")
         }
 
+        MemoryRelief.start()
         self.outgoingTrackersController.start()
         self.serverController.listen()
     }
 
     /// Stop the TCP listener and disable the periodic file reindex timer.
     public func stop() {
+        MemoryRelief.stop()
         self.outgoingTrackersController?.stop()
         self.serverController?.stop()
         self.trackerController?.stop()
