@@ -1,0 +1,54 @@
+import Foundation
+
+/// A file that remembers the identity of servers contacted without a user to ask (trust on
+/// first use): the first identity seen is recorded, and any other is refused afterwards.
+///
+/// After a legitimate change (server reinstalled), remove the server's line from the file.
+public final class KnownServerIdentities {
+    public enum Decision: Equatable {
+        /// The identity is the one recorded.
+        case known
+        /// First contact: the identity has just been recorded.
+        case recorded
+        /// The server proves no identity and none was recorded: nothing can be compared.
+        case withoutIdentity
+        /// The server shows another identity than the one recorded, or none any more.
+        case refused
+    }
+
+    public let fileURL: URL
+    private let lock = NSLock()
+    private var known: [String: String]
+
+    public init(fileURL: URL) {
+        self.fileURL = fileURL
+        if let data = try? Data(contentsOf: fileURL),
+           let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
+            self.known = decoded
+        } else {
+            self.known = [:]
+        }
+    }
+
+    public func decide(fingerprint: String, host: String, port: Int) -> Decision {
+        let key = "\(host):\(port)"
+        lock.lock()
+        defer { lock.unlock() }
+
+        guard let stored = known[key] else {
+            guard !fingerprint.isEmpty else { return .withoutIdentity }
+            known[key] = fingerprint
+            save()
+            return .recorded
+        }
+        return stored == fingerprint ? .known : .refused
+    }
+
+    private func save() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(known) else { return }
+        try? data.write(to: fileURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+    }
+}
