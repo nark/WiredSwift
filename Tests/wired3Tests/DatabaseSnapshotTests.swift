@@ -29,18 +29,26 @@ final class DatabaseSnapshotTests: XCTestCase {
     }
 
     func testFailedSnapshotKeepsThePreviousOne() throws {
+        // The failure comes from a folder that refuses new files, which root ignores.
+        try XCTSkipIf(getuid() == 0, "needs a user that file permissions apply to")
         let tempDir = try makeTemporaryDirectory()
-        addTeardownBlock { try? FileManager.default.removeItem(at: tempDir) }
+        let snapshotDir = tempDir.appendingPathComponent("snapshots", isDirectory: true)
+        let snapshotURL = snapshotDir.appendingPathComponent("wired3.bak")
+        addTeardownBlock {
+            chmod(snapshotDir.path, 0o755)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
         let controller = makeDatabaseController(tempDir: tempDir)
         let users = UsersController(databaseController: controller)
+        try controller.createSnapshot(at: snapshotURL)
+        let before = try userCount(at: snapshotURL)
         XCTAssertTrue(users.save(user: User(username: "alice", password: "x")))
-        try controller.createSnapshot()
-        let before = try userCount(at: controller.snapshotURL)
 
-        try controller.dbQueue.close()
-        XCTAssertThrowsError(try controller.createSnapshot())
+        XCTAssertEqual(chmod(snapshotDir.path, 0o555), 0)
+        XCTAssertThrowsError(try controller.createSnapshot(at: snapshotURL))
+        XCTAssertEqual(chmod(snapshotDir.path, 0o755), 0)
 
-        XCTAssertEqual(try userCount(at: controller.snapshotURL), before)
-        XCTAssertFalse(temporaryFileExists(for: controller))
+        XCTAssertEqual(try userCount(at: snapshotURL), before)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: snapshotURL.appendingPathExtension("tmp").path))
     }
 }
