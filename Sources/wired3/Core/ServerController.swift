@@ -1044,7 +1044,8 @@ public class ServerController: ServerDelegate {
 
                     client.state = .CONNECTED
 
-                    if p7Socket.encryptionEnabled && !p7Socket.usesDirectionalKeys {
+                    if p7Socket.encryptionEnabled && !p7Socket.usesDirectionalKeys,
+                       OlderClientNotice.shared.isDue(for: client.socket.remoteAddress ?? "?") {
                         Logger.warning("Client at \(client.socket.remoteAddress ?? "?") speaks an older protocol: its connection is less well protected. Set security.allow_older_clients = no to refuse such clients.")
                     }
 
@@ -1089,5 +1090,34 @@ public class ServerController: ServerDelegate {
         for delegate in delegates {
             delegate.clientDisconnected(client: client)
         }
+    }
+}
+
+/// Says when an older client deserves a line in the log: once an hour per address, so that a
+/// client that reconnects often does not fill the log.
+final class OlderClientNotice {
+    static let shared = OlderClientNotice()
+
+    private var lastNotice: [String: Date] = [:]
+    private let lock = NSLock()
+    private let interval: TimeInterval
+    private let capacity: Int
+
+    init(interval: TimeInterval = 3600, capacity: Int = 1024) {
+        self.interval = interval
+        self.capacity = capacity
+    }
+
+    func isDue(for address: String, now: Date = Date()) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if let last = lastNotice[address], now.timeIntervalSince(last) < interval { return false }
+        if lastNotice.count >= capacity {
+            lastNotice = lastNotice.filter { now.timeIntervalSince($0.value) < interval }
+            // Too many distinct addresses within the hour: stay quiet instead of growing.
+            if lastNotice.count >= capacity { return false }
+        }
+        lastNotice[address] = now
+        return true
     }
 }
