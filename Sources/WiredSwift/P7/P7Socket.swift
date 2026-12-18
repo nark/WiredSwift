@@ -495,6 +495,9 @@ public class P7Socket: NSObject {
         #endif
         set(Int32(IPPROTO_TCP), TCP_KEEPINTVL, 10)
         set(Int32(IPPROTO_TCP), TCP_KEEPCNT, 6)
+        // Messages are small and each one expects an answer: none must wait for a fuller packet.
+        // Matches the initial value of `interactive`.
+        set(Int32(IPPROTO_TCP), TCP_NODELAY, 1)
     }
 
     /// Returns the underlying `SocketSwift` socket, if connected.
@@ -793,34 +796,27 @@ public class P7Socket: NSObject {
 
                 // print("write data : \(messageData.toHexString())")
 
-                let wroteLength = self.write(Array(lengthData), maxLength: lengthData.count)
-                if wroteLength != lengthData.count {
-                    self.abort()
-                    return false
-                }
-
-                let payloadBytes = Array(messageData)
-                let wrotePayload = self.write(payloadBytes, maxLength: payloadBytes.count)
-                if wrotePayload != payloadBytes.count {
-                    // The peer cannot make sense of what follows a truncated message.
-                    self.abort()
-                    return false
-                }
+                // One write per message: sent in pieces, a small message waits for the peer's
+                // acknowledgement of the previous piece before it leaves.
+                var frame = [UInt8]()
+                frame.reserveCapacity(lengthData.count + messageData.count + 64)
+                frame.append(contentsOf: lengthData)
+                frame.append(contentsOf: messageData)
 
                 // checksum
                 if self.checksumEnabled {
                     do {
                         let c = try self.checksumData(messageData)
-
-                        let wroteChecksum = self.write(Array(c), maxLength: self.checksumLength(self.digest.type))
-                        if wroteChecksum != self.checksumLength(self.digest.type) {
-                            self.abort()
-                            return false
-                        }
-
+                        frame.append(contentsOf: c.prefix(self.checksumLength(self.digest.type)))
                     } catch let error {
                         Logger.error("Checksum failed abnormally \(error)")
                     }
+                }
+
+                if self.write(frame, maxLength: frame.count) != frame.count {
+                    // The peer cannot make sense of what follows a truncated message.
+                    self.abort()
+                    return false
                 }
             }
 
@@ -1131,25 +1127,19 @@ public class P7Socket: NSObject {
         var lengthData = Data()
         lengthData.append(uint32: UInt32(messageData.count))
 
-        let wroteLength = self.write(Array(lengthData), maxLength: lengthData.count, timeout: timeout, enforceDeadline: true)
-        guard wroteLength == lengthData.count else {
-            throw P7SocketError.writeFailed("Cannot write OOB length")
-        }
-
-        let payloadBytes = Array(messageData)
-        let wrotePayload = self.write(payloadBytes, maxLength: payloadBytes.count, timeout: timeout, enforceDeadline: true)
-        guard wrotePayload == payloadBytes.count else {
-            throw P7SocketError.writeFailed("Cannot write OOB payload")
-        }
+        var frame = [UInt8]()
+        frame.reserveCapacity(lengthData.count + messageData.count + 64)
+        frame.append(contentsOf: lengthData)
+        frame.append(contentsOf: messageData)
 
         // checksum
         if self.checksumEnabled {
             let c = try self.checksumData(messageData)
+            frame.append(contentsOf: c.prefix(self.checksumLength(self.digest.type)))
+        }
 
-            let wroteChecksum = self.write(Array(c), maxLength: self.checksumLength(self.digest.type), timeout: timeout, enforceDeadline: true)
-            guard wroteChecksum == self.checksumLength(self.digest.type) else {
-                throw P7SocketError.writeFailed("Cannot write OOB checksum")
-            }
+        guard self.write(frame, maxLength: frame.count, timeout: timeout, enforceDeadline: true) == frame.count else {
+            throw P7SocketError.writeFailed("Cannot write OOB data")
         }
     }
 
