@@ -185,9 +185,9 @@ extension ServerController {
             if client.state == .LOGGED_IN {
                 self.broadcastUserStatusForRelatedSessions(of: client)
             }
-        } else {
-            App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
         }
+        // A refused upload has already been answered with its reason: a second error here
+        // would be read by the client as the answer to its next request.
     }
 
     func receiveUploadDirectory(_ client: Client, _ message: P7Message) {
