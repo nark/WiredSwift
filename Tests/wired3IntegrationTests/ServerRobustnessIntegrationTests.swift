@@ -31,6 +31,24 @@ final class ServerRobustnessIntegrationTests: SerializedIntegrationTestCase {
         }
     }
 
+    /// A second error used to follow, and was read as the answer to the next request.
+    func testRefusedUploadIsAnsweredOnce() throws {
+        try withServer { runtime in
+            let client = try connect(runtime)
+            _ = try uploadFile(socket: client, path: "/Uploads/present.txt", data: Data("first".utf8))
+            XCTAssertNotNil(waitForExistingPath([runtime.filesURL.appendingPathComponent("Uploads/present.txt").path], timeout: 5))
+
+            XCTAssertThrowsError(try uploadFile(socket: client, path: "/Uploads/present.txt", data: Data("second".utf8))) { error in
+                XCTAssertTrue(error.localizedDescription.contains("wired.error.file_exists"), error.localizedDescription)
+            }
+
+            // Whatever comes next is the answer to the ping, and nothing else.
+            XCTAssertTrue(client.write(P7Message(withName: "wired.send_ping", spec: client.spec)))
+            let next = try client.readMessage(timeout: 5, enforceDeadline: true)
+            XCTAssertEqual(next.name, "wired.ping")
+        }
+    }
+
     func testInterruptedTransfersReleaseTheirConnection() throws {
         try withServer { runtime in
             try Data(count: 8_000_000).write(to: runtime.filesURL.appendingPathComponent("big.bin"))
