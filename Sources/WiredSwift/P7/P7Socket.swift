@@ -1487,25 +1487,28 @@ public class P7Socket: NSObject {
         }
 
         // SECURITY (A_009): TOFU — verify server identity if provided
-        if let trustHandler = self.serverTrustHandler,
-           let identityKeyData = serverKeyMsg.data(forField: "p7.encryption.server_identity_key") {
+        if let trustHandler = self.serverTrustHandler {
             let strictIdentity = serverKeyMsg.bool(forField: "p7.encryption.strict_identity") ?? true
-            let fp = ServerIdentity.computeFingerprint(identityKeyData)
+            var fingerprint = ""
 
-            // Verify the identity signature over the ephemeral ECDH public key
-            if let sigData = serverKeyMsg.data(forField: "p7.encryption.server_identity_sig") {
-                guard let identityPubKey = try? P256.Signing.PublicKey(rawRepresentation: identityKeyData),
+            if let identityKeyData = serverKeyMsg.data(forField: "p7.encryption.server_identity_key") {
+                // The identity key is public: only its signature over this session's key shows
+                // that the peer holds it. Without one, anybody could present that key.
+                guard let sigData = serverKeyMsg.data(forField: "p7.encryption.server_identity_sig"),
+                      let identityPubKey = try? P256.Signing.PublicKey(rawRepresentation: identityKeyData),
                       let ecdsaSig = try? P256.Signing.ECDSASignature(rawRepresentation: sigData),
                       identityPubKey.isValidSignature(ecdsaSig, for: serverPublicKey) else {
-                    let message = "Server identity signature verification failed — possible MITM"
+                    let message = "Server identity signature missing or invalid — possible MITM"
                     Logger.error(message)
                     throw P7SocketError.keyExchangeFailed(message)
                 }
+                fingerprint = ServerIdentity.computeFingerprint(identityKeyData)
             }
 
-            // Delegate trust decision to caller (TOFU store lookup)
-            if !trustHandler(fp, false, strictIdentity) {
-                let message = "Server identity rejected by trust handler (fingerprint: \(fp))"
+            // A server presenting no identity is reported with an empty fingerprint, so that
+            // the caller notices when a server it knows stops proving who it is.
+            if !trustHandler(fingerprint, false, strictIdentity) {
+                let message = "Server identity rejected by trust handler (fingerprint: \(fingerprint.isEmpty ? "none" : fingerprint))"
                 Logger.error(message)
                 throw P7SocketError.keyExchangeFailed(message)
             }
