@@ -553,6 +553,7 @@ private struct ResolvedPaths {
 }
 
 // ignore writing to closed socket
+MemoryRelief.limitPools()
 signal(SIGPIPE, SIG_IGN)
 
 Wired.main()
