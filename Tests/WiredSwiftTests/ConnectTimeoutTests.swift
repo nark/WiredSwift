@@ -1,0 +1,29 @@
+import XCTest
+import SocketSwift
+@testable import WiredSwift
+
+/// A host that does not answer must not hold the caller for the minute or more the system waits.
+final class ConnectTimeoutTests: XCTestCase {
+    func testConnectGivesUpAfterTheTimeout() throws {
+        // 203.0.113.0/24 is reserved for documentation: nothing answers there.
+        let spec = try XCTUnwrap(P7Spec(withUrl: TestResources.specURL))
+        let socket = P7Socket(hostname: "203.0.113.1", port: 4871, spec: spec)
+        socket.connectTimeout = 1
+
+        let start = Date()
+        XCTAssertThrowsError(try socket.connect())
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+    }
+
+    func testConnectToAClosedPortFailsAtOnce() throws {
+        let listener = try Socket.tcpListening(port: 0, address: "127.0.0.1")
+        let port = Int(try listener.port())
+        listener.close()
+        let spec = try XCTUnwrap(P7Spec(withUrl: TestResources.specURL))
+        let socket = P7Socket(hostname: "127.0.0.1", port: port, spec: spec)
+
+        let start = Date()
+        XCTAssertThrowsError(try socket.connect())
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2)
+    }
+}

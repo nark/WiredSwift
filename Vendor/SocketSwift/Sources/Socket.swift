@@ -145,6 +145,28 @@ open class Socket {
     ///   - option: `option` to wait for. The option can be masked.
     ///   - timeout: Number of seconds to wait at most.
     ///   - retryOnInterrupt: If enabled, will retry polling when EINTR error happens.
+    /// Connects, giving up after `timeout` seconds instead of the minute or more the system waits
+    /// for a host that does not answer.
+    open func connect(address: SocketAddress, timeout: TimeInterval) throws {
+        let flags = fcntl(fileDescriptor, F_GETFL, 0)
+        guard flags != -1, fcntl(fileDescriptor, F_SETFL, flags | O_NONBLOCK) != -1 else {
+            throw Error(errno: errno)
+        }
+        defer { _ = fcntl(fileDescriptor, F_SETFL, flags) }
+
+        var addr = address
+        if OS.connect(fileDescriptor, &addr, socklen_t(MemoryLayout<SocketAddress>.size)) == 0 { return }
+        guard errno == EINPROGRESS else { throw Error(errno: errno) }
+        guard try wait(for: .write, timeout: timeout) else { throw Error(errno: ETIMEDOUT) }
+
+        var pending: Int32 = 0
+        var length = socklen_t(MemoryLayout<Int32>.size)
+        guard getsockopt(fileDescriptor, SOL_SOCKET, SO_ERROR, &pending, &length) == 0 else {
+            throw Error(errno: errno)
+        }
+        if pending != 0 { throw Error(errno: pending) }
+    }
+
     /// - Returns: Boolean indicating availability of `option`, false means timeout.
     /// - Throws: Socket.Error holding `errno`
     open func wait(for option: WaitOption, timeout: TimeInterval, retryOnInterrupt: Bool = true) throws -> Bool {
