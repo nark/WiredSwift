@@ -177,6 +177,10 @@ final class DirectionalKeysTests: XCTestCase {
                     if rewriteFirst { record?(chunk) }
                     guard (try? destination.write(Array(chunk))) != nil else { break }
                 }
+                // Closing alone does not end a read in progress on Linux: shut both ways first, so
+                // that the other pump and the peers see the end.
+                _ = shutdown(source.fileDescriptor, Int32(SHUT_RDWR))
+                _ = shutdown(destination.fileDescriptor, Int32(SHUT_RDWR))
                 source.close()
                 destination.close()
             }
@@ -189,7 +193,11 @@ final class DirectionalKeysTests: XCTestCase {
             pump(from: inbound, to: outbound, rewriteFirst: true)
             pump(from: outbound, to: inbound, rewriteFirst: false)
         }
-        return (Int(try listener.port()), { lock.lock(); sockets.forEach { $0.close() }; lock.unlock() })
+        return (Int(try listener.port()), {
+            lock.lock()
+            sockets.forEach { _ = shutdown($0.fileDescriptor, Int32(SHUT_RDWR)); $0.close() }
+            lock.unlock()
+        })
     }
 
     func testChangingTheNegotiationOnTheWayBreaksTheConnection() throws {

@@ -330,6 +330,9 @@ public class P7Socket: NSObject {
 
     /// Refuse a peer too old for per-direction keys, instead of falling back to the historical
     /// scheme where both directions share key and nonces. Set before `connect()` or `accept()`.
+    /// How long to wait for each answer of the server while connecting, in seconds.
+    public var handshakeReplyTimeout: TimeInterval = 30
+
     /// How long to wait for the host to accept the connection, in seconds.
     public var connectTimeout: TimeInterval = 15
 
@@ -1212,7 +1215,7 @@ public class P7Socket: NSObject {
 
         _ = self.write(message)
 
-        let response = try self.readMessage()
+        let response = try self.readHandshakeReply()
 
         if response.name != "p7.handshake.server_handshake" {
             let message = "Handshake Failed: Unexpected message \(response.name ?? "unknown") instead of p7.handshake.server_handshake"
@@ -1505,7 +1508,7 @@ public class P7Socket: NSObject {
         }
 
         // Step 1: receive server_key
-        let serverKeyMsg = try self.readMessage()
+        let serverKeyMsg = try self.readHandshakeReply()
         if serverKeyMsg.name != "p7.encryption.server_key" {
             let message = "Message should be 'p7.encryption.server_key', not '\(serverKeyMsg.name ?? "unknown")'"
             Logger.error(message)
@@ -1600,7 +1603,7 @@ public class P7Socket: NSObject {
         try self.installSessionDigests(key: derivedKey, salt: ecdhSaltData, stage: "first", isClient: true)
 
         // Step 4: receive server_challenge {encrypted stored_salt}
-        let challengeMsg = try self.readMessage()
+        let challengeMsg = try self.readHandshakeReply()
         if challengeMsg.name != "p7.encryption.server_challenge" {
             let message = "Message should be 'p7.encryption.server_challenge', not '\(challengeMsg.name ?? "unknown")'"
             Logger.error(message)
@@ -1659,7 +1662,7 @@ public class P7Socket: NSObject {
 
 
         // Step 9: receive acknowledge, verify server signature
-        let acknowledgeMsg = try self.readMessage()
+        let acknowledgeMsg = try self.readHandshakeReply()
         if acknowledgeMsg.name == "p7.encryption.authentication_error" {
             let message = "Authentication failed for '\(self.username)'"
             Logger.error(message)
@@ -1949,7 +1952,7 @@ public class P7Socket: NSObject {
 
         _ = self.write(message)
 
-        let response = try self.readMessage()
+        let response = try self.readHandshakeReply()
 
         if response.name != "p7.compatibility_check.status" {
             let message = "Message should be 'p7.compatibility_check.status', not '\(response.name ?? "unknown")'"
@@ -2066,6 +2069,12 @@ public class P7Socket: NSObject {
         }
         self.digest = Digest(type: self.checksum, key: keys[isClient ? 0 : 1].hexEncodedString())
         self.receiveDigest = Digest(type: self.checksum, key: keys[isClient ? 1 : 0].hexEncodedString())
+    }
+
+    /// Reads what the server answers while connecting. A server that stops answering in the
+    /// middle of the exchange must not hold the caller for ever.
+    private func readHandshakeReply() throws -> P7Message {
+        try self.readMessage(timeout: self.handshakeReplyTimeout, enforceDeadline: true)
     }
 
     /// From P7 1.4 on the password proofs travel encrypted with the keys of the exchange: anyone

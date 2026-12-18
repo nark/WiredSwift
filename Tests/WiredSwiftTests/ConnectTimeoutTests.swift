@@ -26,4 +26,22 @@ final class ConnectTimeoutTests: XCTestCase {
         XCTAssertThrowsError(try socket.connect())
         XCTAssertLessThan(Date().timeIntervalSince(start), 2)
     }
+
+    /// The client waited for ever for a server that accepts the connection and then says nothing.
+    func testConnectGivesUpOnAServerThatStopsAnswering() throws {
+        let listener = try Socket.tcpListening(port: 0, address: "127.0.0.1")
+        defer { listener.close() }
+        let port = Int(try listener.port())
+        var silent: Socket?
+        DispatchQueue.global().async { silent = try? listener.accept() }
+        defer { silent?.close() }
+
+        let spec = try XCTUnwrap(P7Spec(withUrl: TestResources.specURL))
+        let socket = P7Socket(hostname: "127.0.0.1", port: port, spec: spec)
+        socket.handshakeReplyTimeout = 1
+
+        let start = Date()
+        XCTAssertThrowsError(try socket.connect())
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+    }
 }
