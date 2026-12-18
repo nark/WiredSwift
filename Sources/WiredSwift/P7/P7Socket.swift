@@ -330,6 +330,9 @@ public class P7Socket: NSObject {
 
     /// Refuse a peer too old for per-direction keys, instead of falling back to the historical
     /// scheme where both directions share key and nonces. Set before `connect()` or `accept()`.
+    /// How long to wait for the host to accept the connection, in seconds.
+    public var connectTimeout: TimeInterval = 15
+
     public var requiresDirectionalKeys = false
 
     /// `true` once a handshake settled on per-direction keys. When it stays `false` on an
@@ -589,7 +592,7 @@ public class P7Socket: NSObject {
             }
 
             configureDescriptor()
-            try socket?.connect(address: addr)
+            try socket?.connect(address: addr, timeout: self.connectTimeout)
             self.connected = true
 
             guard handshake else { return }
