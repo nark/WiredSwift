@@ -168,10 +168,12 @@ final class DirectionalKeysTests: XCTestCase {
                 var buffer = [UInt8](repeating: 0, count: 65536), first = rewriteFirst
                 while let count = try? source.read(&buffer, size: buffer.count), count > 0 {
                     var chunk = Data(buffer[0..<count])
+                    // The handshake may arrive in several pieces: rewrite the first occurrence only,
+                    // in whichever piece it comes.
                     if first, let range = chunk.range(of: Data(original.utf8)) {
                         chunk.replaceSubrange(range, with: Data(replacement.utf8))
+                        first = false
                     }
-                    first = false
                     if rewriteFirst { record?(chunk) }
                     guard (try? destination.write(Array(chunk))) != nil else { break }
                 }
