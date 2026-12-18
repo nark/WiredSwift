@@ -1018,6 +1018,8 @@ public class ServerController: ServerDelegate {
                 let p7Socket = P7Socket(socket: socket, spec: self.spec)
                 // Nothing sent before login is large; the protocol specification is the biggest.
                 p7Socket.incomingMessageLimit = Self.messageLimitBeforeLogin
+                // Clients older than P7 1.4 share one key between both directions.
+                p7Socket.requiresDirectionalKeys = self.configBool("security", "allow_older_clients") == false
 
                 p7Socket.ecdh = self.ecdh
                 p7Socket.passwordProvider = App.usersController
@@ -1041,6 +1043,10 @@ public class ServerController: ServerDelegate {
                     endPending()
 
                     client.state = .CONNECTED
+
+                    if p7Socket.encryptionEnabled && !p7Socket.usesDirectionalKeys {
+                        Logger.warning("Client at \(client.socket.remoteAddress ?? "?") speaks an older protocol: its connection is less well protected. Set security.allow_older_clients = no to refuse such clients.")
+                    }
 
                     self.clientLoop(client)
 
