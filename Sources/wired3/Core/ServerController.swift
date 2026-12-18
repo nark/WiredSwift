@@ -73,6 +73,18 @@ public class ServerController: ServerDelegate {
     struct LoginAttemptRecord {
         var failureCount: Int
         var bannedUntil: Date?
+        var lastFailure = Date()
+    }
+    /// Failures older than this no longer count, and their record is dropped.
+    static let loginFailureMemory: TimeInterval = 600
+
+    /// Drops the records of addresses that have not failed recently. Call with `loginAttemptsLock` held.
+    func forgetOldLoginFailures(now: Date = Date()) {
+        guard loginAttempts.count > 256 else { return }
+        loginAttempts = loginAttempts.filter { _, record in
+            if let bannedUntil = record.bannedUntil, bannedUntil > now { return true }
+            return now.timeIntervalSince(record.lastFailure) < Self.loginFailureMemory
+        }
     }
     var loginAttempts: [String: LoginAttemptRecord] = [:]
     let loginAttemptsLock = NSLock()
@@ -531,6 +543,9 @@ public class ServerController: ServerDelegate {
         client.isSubscribedToEvents = false
         client.isSubscribedToLog = false
         app?.chatsController?.removeUserFromAllChats(client: client, broadcastLeaves: broadcastLeaves)
+        broadcastRateLock.lock()
+        broadcastTimestamps[client.userID] = nil
+        broadcastRateLock.unlock()
         client.state = .DISCONNECTED
         app?.clientsController?.removeClient(client: client)
         if let key = client.offlinePublicKey, let leftLogin {

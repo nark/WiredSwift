@@ -31,6 +31,39 @@ final class ServerRobustnessIntegrationTests: SerializedIntegrationTestCase {
         }
     }
 
+    /// One record per session that ever spoke used to stay for the life of the server.
+    func testRateLimitHistoryIsForgottenWhenAClientLeaves() throws {
+        try withServer { runtime in
+            for _ in 0..<5 {
+                let client = try connect(runtime)
+                let join = P7Message(withName: "wired.chat.join_chat", spec: client.spec)
+                join.addParameter(field: "wired.chat.id", value: UInt32(1))
+                XCTAssertTrue(client.write(join))
+                _ = try readMessage(from: client, expectedName: "wired.chat.user_list.done", maxReads: 40)
+                let say = P7Message(withName: "wired.chat.send_say", spec: client.spec)
+                say.addParameter(field: "wired.chat.id", value: UInt32(1))
+                say.addParameter(field: "wired.chat.say", value: "bonjour")
+                XCTAssertTrue(client.write(say))
+                _ = try readMessage(from: client, expectedName: "wired.chat.say", maxReads: 40)
+                XCTAssertEqual(App.chatsController.trackedChatRateSessions, 1)
+                client.disconnect()
+                XCTAssertTrue(waitUntil { App.chatsController.trackedChatRateSessions == 0 })
+            }
+        }
+    }
+
+    func testOldLoginFailuresAreForgotten() {
+        let server = ServerController(port: 0, spec: P7Spec())
+        let now = Date()
+        for i in 0..<300 {
+            server.loginAttempts["10.0.\(i / 250).\(i % 250)"] = .init(failureCount: 1, bannedUntil: nil, lastFailure: now.addingTimeInterval(-3600))
+        }
+        server.loginAttempts["192.0.2.1"] = .init(failureCount: 2, bannedUntil: nil, lastFailure: now)
+        server.loginAttempts["192.0.2.2"] = .init(failureCount: 5, bannedUntil: now.addingTimeInterval(30), lastFailure: now.addingTimeInterval(-3600))
+        server.forgetOldLoginFailures(now: now)
+        XCTAssertEqual(Set(server.loginAttempts.keys), ["192.0.2.1", "192.0.2.2"])
+    }
+
     /// A second error used to follow, and was read as the answer to the next request.
     func testRefusedUploadIsAnsweredOnce() throws {
         try withServer { runtime in

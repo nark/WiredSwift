@@ -659,12 +659,22 @@ public class ChatsController: TableController {
     ///   - client: The client to remove.
     ///   - broadcastLeaves: When `true`, sends `wired.chat.user_leave` to remaining members.
     public func removeUserFromAllChats(client: Client, broadcastLeaves: Bool) {
+        // The session is over: its rate-limit history would otherwise stay forever.
+        chatRateLock.lock()
+        chatMessageTimestamps[client.userID] = nil
+        chatRateLock.unlock()
         let snapshot = self.chatsLock.concurrentlyRead { self.chats }
         for (chatID, chat) in snapshot {
             if let c = chat.client(withID: client.userID) {
                 removeUser(chatID: chatID, client: c, broadcastLeave: broadcastLeaves)
             }
         }
+    }
+
+    /// Number of sessions with a chat rate-limit history, for tests.
+    var trackedChatRateSessions: Int {
+        chatRateLock.lock(); defer { chatRateLock.unlock() }
+        return chatMessageTimestamps.count
     }
 
     /// Handles `wired.chat.leave_chat` — removes the client from a specific chat.

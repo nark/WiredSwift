@@ -116,11 +116,13 @@ extension ServerController {
             loginAttemptsLock.lock()
             var record = loginAttempts[clientIP] ?? LoginAttemptRecord(failureCount: 0, bannedUntil: nil)
             record.failureCount += 1
+            record.lastFailure = Date()
             if record.failureCount >= maxLoginAttempts {
                 record.bannedUntil = Date().addingTimeInterval(loginBanDuration)
                 Logger.warning("IP '\(clientIP)' banned for \(Int(loginBanDuration))s after \(record.failureCount) failed login attempts")
             }
             loginAttempts[clientIP] = record
+            forgetOldLoginFailures()
             loginAttemptsLock.unlock()
 
             self.recordEvent(.userLoginFailed, nick: client.nick, login: login, ip: clientIP)
