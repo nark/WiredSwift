@@ -221,7 +221,7 @@ open class Connection: NSObject {
 
     /// Opens the socket, performs the full Wired handshake, and (when `interactive` is `true`) starts the background read loop.
     ///
-    /// The sequence is: TCP connect → `wired.client_info` → `wired.user.set_nick/status/icon` → `wired.send_login`.
+    /// The sequence is: TCP connect → `wired.client_info`, `wired.user.set_nick/status/icon` and `wired.send_login` sent together, then their answers read in order.
     /// Delegates receive `connectionDidConnect` before the handshake and `connectionDidLogin` after.
     ///
     /// - Parameters:
@@ -261,9 +261,7 @@ open class Connection: NSObject {
             }
         }
 
-        try self.clientInfo()
-        try self.setUser()
-        try self.login()
+        try self.identifyAndLogin()
 
         if self.interactive == true {
             self.listen()
@@ -308,9 +306,7 @@ open class Connection: NSObject {
         self.socket.serverTrustHandler = self.serverTrustHandler
 
         try self.socket.connect()
-        try self.clientInfo()
-        try self.setUser()
-        try self.login()
+        try self.identifyAndLogin()
 
         if self.interactive == true {
             self.listen()
@@ -516,40 +512,53 @@ open class Connection: NSObject {
         self.lastPingDate = Date()
     }
 
-    private func setNick() throws {
+    private func sendNick() {
         let message = P7Message(withName: "wired.user.set_nick", spec: self.spec)
 
         message.addParameter(field: "wired.user.nick", value: self.nick)
 
-        try self.send(message: message)
-        try self.socket.readMessage()
+        _ = self.send(message: message)
     }
 
-    private func setStatus() throws {
+    private func sendStatus() {
         let message = P7Message(withName: "wired.user.set_status", spec: self.spec)
 
         message.addParameter(field: "wired.user.status", value: self.status)
 
-        try self.send(message: message)
-        try self.socket.readMessage()
+        _ = self.send(message: message)
     }
 
-    private func setIcon() throws {
+    private func sendIcon() {
         let message = P7Message(withName: "wired.user.set_icon", spec: self.spec)
 
         message.addParameter(field: "wired.user.icon", value: Data(base64Encoded: self.icon, options: .ignoreUnknownCharacters))
 
-        try self.send(message: message)
-        try self.socket.readMessage()
+        _ = self.send(message: message)
     }
 
-    private func setUser() throws {
-        try self.setNick()
-        try self.setStatus()
-        try self.setIcon()
+    /// Sends everything the server needs to open the session, then reads its answers.
+    ///
+    /// The server handles the requests in the order received and answers each one, so nothing
+    /// is gained by waiting for an answer before sending the next request: on a distant server
+    /// each wait costs a full round trip.
+    private func identifyAndLogin() throws {
+        self.sendClientInfo()
+        self.sendNick()
+        self.sendStatus()
+        self.sendIcon()
+        self.sendLogin()
+
+        self.serverInfo = ServerInfo(message: try self.socket.readMessage())
+
+        // Answers to the nick, the status and the icon.
+        for _ in 0..<3 {
+            try self.socket.readMessage()
+        }
+
+        try self.readLogin()
     }
 
-    private func login() throws {
+    private func sendLogin() {
         let message = P7Message(withName: "wired.send_login", spec: self.spec)
 
         message.addParameter(field: "wired.user.login", value: self.url!.login)
@@ -563,7 +572,9 @@ open class Connection: NSObject {
         message.addParameter(field: "wired.user.password", value: password)
 
         _ = self.send(message: message)
+    }
 
+    private func readLogin() throws {
         let response = try self.readLoginReply(named: "wired.login")
 
         if let uid = response.uint32(forField: "wired.user.id") {
@@ -607,7 +618,7 @@ open class Connection: NSObject {
         }
     }
 
-    private func clientInfo() throws {
+    private func sendClientInfo() {
         let message = P7Message(withName: "wired.client_info", spec: self.spec)
         let applicationInfo = WiredApplicationInfo.current().overriding(
             name: self.clientInfoDelegate?.clientInfoApplicationName(for: self),
@@ -642,10 +653,6 @@ open class Connection: NSObject {
         message.addParameter(field: "wired.info.supports_rsrc", value: false)
 
         _ = self.send(message: message)
-
-        let response = try self.socket.readMessage()
-
-        self.serverInfo = ServerInfo(message: response)
     }
 
     // MARK: -
