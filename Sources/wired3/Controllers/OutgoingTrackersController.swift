@@ -46,6 +46,9 @@ final class OutgoingTrackersController {
     private var syncTask: Task<Void, Never>?
     private var hasRegisteredTracker: Set<String> = []
 
+    private lazy var trackerIdentities = KnownServerIdentities(
+        fileURL: URL(fileURLWithPath: App.workingDirectoryPath).appendingPathComponent("known-trackers.json"))
+
     func start() {
         restartLoop(resetRegistrations: true)
     }
@@ -98,6 +101,21 @@ final class OutgoingTrackersController {
 
     private func sync(endpoint: TrackerEndpoint) async {
         let connection = AsyncConnection(withSpec: App.serverController.spec)
+        // The tracker receives a login and password: it must be the one registered with before.
+        let identities = trackerIdentities
+        connection.serverTrustHandler = { fingerprint, _, _ in
+            switch identities.decide(fingerprint: fingerprint, host: endpoint.url.hostname, port: endpoint.url.port) {
+            case .known, .withoutIdentity:
+                return true
+            case .recorded:
+                Logger.info("Recorded the identity of tracker \(endpoint.displayName)")
+                return true
+            case .refused:
+                Logger.error("The identity of tracker \(endpoint.displayName) has changed: not registering. "
+                    + "If the change is expected, remove it from \(identities.fileURL.path)")
+                return false
+            }
+        }
 
         do {
             try connection.connect(
