@@ -7,13 +7,13 @@ import Foundation
 /// to end, and the peer may give up before it has all of it. The size therefore aims at about a
 /// quarter of a second of data, within fixed bounds.
 ///
-/// The size is measured over at least one second, shrinks at once and grows at most twofold per
+/// The size is measured over at least a quarter of a second, shrinks at once and grows at most twofold per
 /// measure: the first blocks only fill the system's buffer and say nothing about the link.
 public struct TransferBlockSizer {
     public static let minimum = 8 * 1024
     public static let initial = 16 * 1024
     public static let maximum = 256 * 1024
-    static let measureInterval: TimeInterval = 1.0
+    static let measureInterval: TimeInterval = 0.25
     static let blocksPerSecond = 4.0
 
     /// Size to use for the next block.
