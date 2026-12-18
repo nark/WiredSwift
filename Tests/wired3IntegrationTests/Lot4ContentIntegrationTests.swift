@@ -724,6 +724,8 @@ final class Lot4ContentIntegrationTests: SerializedIntegrationTestCase {
             status.string(forField: "wired.user.status") == "On duty"
         }
         XCTAssertEqual(statusUpdate.string(forField: "wired.user.status"), "On duty")
+        // The icon did not change: it is not sent again.
+        XCTAssertNil(statusUpdate.data(forField: "wired.user.icon"))
 
         let setIcon = P7Message(withName: "wired.user.set_icon", spec: actor.spec)
         setIcon.addParameter(field: "wired.user.icon", value: Data([0x01, 0x02, 0x03]))
