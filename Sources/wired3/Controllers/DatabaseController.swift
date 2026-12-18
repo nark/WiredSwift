@@ -83,14 +83,23 @@ public class DatabaseController {
 
         let tmpURL = destinationURL.appendingPathExtension("tmp")
         try? FileManager.default.removeItem(at: tmpURL)
-        try? FileManager.default.removeItem(at: destinationURL)
 
-        let destination = try DatabaseQueue(path: tmpURL.path)
-        try dbQueue.backup(to: destination)
+        // The previous snapshot stays in place until the new one is complete.
+        do {
+            let destination = try DatabaseQueue(path: tmpURL.path)
+            try dbQueue.backup(to: destination)
+            try destination.close()
 
-        if FileManager.default.fileExists(atPath: destinationURL.path) {
-            try FileManager.default.removeItem(at: destinationURL)
+            // Unlike FileManager, rename replaces the destination atomically.
+            guard rename(tmpURL.path, destinationURL.path) == 0 else {
+                throw CocoaError(.fileWriteUnknown, userInfo: [
+                    NSFilePathErrorKey: destinationURL.path,
+                    NSLocalizedDescriptionKey: String(cString: strerror(errno))
+                ])
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: tmpURL)
+            throw error
         }
-        try FileManager.default.moveItem(at: tmpURL, to: destinationURL)
     }
 }
