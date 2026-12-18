@@ -179,7 +179,7 @@ extension ServerController {
 
         // broadcast if already logged in
         if client.state == .LOGGED_IN {
-            self.sendUserStatus(forClient: client)
+            self.sendUserStatus(forClient: client, includingIcon: true)
         }
     }
 
@@ -384,7 +384,11 @@ extension ServerController {
         return (actor, target, disconnectMessage)
     }
 
-    func sendUserStatus(forClient client: Client) {
+    /// Tells everyone what changed about `client`.
+    ///
+    /// The icon is by far the largest part and rarely changes: it is sent only when it did.
+    /// Clients keep the icon they already have, received when the user or they joined.
+    func sendUserStatus(forClient client: Client, includingIcon: Bool = false) {
         for chat in App.chatsController.publicChats {
             let broadcast = P7Message(withName: "wired.chat.user_status", spec: self.spec)
 
@@ -393,7 +397,9 @@ extension ServerController {
             broadcast.addParameter(field: "wired.user.idle", value: client.idle)
             broadcast.addParameter(field: "wired.user.nick", value: client.nick)
             broadcast.addParameter(field: "wired.user.status", value: client.status)
-            broadcast.addParameter(field: "wired.user.icon", value: client.icon)
+            if includingIcon {
+                broadcast.addParameter(field: "wired.user.icon", value: client.icon)
+            }
             broadcast.addParameter(field: "wired.account.color", value: client.accountColor)
             addTransferStatus(to: broadcast, for: client)
             if let idleTime = client.idleTime {
