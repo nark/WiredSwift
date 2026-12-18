@@ -15,7 +15,10 @@ import CXattr
 import Darwin
 #endif
 
-let WiredTransferBufferSize = 16384
+/// Size of the blocks a download is sent in. Each block costs a fixed amount of work on both
+/// sides; 64 KB keeps that low while a slow peer still has time to take a block before the
+/// transfer timeout (about 2 KB/s).
+let WiredTransferBufferSize = 65536
 let WiredTransferTimeout = 30.0
 let WiredTransferPartialExtension = "WiredTransfer"
 
