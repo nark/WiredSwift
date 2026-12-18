@@ -12,6 +12,8 @@ import Glibc
 enum MemoryRelief {
     /// Seconds between two releases of free memory.
     static let interval: TimeInterval = 120
+    /// glibc's `M_ARENA_MAX`.
+    private static let arenaMaxOption: Int32 = -8
     private static var timer: DispatchSourceTimer?
     private static let lock = NSLock()
 
@@ -21,7 +23,11 @@ enum MemoryRelief {
         guard timer == nil else { return }
         // An explicit MALLOC_ARENA_MAX set by the administrator wins.
         if ProcessInfo.processInfo.environment["MALLOC_ARENA_MAX"] == nil {
-            _ = mallopt(M_ARENA_MAX, Int32(max(2, min(4, ProcessInfo.processInfo.activeProcessorCount))))
+            typealias Mallopt = @convention(c) (Int32, Int32) -> Int32
+            if let symbol = dlsym(nil, "mallopt") {
+                let pools = Int32(max(2, min(4, ProcessInfo.processInfo.activeProcessorCount)))
+                _ = unsafeBitCast(symbol, to: Mallopt.self)(arenaMaxOption, pools)
+            }
         }
         let source = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
         source.schedule(deadline: .now() + interval, repeating: interval, leeway: .seconds(10))
@@ -40,7 +46,10 @@ enum MemoryRelief {
     @discardableResult
     static func release() -> Bool {
         #if canImport(Glibc)
-        return malloc_trim(0) == 1
+        // Looked up by name: the C library may not have it (musl).
+        typealias Trim = @convention(c) (Int) -> Int32
+        guard let symbol = dlsym(nil, "malloc_trim") else { return false }
+        return unsafeBitCast(symbol, to: Trim.self)(0) == 1
         #else
         return false
         #endif
