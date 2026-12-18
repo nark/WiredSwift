@@ -74,7 +74,12 @@ open class Socket {
             return try ssl.write(buffer, size: size)
         }
         
+        #if os(Linux)
+        // Linux has no per-socket option against SIGPIPE: it is asked for on each write.
+        let written = Glibc.send(fileDescriptor, buffer, size, Int32(MSG_NOSIGNAL))
+        #else
         let written = OS.write(fileDescriptor, buffer, size)
+        #endif
         if written <= 0 { //see http://man7.org/linux/man-pages/man2/write.2.html#RETURN_VALUE
             throw Error(errno: errno)
         }
