@@ -562,10 +562,14 @@ public class ServerController: ServerDelegate {
         }
     }
 
+    /// What a peer may make the server read and decompress per message before it has logged in.
+    static let messageLimitBeforeLogin: UInt32 = 2 * 1024 * 1024
+    static let messageLimitAfterLogin: UInt32 = 64 * 1024 * 1024
+
     public func receiveMessage(client: Client, message: P7Message) {
         if client.state == .CONNECTED {
             if message.name != "wired.client_info" {
-                Logger.error("Could not process message \(message.name!): Out of sequence")
+                Logger.error("Could not process message \(message.name ?? "with an unknown identifier"): Out of sequence")
                 App.serverController.replyError(client: client, error: "wired.error.message_out_of_sequence", message: message)
                 return
             }
@@ -575,7 +579,7 @@ public class ServerController: ServerDelegate {
                 message.name != "wired.user.set_icon"   &&
                 message.name != "wired.send_login" &&
                 message.name != "wired.send_ping" {
-                Logger.error("Could not process message \(message.name!): Out of sequence")
+                Logger.error("Could not process message \(message.name ?? "with an unknown identifier"): Out of sequence")
                 App.serverController.replyError(client: client, error: "wired.error.message_out_of_sequence", message: message)
                 return
             }
@@ -1030,6 +1034,10 @@ public class ServerController: ServerDelegate {
                 defer { endPending() }
 
                 let p7Socket = P7Socket(socket: socket, spec: self.spec)
+                // Nothing sent before login is large; the protocol specification is the biggest.
+                p7Socket.incomingMessageLimit = Self.messageLimitBeforeLogin
+                // Clients older than P7 1.4 share one key between both directions.
+                p7Socket.requiresDirectionalKeys = self.configBool("security", "allow_older_clients") == false
 
                 p7Socket.ecdh = self.ecdh
                 p7Socket.passwordProvider = App.usersController
@@ -1053,6 +1061,10 @@ public class ServerController: ServerDelegate {
                     endPending()
 
                     client.state = .CONNECTED
+
+                    if p7Socket.encryptionEnabled && !p7Socket.usesDirectionalKeys {
+                        Logger.warning("Client at \(client.socket.remoteAddress ?? "?") speaks an older protocol: its connection is less well protected. Set security.allow_older_clients = no to refuse such clients.")
+                    }
 
                     self.clientLoop(client)
 

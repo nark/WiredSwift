@@ -81,7 +81,7 @@ public class P7Spec: NSObject, XMLParserDelegate {
        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
        xsi:schemaLocation="http://wired.read-write.fr/wired/html/p7-specification.xsd"
        name="P7"
-       version="1.3">
+       version="1.4">
 
   <p7:types>
     <p7:type name="bool" id="1" size="1" />

@@ -55,6 +55,17 @@ public extension Data {
     }
 }
 
+/// Entry point of `BoundedDecompression` on Linux.
+enum LinuxBoundedDecompression {
+    static func decompress(_ data: Data, algorithm: BoundedDecompression.Algorithm, limit: Int) -> Data? {
+        switch algorithm {
+        case .deflate: return LinuxCompressionCodec.zlibInflate(data, limit: limit)
+        case .lzfse: return LinuxCompressionCodec.lzfseDecompress(data, limit: limit)
+        case .lz4: return LinuxCompressionCodec.lz4Decompress(data, limit: limit)
+        }
+    }
+}
+
 private enum LinuxCompressionCodec {
     private static let chunkSize = 64 * 1024
     private static let appleLZ4HeaderStore: [UInt8] = [0x62, 0x76, 0x34, 0x2d] // "bv4-"
@@ -64,11 +75,11 @@ private enum LinuxCompressionCodec {
         processZlib(input: input, compress: true)
     }
 
-    static func zlibInflate(_ input: Data) -> Data? {
-        processZlib(input: input, compress: false)
+    static func zlibInflate(_ input: Data, limit: Int = .max) -> Data? {
+        processZlib(input: input, compress: false, limit: limit)
     }
 
-    private static func processZlib(input: Data, compress: Bool) -> Data? {
+    private static func processZlib(input: Data, compress: Bool, limit: Int = .max) -> Data? {
         var stream = z_stream()
 
         let initStatus: Int32 = compress
@@ -122,6 +133,7 @@ private enum LinuxCompressionCodec {
 
                 let produced = chunkSize - Int(stream.avail_out)
                 if produced > 0 {
+                    guard produced <= limit - output.count else { return nil }
                     output.append(buffer, count: produced)
                 }
 
@@ -157,7 +169,7 @@ private enum LinuxCompressionCodec {
         return framed
     }
 
-    static func lz4Decompress(_ input: Data) -> Data? {
+    static func lz4Decompress(_ input: Data, limit: Int = .max) -> Data? {
         if input.isEmpty {
             return Data()
         }
@@ -165,6 +177,8 @@ private enum LinuxCompressionCodec {
         if let payload = unwrapAppleLZ4Frame(input) {
             let (compressed, expectedSize, variant) = payload
             if expectedSize == 0 { return Data() }
+            // The size comes from the peer: never allocate what it announces unchecked.
+            guard expectedSize <= limit else { return nil }
             if compressed.count == expectedSize {
                 return compressed
             }
@@ -184,10 +198,10 @@ private enum LinuxCompressionCodec {
             return nil
         }
 
-        var destinationCapacity = max(chunkSize, input.count * 4)
-        let maxCapacity = max(32 * 1024 * 1024, input.count * 256)
+        let maxCapacity = min(limit, max(32 * 1024 * 1024, input.count * 256))
+        var destinationCapacity = min(maxCapacity, max(chunkSize, input.count * 4))
 
-        while destinationCapacity <= maxCapacity {
+        while destinationCapacity > 0, destinationCapacity <= maxCapacity {
             var destination = [UInt8](repeating: 0, count: destinationCapacity)
             let decodedCount: Int32? = input.withUnsafeBytes { rawBuffer in
                 let source = rawBuffer.bindMemory(to: CChar.self)
@@ -202,7 +216,8 @@ private enum LinuxCompressionCodec {
 
             if let decodedCount, decodedCount >= 0 { return Data(destination.prefix(Int(decodedCount))) }
 
-            destinationCapacity *= 2
+            if destinationCapacity == maxCapacity { break }
+            destinationCapacity = min(maxCapacity, destinationCapacity * 2)
         }
 
         return nil
@@ -277,7 +292,7 @@ private enum LinuxCompressionCodec {
         return nil
     }
 
-    static func lzfseDecompress(_ input: Data) -> Data? {
+    static func lzfseDecompress(_ input: Data, limit: Int = .max) -> Data? {
         guard let decode = LinuxLZFSE.shared.decode else {
             return nil
         }
@@ -286,10 +301,10 @@ private enum LinuxCompressionCodec {
             return Data()
         }
 
-        var destinationCapacity = max(chunkSize, input.count * 4)
-        let maxCapacity = max(128 * 1024 * 1024, input.count * 512)
+        let maxCapacity = min(limit, max(128 * 1024 * 1024, input.count * 512))
+        var destinationCapacity = min(maxCapacity, max(chunkSize, input.count * 4))
 
-        while destinationCapacity <= maxCapacity {
+        while destinationCapacity > 0, destinationCapacity <= maxCapacity {
             var destination = [UInt8](repeating: 0, count: destinationCapacity)
             let decodedCount: Int? = input.withUnsafeBytes { rawBuffer in
                 let source = rawBuffer.bindMemory(to: UInt8.self)
@@ -303,11 +318,13 @@ private enum LinuxCompressionCodec {
                 }
             }
 
-            if let decodedCount, decodedCount > 0 {
+            // The decoder fills the buffer when it is too small: only a shorter result is complete.
+            if let decodedCount, decodedCount > 0, decodedCount < destinationCapacity {
                 return Data(destination.prefix(decodedCount))
             }
 
-            destinationCapacity *= 2
+            if destinationCapacity == maxCapacity { break }
+            destinationCapacity = min(maxCapacity, destinationCapacity * 2)
         }
 
         return nil

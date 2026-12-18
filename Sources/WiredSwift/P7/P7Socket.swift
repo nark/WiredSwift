@@ -85,6 +85,16 @@ public class P7Socket: NSObject {
     /// Maximum allowed P7 message size (64 MB) to prevent OOM from malicious length fields
     private static let maxMessageSize: UInt32 = 64 * 1024 * 1024
 
+    /// Largest message accepted from the peer, as read and once decompressed.
+    ///
+    /// A server lowers it until the peer has logged in, so that an unauthenticated peer
+    /// cannot make it allocate much. Never above 64 MB.
+    public var incomingMessageLimit: UInt32 {
+        get { incomingLimit }
+        set { incomingLimit = min(newValue, Self.maxMessageSize) }
+    }
+    private var incomingLimit: UInt32 = P7Socket.maxMessageSize
+
     /// Maximum time (seconds) allowed for the entire accept/handshake path per read.
     /// Prevents thread-pool exhaustion from clients that connect but never complete auth.
     private static let handshakeTimeout: TimeInterval = 30.0
@@ -313,6 +323,24 @@ public class P7Socket: NSObject {
     /// The P7 framing version effectively negotiated for this session
     /// (`min(local, remote)`).
     public var negotiatedBuiltinProtocolVersion: ProtocolVersion?
+
+    /// First built-in protocol version in which each direction has its own keys, bound to
+    /// what the two peers negotiated.
+    public static let directionalKeysVersion = ProtocolVersion(major: 1, minor: 4)
+
+    /// Refuse a peer too old for per-direction keys, instead of falling back to the historical
+    /// scheme where both directions share key and nonces. Set before `connect()` or `accept()`.
+    public var requiresDirectionalKeys = false
+
+    /// `true` once a handshake settled on per-direction keys. When it stays `false` on an
+    /// encrypted connection, the peer is older and the session is weaker than it looks.
+    public private(set) var usesDirectionalKeys = false
+
+    /// What both peers must have seen of the handshake for their keys to match.
+    private var keyScheduleContext: Data?
+
+    /// Checksum key of the receiving direction, when it differs from the sending one.
+    private var receiveDigest: Digest?
 
     /// The peer's specification, parsed from the
     /// `p7.compatibility_check.specification` exchange. `nil` when the
@@ -878,8 +906,8 @@ public class P7Socket: NSObject {
             Logger.error(errorMessage)
             throw P7SocketError.readFailed(errorMessage)
         }
-        guard messageLength <= P7Socket.maxMessageSize else {
-            let errorMessage = "Message length \(messageLength) exceeds maximum allowed size (\(P7Socket.maxMessageSize))"
+        guard messageLength <= incomingLimit else {
+            let errorMessage = "Message length \(messageLength) exceeds maximum allowed size (\(incomingLimit))"
             Logger.error(errorMessage)
             throw P7SocketError.readFailed(errorMessage)
         }
@@ -907,7 +935,7 @@ public class P7Socket: NSObject {
         // 5️⃣ Checksum (STRICT framing)
         if checksumEnabled {
             let remoteChecksum = try readExactly(size: checksumLength(self.digest.type), timeout: timeout, enforceDeadline: enforceDeadline)
-            let localChecksum = try checksumData(originalPayload)
+            let localChecksum = try checksumData(originalPayload, received: true)
 
             if localChecksum != remoteChecksum {
                 let errorMessage = "Checksum failed"
@@ -1084,7 +1112,7 @@ public class P7Socket: NSObject {
 
         if self.checksumEnabled {
             let remoteChecksum = try readExactly(size: checksumLength(self.digest.type), timeout: timeout, enforceDeadline: true)
-            let localChecksum = try checksumData(originalPayload)
+            let localChecksum = try checksumData(originalPayload, received: true)
 
             if localChecksum != remoteChecksum {
                 let errorMessage = "Checksum failed"
@@ -1272,6 +1300,11 @@ public class P7Socket: NSObject {
             self.remoteCompatibilityCheck = bool
         }
 
+        try self.settleKeySchedule(clientVersion: self.spec.builtinProtocolVersion ?? "1.2",
+                                   serverVersion: p7Version,
+                                   clientProtocol: "\(self.spec.protocolName ?? "Wired") \(self.spec.protocolVersion ?? "3.0")",
+                                   serverProtocol: "\(self.remoteName ?? "") \(self.remoteVersion ?? "")")
+
         message = P7Message(withName: "p7.handshake.acknowledge", spec: self.spec)
 
         if self.localCompatibilityCheck {
@@ -1427,6 +1460,11 @@ public class P7Socket: NSObject {
             throw P7SocketError.writeFailed()
         }
 
+        try self.settleKeySchedule(clientVersion: version,
+                                   serverVersion: self.spec.builtinProtocolVersion ?? "",
+                                   clientProtocol: "\(remoteName) \(remoteVersion)",
+                                   serverProtocol: "\(self.spec.protocolName ?? "") \(self.spec.protocolVersion ?? "")")
+
         let acknowledge = try self.readMessage(timeout: P7Socket.handshakeTimeout, enforceDeadline: true)
 
         if acknowledge.name != "p7.handshake.acknowledge" {
@@ -1477,25 +1515,28 @@ public class P7Socket: NSObject {
         }
 
         // SECURITY (A_009): TOFU — verify server identity if provided
-        if let trustHandler = self.serverTrustHandler,
-           let identityKeyData = serverKeyMsg.data(forField: "p7.encryption.server_identity_key") {
+        if let trustHandler = self.serverTrustHandler {
             let strictIdentity = serverKeyMsg.bool(forField: "p7.encryption.strict_identity") ?? true
-            let fp = ServerIdentity.computeFingerprint(identityKeyData)
+            var fingerprint = ""
 
-            // Verify the identity signature over the ephemeral ECDH public key
-            if let sigData = serverKeyMsg.data(forField: "p7.encryption.server_identity_sig") {
-                guard let identityPubKey = try? P256.Signing.PublicKey(rawRepresentation: identityKeyData),
+            if let identityKeyData = serverKeyMsg.data(forField: "p7.encryption.server_identity_key") {
+                // The identity key is public: only its signature over this session's key shows
+                // that the peer holds it. Without one, anybody could present that key.
+                guard let sigData = serverKeyMsg.data(forField: "p7.encryption.server_identity_sig"),
+                      let identityPubKey = try? P256.Signing.PublicKey(rawRepresentation: identityKeyData),
                       let ecdsaSig = try? P256.Signing.ECDSASignature(rawRepresentation: sigData),
                       identityPubKey.isValidSignature(ecdsaSig, for: serverPublicKey) else {
-                    let message = "Server identity signature verification failed — possible MITM"
+                    let message = "Server identity signature missing or invalid — possible MITM"
                     Logger.error(message)
                     throw P7SocketError.keyExchangeFailed(message)
                 }
+                fingerprint = ServerIdentity.computeFingerprint(identityKeyData)
             }
 
-            // Delegate trust decision to caller (TOFU store lookup)
-            if !trustHandler(fp, false, strictIdentity) {
-                let message = "Server identity rejected by trust handler (fingerprint: \(fp))"
+            // A server presenting no identity is reported with an empty fingerprint, so that
+            // the caller notices when a server it knows stops proving who it is.
+            if !trustHandler(fingerprint, false, strictIdentity) {
+                let message = "Server identity rejected by trust handler (fingerprint: \(fingerprint.isEmpty ? "none" : fingerprint))"
                 Logger.error(message)
                 throw P7SocketError.keyExchangeFailed(message)
             }
@@ -1515,7 +1556,7 @@ public class P7Socket: NSObject {
             throw P7SocketError.keyExchangeFailed(message)
         }
         do {
-            self.sslCipher = try Cipher(cipher: self.cipherType, keyData: derivedKey, iv: derivedIV)
+            self.sslCipher = try self.sessionCipher(key: derivedKey, iv: derivedIV, salt: ecdhSaltData, stage: "first", isClient: true)
         } catch let error {
             let message = "Cipher cannot be created: \(error)"
             Logger.error(message)
@@ -1526,7 +1567,7 @@ public class P7Socket: NSObject {
         // determined only after receiving the server_challenge in step 4.
         let rawPassword: String = self.password ?? ""
 
-        guard let ecdsa = ECDSA(privateKey: derivedKey) else {
+        guard let ecdsa = ECDSA(privateKey: try self.proofKey(key: derivedKey, salt: ecdhSaltData)) else {
             let message = "Cannot init ECDSA"
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
@@ -1550,6 +1591,10 @@ public class P7Socket: NSObject {
         usernameRequest.addParameter(field: "p7.encryption.cipher.key", value: clientPublicKey.base64EncodedData())
         usernameRequest.addParameter(field: "p7.encryption.username", value: encryptedUsername)
         _ = self.write(usernameRequest)
+
+        // The server keys its checksums as soon as it has read the request: so must the client,
+        // or a keyed checksum never matches on the reply.
+        try self.installSessionDigests(key: derivedKey, salt: ecdhSaltData, stage: "first", isClient: true)
 
         // Step 4: receive server_challenge {encrypted stored_salt}
         let challengeMsg = try self.readMessage()
@@ -1609,7 +1654,6 @@ public class P7Socket: NSObject {
         clientKeyMsg.addParameter(field: "p7.encryption.password_salt", value: sessionSalt)
         _ = self.write(clientKeyMsg)
 
-        self.digest = Digest(type: self.checksum, key: derivedKey.hexEncodedString())
 
         // Step 9: receive acknowledge, verify server signature
         let acknowledgeMsg = try self.readMessage()
@@ -1641,9 +1685,9 @@ public class P7Socket: NSObject {
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
         }
-        self.digest = Digest(type: self.checksum, key: derivedKey2.hexEncodedString())
+        try self.installSessionDigests(key: derivedKey2, salt: clientPassword2, stage: "final", isClient: true)
         do {
-            self.sslCipher = try Cipher(cipher: self.cipherType, keyData: derivedKey2, iv: derivedIV2)
+            self.sslCipher = try self.sessionCipher(key: derivedKey2, iv: derivedIV2, salt: clientPassword2, stage: "final", isClient: true)
         } catch let error {
             let message = "Cipher cannot be created: \(error)"
             Logger.error(message)
@@ -1735,13 +1779,13 @@ public class P7Socket: NSObject {
             throw P7SocketError.keyExchangeFailed(message)
         }
         do {
-            self.sslCipher = try Cipher(cipher: self.cipherType, keyData: derivedKey, iv: derivedIV)
+            self.sslCipher = try self.sessionCipher(key: derivedKey, iv: derivedIV, salt: ecdhSaltData, stage: "first", isClient: false)
         } catch let error {
             let message = "Cipher cannot be created: \(error)"
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
         }
-        self.digest = Digest(type: self.checksum, key: derivedKey.hexEncodedString())
+        try self.installSessionDigests(key: derivedKey, salt: ecdhSaltData, stage: "first", isClient: false)
 
         // Decrypt username
         guard let encryptedUsernameData = usernameRequestMsg.data(forField: "p7.encryption.username"),
@@ -1849,7 +1893,7 @@ public class P7Socket: NSObject {
         if isLegacyUser { self.isLegacyAuth = true }
 
         // Step 7: send acknowledge {server ECDSA signature}
-        guard let ecdsa2 = ECDSA(privateKey: derivedKey) else {
+        guard let ecdsa2 = ECDSA(privateKey: try self.proofKey(key: derivedKey, salt: ecdhSaltData)) else {
             let message = "Cannot init ECDSA with private signing key"
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
@@ -1874,9 +1918,9 @@ public class P7Socket: NSObject {
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
         }
-        self.digest = Digest(type: self.checksum, key: derivedKey2.hexEncodedString())
+        try self.installSessionDigests(key: derivedKey2, salt: serverPassword2Data, stage: "final", isClient: false)
         do {
-            self.sslCipher = try Cipher(cipher: self.cipherType, keyData: derivedKey2, iv: derivedIV2)
+            self.sslCipher = try self.sessionCipher(key: derivedKey2, iv: derivedIV2, salt: serverPassword2Data, stage: "final", isClient: false)
         } catch let error {
             let message = "Cipher cannot be created: \(error)"
             Logger.error(message)
@@ -1954,8 +1998,81 @@ public class P7Socket: NSObject {
         _ = self.write(reply)
     }
 
+    // MARK: - SESSION KEYS
+
+    /// Decides between per-direction keys and the historical shared ones, once the handshake
+    /// messages have been exchanged.
+    private func settleKeySchedule(clientVersion: String, serverVersion: String, clientProtocol: String, serverProtocol: String) throws {
+        self.receiveDigest = nil
+        guard let negotiated = self.negotiatedBuiltinProtocolVersion, negotiated >= Self.directionalKeysVersion else {
+            self.usesDirectionalKeys = false
+            self.keyScheduleContext = nil
+            if self.requiresDirectionalKeys && self.cipherType != .NONE {
+                let message = "Peer speaks P7 \(self.negotiatedBuiltinProtocolVersion?.wireFormat ?? "?"), too old for per-direction keys"
+                Logger.error(message)
+                throw P7SocketError.handshakeFailed(message)
+            }
+            return
+        }
+        self.usesDirectionalKeys = true
+        // Everything the keys depend on: a peer that was shown another negotiation derives others.
+        let context = ["wired-p7-keys-1.4", clientVersion, serverVersion, clientProtocol, serverProtocol,
+                       "\(self.cipherType.rawValue)", "\(self.compression.rawValue)", "\(self.checksum.rawValue)"]
+        self.keyScheduleContext = context.joined(separator: "\u{1f}").data(using: .utf8)
+    }
+
+    private enum SessionKey { case cipher, checksum, proof }
+
+    /// Key material of one stage of the key exchange, cut into its independent parts:
+    /// cipher keys and nonce bases, then checksum keys, each for client to server then server
+    /// to client, then the key of the password proof.
+    private func sessionKeyMaterial(salt: Data, stage: String) throws -> (cipher: [(key: Data, iv: Data)], checksum: [Data], proof: Data)? {
+        guard let context = self.keyScheduleContext else { return nil }
+        let ivLength = Cipher.IVlength(forCipher: self.cipherType)
+        let total = 2 * (32 + ivLength) + 2 * 32 + 32
+        var info = context
+        info.append(0x1f)
+        info.append(Data(stage.utf8))
+        guard let material = self.ecdh.derivedKeyMaterial(withSalt: salt, info: info, count: total), material.count == total else {
+            throw P7SocketError.keyExchangeFailed("Cannot derive session keys")
+        }
+        var offset = material.startIndex
+        func take(_ count: Int) -> Data {
+            defer { offset += count }
+            return Data(material[offset..<(offset + count)])
+        }
+        let toServer = (key: take(32), iv: take(ivLength)), toClient = (key: take(32), iv: take(ivLength))
+        return ([toServer, toClient], [take(32), take(32)], take(32))
+    }
+
+    private func sessionCipher(key: Data, iv: Data, salt: Data, stage: String, isClient: Bool) throws -> Cipher {
+        guard let keys = try self.sessionKeyMaterial(salt: salt, stage: stage)?.cipher else {
+            return try Cipher(cipher: self.cipherType, keyData: key, iv: iv)
+        }
+        let sending = keys[isClient ? 0 : 1], receiving = keys[isClient ? 1 : 0]
+        return try Cipher(cipher: self.cipherType, sendKey: sending.key, sendIV: sending.iv, receiveKey: receiving.key, receiveIV: receiving.iv)
+    }
+
+    private func installSessionDigests(key: Data, salt: Data, stage: String, isClient: Bool) throws {
+        guard let keys = try self.sessionKeyMaterial(salt: salt, stage: stage)?.checksum else {
+            self.digest = Digest(type: self.checksum, key: key.hexEncodedString())
+            self.receiveDigest = nil
+            return
+        }
+        self.digest = Digest(type: self.checksum, key: keys[isClient ? 0 : 1].hexEncodedString())
+        self.receiveDigest = Digest(type: self.checksum, key: keys[isClient ? 1 : 0].hexEncodedString())
+    }
+
+    /// Both peers build the same key here: the proof it signs shows knowledge of the password.
+    private func proofKey(key: Data, salt: Data) throws -> Data {
+        try self.sessionKeyMaterial(salt: salt, stage: "first")?.proof ?? key
+    }
+
     // MARK: - CHECKSUM
-    private func checksumData(_ data: Data) throws -> Data {
+    private func checksumData(_ data: Data, received: Bool = false) throws -> Data {
+        if received, let receiveDigest = self.receiveDigest {
+            return try receiveDigest.authenticate(data: data)
+        }
         if self.digest != nil {
             return try self.digest.authenticate(data: data)
         }
@@ -2031,27 +2148,21 @@ public class P7Socket: NSObject {
     }
 
     private func decompress(_ data: Data) throws -> Data {
-        if compression == .DEFLATE {
-            if let out = data.inflate() {
-                return out
-            }
-        } else if compression == .LZFSE {
-            if let out = data.decompress(withAlgorithm: .lzfse) {
-                return out
-            }
-
-        } else if compression == .LZ4 {
-            if let out = decodeLZ4StoreFrame(data) {
-                return out
-            }
-            if let out = data.decompress(withAlgorithm: .lz4) {
-                return out
-            }
-
-        } else if compression == .NONE {
+        let limit = Int(incomingLimit)
+        switch compression {
+        case .NONE:
             return data
+        case .DEFLATE:
+            if let out = BoundedDecompression.decompress(data, algorithm: .deflate, limit: limit) { return out }
+        case .LZFSE:
+            if let out = BoundedDecompression.decompress(data, algorithm: .lzfse, limit: limit) { return out }
+        case .LZ4:
+            if let out = decodeLZ4StoreFrame(data) { return out }
+            if let out = BoundedDecompression.decompress(data, algorithm: .lz4, limit: limit) { return out }
+        default:
+            break
         }
-        Logger.error("Compression decode failed for \(compression). input=\(compressionPreview(data))")
+        Logger.error("Compression decode failed for \(compression), or its result exceeds \(limit) bytes. input=\(compressionPreview(data))")
         throw P7SocketError.deflateError
     }
 

@@ -125,4 +125,15 @@ open class ECDH {
         }
         return (combined.dropLast(ivLength), combined.dropFirst(32))
     }
+
+    /// Derives `count` bytes bound to `info`, which both peers must build identically.
+    public func derivedKeyMaterial(withSalt salt: Data, info: Data, count: Int) -> Data? {
+        guard let sharedSecret else { return nil }
+        let material = sharedSecret.hkdfDerivedSymmetricKey(
+            using: SHA512.self,
+            salt: salt,
+            sharedInfo: info,
+            outputByteCount: count)
+        return material.withUnsafeBytes { Data($0) }
+    }
 }

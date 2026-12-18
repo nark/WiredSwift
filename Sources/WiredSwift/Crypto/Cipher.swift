@@ -80,6 +80,12 @@ public final class Cipher {
     /// For AEAD modes only: nonceBase comes from handshake IV (p7.encryption.cipher.iv).
     private let nonceBase: [UInt8]?
 
+    /// Key and nonce base of the receiving direction. They equal the sending ones in the
+    /// historical scheme, where a record of each direction shares key and nonce with the
+    /// record of the same rank in the other direction.
+    private let recvKeyBytes: [UInt8]
+    private let recvNonceBase: [UInt8]?
+
     private var sendCounter: UInt64 = 0
     private var recvCounter: UInt64 = 0
 
@@ -99,34 +105,51 @@ public final class Cipher {
     /// - Throws: `CipherError.invalidKey` if `keyData` is not 32 bytes,
     ///   `CipherError.invalidNonce` if the IV is missing or has the wrong size
     ///   for an AEAD mode, or `CipherError.unsupportedCipher` for an unknown suite.
-    public init(cipher: P7Socket.CipherType, keyData: Data, iv: Data?) throws {
-        guard keyData.count == Self.ecdhKeySize else { throw CipherError.invalidKey }
+    public convenience init(cipher: P7Socket.CipherType, keyData: Data, iv: Data?) throws {
+        try self.init(cipher: cipher, sendKey: keyData, sendIV: iv, receiveKey: keyData, receiveIV: iv)
+    }
+
+    /// Creates a `Cipher` with its own key and nonce base for each direction.
+    ///
+    /// The peer must be created with the two pairs swapped.
+    public init(cipher: P7Socket.CipherType, sendKey: Data, sendIV: Data?, receiveKey: Data, receiveIV: Data?) throws {
+        guard sendKey.count == Self.ecdhKeySize, receiveKey.count == Self.ecdhKeySize else { throw CipherError.invalidKey }
 
         switch cipher {
         case .ECDH_AES256_SHA256:
             self.mode = .aes256cbc
-            self.keyBytes = Array(keyData)
+            self.keyBytes = Array(sendKey)
+            self.recvKeyBytes = Array(receiveKey)
             self.nonceBase = nil
+            self.recvNonceBase = nil
 
         case .ECDH_AES128_GCM:
             self.mode = .aes128gcm
-            self.keyBytes = Array(keyData.prefix(16))
-            self.nonceBase = try Self.requireNonceBase(iv, size: 12)
+            self.keyBytes = Array(sendKey.prefix(16))
+            self.recvKeyBytes = Array(receiveKey.prefix(16))
+            self.nonceBase = try Self.requireNonceBase(sendIV, size: 12)
+            self.recvNonceBase = try Self.requireNonceBase(receiveIV, size: 12)
 
         case .ECDH_AES256_GCM:
             self.mode = .aes256gcm
-            self.keyBytes = Array(keyData)
-            self.nonceBase = try Self.requireNonceBase(iv, size: 12)
+            self.keyBytes = Array(sendKey)
+            self.recvKeyBytes = Array(receiveKey)
+            self.nonceBase = try Self.requireNonceBase(sendIV, size: 12)
+            self.recvNonceBase = try Self.requireNonceBase(receiveIV, size: 12)
 
         case .ECDH_CHACHA20_POLY1305:
             self.mode = .chacha20poly1305
-            self.keyBytes = Array(keyData)
-            self.nonceBase = try Self.requireNonceBase(iv, size: 12)
+            self.keyBytes = Array(sendKey)
+            self.recvKeyBytes = Array(receiveKey)
+            self.nonceBase = try Self.requireNonceBase(sendIV, size: 12)
+            self.recvNonceBase = try Self.requireNonceBase(receiveIV, size: 12)
 
         case .ECDH_XCHACHA20_POLY1305:
             self.mode = .xchacha20poly1305
-            self.keyBytes = Array(keyData)
-            self.nonceBase = try Self.requireNonceBase(iv, size: 24)
+            self.keyBytes = Array(sendKey)
+            self.recvKeyBytes = Array(receiveKey)
+            self.nonceBase = try Self.requireNonceBase(sendIV, size: 24)
+            self.recvNonceBase = try Self.requireNonceBase(receiveIV, size: 24)
 
         default:
             throw CipherError.unsupportedCipher
@@ -156,7 +179,7 @@ public final class Cipher {
 
     // MARK: - Nonce derivation (AEAD streaming)
     /// nonce = nonceBase with last 8 bytes replaced by counter (big-endian).
-    private func makeNonce(counter: UInt64) throws -> [UInt8] {
+    private func makeNonce(base nonceBase: [UInt8]?, counter: UInt64) throws -> [UInt8] {
         guard let nonceBase else { throw CipherError.invalidNonce }
         guard nonceBase.count == 12 || nonceBase.count == 24 else { throw CipherError.invalidNonce }
 
@@ -171,14 +194,14 @@ public final class Cipher {
 
     private func nextSendNonce() throws -> [UInt8] {
         guard sendCounter != UInt64.max else { throw CipherError.counterOverflow }
-        let n = try makeNonce(counter: sendCounter)
+        let n = try makeNonce(base: nonceBase, counter: sendCounter)
         sendCounter &+= 1
         return n
     }
 
     private func nextRecvNonce() throws -> [UInt8] {
         guard recvCounter != UInt64.max else { throw CipherError.counterOverflow }
-        let n = try makeNonce(counter: recvCounter)
+        let n = try makeNonce(base: recvNonceBase, counter: recvCounter)
         recvCounter &+= 1
         return n
     }
@@ -252,7 +275,7 @@ public final class Cipher {
             let ciphertext = data.dropFirst(AES.blockSize)
 
             let aes = try AES(
-                key: keyBytes,
+                key: recvKeyBytes,
                 blockMode: CBC(iv: iv.bytes),
                 padding: .pkcs7
             )
@@ -260,24 +283,24 @@ public final class Cipher {
             return Data(plaintext)
 
         case .aes128gcm:
-            guard keyBytes.count == 16 else { throw CipherError.invalidKey }
+            guard recvKeyBytes.count == 16 else { throw CipherError.invalidKey }
             let nonce = try nextRecvNonce()
-            return try openAESGCM(box: data, nonce: nonce, aad: additionalData)
+            return try openAESGCM(box: data, keyBytes: recvKeyBytes, nonce: nonce, aad: additionalData)
 
         case .aes256gcm:
-            guard keyBytes.count == 32 else { throw CipherError.invalidKey }
+            guard recvKeyBytes.count == 32 else { throw CipherError.invalidKey }
             let nonce = try nextRecvNonce()
-            return try openAESGCM(box: data, nonce: nonce, aad: additionalData)
+            return try openAESGCM(box: data, keyBytes: recvKeyBytes, nonce: nonce, aad: additionalData)
 
         case .chacha20poly1305:
-            guard keyBytes.count == 32 else { throw CipherError.invalidKey }
+            guard recvKeyBytes.count == 32 else { throw CipherError.invalidKey }
             let nonce = try nextRecvNonce() // 12 bytes
-            return try openChaChaPoly(box: data, keyBytes: keyBytes, nonce12: nonce, aad: additionalData)
+            return try openChaChaPoly(box: data, keyBytes: recvKeyBytes, nonce12: nonce, aad: additionalData)
 
         case .xchacha20poly1305:
-            guard keyBytes.count == 32 else { throw CipherError.invalidKey }
+            guard recvKeyBytes.count == 32 else { throw CipherError.invalidKey }
             let nonce24 = try nextRecvNonce() // 24 bytes
-            return try openXChaChaPoly(box: data, keyBytes: keyBytes, nonce24: nonce24, aad: additionalData)
+            return try openXChaChaPoly(box: data, keyBytes: recvKeyBytes, nonce24: nonce24, aad: additionalData)
         }
     }
 }
@@ -300,7 +323,7 @@ private extension Cipher {
         return out
     }
 
-    func openAESGCM(box: Data, nonce: [UInt8], aad: Data) throws -> Data {
+    func openAESGCM(box: Data, keyBytes: [UInt8], nonce: [UInt8], aad: Data) throws -> Data {
         guard nonce.count == 12 else { throw CipherError.invalidNonce }
         guard box.count >= Self.tagSize else { throw CipherError.invalidNonce }
 

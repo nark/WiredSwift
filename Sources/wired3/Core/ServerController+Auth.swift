@@ -134,6 +134,7 @@ extension ServerController {
         loginAttemptsLock.unlock()
 
         client.user     = user
+        client.socket.incomingMessageLimit = ServerController.messageLimitAfterLogin
 
         let response = P7Message(withName: "wired.login", spec: self.spec)
         response.addParameter(field: "wired.user.id", value: client.userID)
