@@ -285,6 +285,11 @@ public class IndexController: TableController {
             return
         }
 
+        // One transaction per file costs a disk synchronisation each: entries are written in groups,
+        // small enough to let other writers in between.
+        var batch: [WiredIndex] = []
+        batch.reserveCapacity(Self.rebuildBatchSize)
+
         for case let fileURL as URL in enumerator {
             // Cooperative cancellation check — exits at the next directory entry.
             if cancelCurrentRebuild {
@@ -310,11 +315,11 @@ public class IndexController: TableController {
             let filename    = fileURL.lastPathComponent
             let virtualPath = filesController.virtual(path: realPath)
 
-            indexPath(realPath: realPath,
-                      filename: filename,
-                      virtualPath: virtualPath,
-                      isAlias: isAlias,
-                      generation: newGen)
+            batch.append(WiredIndex(name: filename, virtual_path: virtualPath, real_path: realPath,
+                                    alias: isAlias, generation_id: newGen))
+            if batch.count >= Self.rebuildBatchSize {
+                insert(&batch)
+            }
 
             if isDir {
                 newDirs += 1
@@ -324,6 +329,8 @@ public class IndexController: TableController {
                 newSize += size
             }
         }
+
+        insert(&batch)
 
         // Atomically remove old-generation entries now that new ones are all inserted.
         //
@@ -460,6 +467,21 @@ public class IndexController: TableController {
         } catch {
             Logger.warning("IndexController: FTS5 startup check failed (\(error)) — resetting before rebuild")
             recoverIndexAndFTS5()
+        }
+    }
+
+    static let rebuildBatchSize = 500
+
+    /// Writes the pending entries of a rebuild in one transaction and empties `batch`.
+    private func insert(_ batch: inout [WiredIndex]) {
+        guard !batch.isEmpty else { return }
+        defer { batch.removeAll(keepingCapacity: true) }
+        do {
+            try databaseController.dbQueue.write { db in
+                for var entry in batch { try entry.insert(db) }
+            }
+        } catch {
+            Logger.error("IndexController: cannot insert \(batch.count) index entries: \(error)")
         }
     }
 
