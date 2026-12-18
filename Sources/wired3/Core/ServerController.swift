@@ -60,6 +60,10 @@ public class ServerController: ServerDelegate {
     private let maxConcurrentConnections = 100
     private var pendingConnectionCount: Int = 0
     private let pendingConnectionLock = NSLock()
+
+    // Offline messages being delivered, so that concurrent sessions do not receive them twice.
+    var offlineDeliveries: Set<Int64> = []
+    let offlineDeliveriesLock = NSLock()
     private var idleUpdateTask: Task<Void, Never>?
 
     var startTime: Date?
@@ -76,6 +80,9 @@ public class ServerController: ServerDelegate {
 
     // SECURITY (FINDING_C_012): Rate limiting for broadcast messages per user
     static let broadcastRateLimitPerMinute: Int = 5
+
+    /// Largest encrypted offline message kept for a recipient.
+    static let maxOfflineMessageBytes = 64 * 1024
     var broadcastTimestamps: [UInt32: [Date]] = [:]
     let broadcastRateLock = NSLock()
 
@@ -516,6 +523,7 @@ public class ServerController: ServerDelegate {
         let leftNick = client.nick
 
         let app = App
+        let wasPresent = app?.clientsController?.isPresent(client) ?? false
         app?.filesController?.unsubscribeAll(client: client)
         client.isSubscribedToAccounts = false
         client.isSubscribedToBoards = false
@@ -525,8 +533,10 @@ public class ServerController: ServerDelegate {
         client.state = .DISCONNECTED
         app?.clientsController?.removeClient(client: client)
 
-        if let login = leftLogin, !login.isEmpty,
-           let nick = leftNick, !nick.isEmpty {
+        if wasPresent,
+           let login = leftLogin, !login.isEmpty,
+           let nick = leftNick, !nick.isEmpty,
+           app?.clientsController?.presentLogins().contains(login) == false {
             self.broadcastOfflineUserEntry(login: login, nick: nick)
         }
     }

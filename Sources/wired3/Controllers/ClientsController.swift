@@ -78,17 +78,22 @@ public class ClientsController {
         }
     }
 
-    /// Returns the login names of all currently connected authenticated clients.
-    public func allConnectedLogins() -> [String] {
-        self.clientsLock.concurrentlyRead {
-            self.connectedClients.values.compactMap { $0.user?.username }
-        }
+    /// Returns the logins of users who are really present, ignoring accounts that are only
+    /// connected through a transfer or sync session.
+    public func presentLogins() -> Set<String> {
+        Set(connectedClientsSnapshot().filter(isPresent).compactMap { $0.user?.username })
     }
 
-    /// Returns the connected client whose account login matches `login`, or `nil`.
-    public func user(withLogin login: String) -> Client? {
-        self.clientsLock.concurrentlyRead {
-            self.connectedClients.values.first { $0.user?.username == login }
+    /// Whether `client` is a session its user can see: it displays messages or joined a chat.
+    func isPresent(_ client: Client) -> Bool {
+        client.state == .LOGGED_IN
+            && (client.offlinePublicKey != nil || !App.chatsController.chats(containingUserID: client.userID).isEmpty)
+    }
+
+    /// Returns the sessions of `login` able to display offline messages.
+    func messagingClients(withLogin login: String) -> [Client] {
+        connectedClientsSnapshot().filter {
+            $0.state == .LOGGED_IN && $0.offlinePublicKey != nil && $0.user?.username == login
         }
     }
 }

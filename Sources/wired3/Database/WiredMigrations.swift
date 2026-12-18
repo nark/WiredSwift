@@ -56,6 +56,9 @@ enum WiredMigrations {
         migrator.registerMigration("v16_offline_messages_encrypted") { db in
             try WiredMigrations.v16(db)
         }
+        migrator.registerMigration("v17_offline_message_recipient_key") { db in
+            try WiredMigrations.v17(db)
+        }
     }
 
     static func v2(_ db: Database) throws {
@@ -435,6 +438,27 @@ enum WiredMigrations {
                 SELECT RAISE(ABORT, 'per-recipient offline message limit exceeded')
                 WHERE (SELECT COUNT(*) FROM offline_messages
                        WHERE recipient_identity = NEW.recipient_identity) >= 100;
+            END;
+        """)
+    }
+
+    // v17: Record which key a message was encrypted for, so that it waits for the device able to
+    //      read it. The limit applies per key: an abandoned device must not block the account.
+    static func v17(_ db: Database) throws {
+        try db.alter(table: "offline_messages") { t in
+            t.add(column: "recipient_key", .blob)
+        }
+        try db.execute(sql: "DROP TRIGGER IF EXISTS offline_messages_per_recipient_limit")
+        try db.execute(sql: """
+            CREATE TRIGGER offline_messages_per_recipient_limit
+            BEFORE INSERT ON offline_messages
+            BEGIN
+                SELECT RAISE(ABORT, 'per-recipient offline message limit exceeded')
+                WHERE (SELECT COUNT(*) FROM offline_messages
+                       WHERE recipient_login = NEW.recipient_login
+                         AND recipient_key IS NEW.recipient_key) >= 100
+                   OR (SELECT COUNT(*) FROM offline_messages
+                       WHERE recipient_login = NEW.recipient_login) >= 1000;
             END;
         """)
     }

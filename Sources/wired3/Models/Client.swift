@@ -44,6 +44,9 @@ public class Client {
     public var isSubscribedToBoards: Bool = false
     public var isSubscribedToEvents: Bool = false
     public var isSubscribedToLog: Bool = false
+    /// Key registered by this session for offline messages. Only sessions that display
+    /// messages register one: transfer and sync connections of the same account do not.
+    public var offlinePublicKey: Data?
     /// The numeric color value of the user's account, or `0` if not set.
     ///
     /// Derived from `user.color`; used to tint the user's name in the client UI.
