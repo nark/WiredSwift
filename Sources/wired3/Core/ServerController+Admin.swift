@@ -795,6 +795,11 @@ extension ServerController {
             return
         }
 
+        guard mayManage(account, as: requestingUser) else {
+            App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
+            return
+        }
+
         if let newName = message.string(forField: "wired.account.new_name"), !newName.isEmpty, newName != name {
             if App.usersController.user(withUsername: newName) != nil {
                 App.serverController.replyError(client: client, error: "wired.error.account_exists", message: message)
@@ -813,6 +818,7 @@ extension ServerController {
         // Clients send back the stored hash when the password was left untouched. It must not be
         // hashed again: a legacy SHA-1 hash would be mistaken for a new plaintext password.
         if let password = message.string(forField: "wired.account.password"), !password.isEmpty,
+           password != Self.unchangedPasswordPlaceholder,
            password.lowercased() != account.password?.lowercased() {
             let result = normalizedPasswordForStorage(password)
             if result.hash != account.password {
@@ -1014,6 +1020,11 @@ extension ServerController {
             return
         }
 
+        guard mayManage(account, as: requestingUser) else {
+            App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
+            return
+        }
+
         let targetName = normalizedAccountIdentifier(name)
         let connectedClients = App.clientsController.connectedClientsSnapshot().filter { connectedClient in
             guard connectedClient.state == .LOGGED_IN else { return false }
@@ -1105,6 +1116,10 @@ extension ServerController {
 
     // MARK: - Account message helpers
 
+    /// Sent in place of the password of an account; receiving it back means "unchanged".
+    /// No client can produce it for a real password, which it always hashes first.
+    static let unchangedPasswordPlaceholder = "unchanged-password"
+
     private func accountUserMessage(for account: User, name: String) -> P7Message {
         let defaultDate = Date(timeIntervalSince1970: 0)
         let reply = P7Message(withName: name, spec: self.spec)
@@ -1112,7 +1127,10 @@ extension ServerController {
         reply.addParameter(field: "wired.account.name", value: account.username ?? "")
         reply.addParameter(field: "wired.account.full_name", value: account.fullName ?? "")
         reply.addParameter(field: "wired.account.comment", value: account.comment ?? "")
-        reply.addParameter(field: "wired.account.password", value: account.password ?? "")
+        // The stored hash is enough to log in: it never leaves the server. Clients send this
+        // field back untouched when the password was not edited, and an empty one would be
+        // taken for a new, empty password.
+        reply.addParameter(field: "wired.account.password", value: Self.unchangedPasswordPlaceholder)
         reply.addParameter(field: "wired.account.group", value: account.group ?? "")
         reply.addParameter(field: "wired.account.groups", value: account.groups?
             .split(separator: ",")
@@ -1212,6 +1230,20 @@ extension ServerController {
         }
 
         return reply
+    }
+
+    /// Changing the password of an account, or deleting it, is acting with its rights: it takes
+    /// every privilege the account holds, or the right to raise privileges.
+    private func mayManage(_ account: User, as requestingUser: User) -> Bool {
+        if requestingUser.id == account.id { return true }
+        if requestingUser.hasPrivilege(name: "wired.account.account.raise_account_privileges") { return true }
+
+        for privilege in spec?.accountPrivileges ?? [] where spec?.fieldsByName[privilege]?.type == .bool {
+            if account.hasPrivilege(name: privilege) && !requestingUser.hasPrivilege(name: privilege) {
+                return false
+            }
+        }
+        return true
     }
 
     private func accountPrivilegesIncludingColor() -> [String] {

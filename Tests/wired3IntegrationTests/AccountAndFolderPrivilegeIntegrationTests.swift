@@ -40,6 +40,65 @@ final class AccountAndFolderPrivilegeIntegrationTests: SerializedIntegrationTest
         client.disconnect()
     }
 
+    // MARK: - Reading and managing other accounts
+
+    func testAccountDetailsDoNotRevealThePasswordHash() throws {
+        let runtime = try startRuntime()
+        defer { try? runtime.stop(cleanup: true) }
+        try addUser("someone", passwordHash: "their-password".sha256())
+        let stored = try XCTUnwrap(App.usersController.user(withUsername: "someone")?.password)
+
+        let admin = try connectAndAuthenticate(runtime: runtime, username: "it_admin", password: "secret").socket
+        defer { admin.disconnect() }
+        let read = P7Message(withName: "wired.account.read_user", spec: admin.spec)
+        read.addParameter(field: "wired.account.name", value: "someone")
+        XCTAssertTrue(admin.write(read))
+        let details = try readMessage(from: admin, expectedName: "wired.account.user", maxReads: 40)
+        let shown = try XCTUnwrap(details.string(forField: "wired.account.password"))
+
+        XCTAssertFalse(shown.isEmpty)
+        XCTAssertNotEqual(shown.lowercased(), stored.lowercased())
+        XCTAssertNotEqual(shown.lowercased(), "their-password".sha256())
+
+        // A client sends back what it received when the password field was left alone.
+        try editUser(admin, name: "someone", password: shown)
+        XCTAssertEqual(App.usersController.user(withUsername: "someone")?.password, stored)
+        let client = try connectAndAuthenticate(runtime: runtime, username: "someone", password: "their-password").socket
+        client.disconnect()
+    }
+
+    func testEditorCannotTakeOverAnAccountWithMorePrivileges() throws {
+        let runtime = try startRuntime()
+        defer { try? runtime.stop(cleanup: true) }
+        try addUser("helper", passwordHash: "pw".sha256())
+        try addUser("moderator", passwordHash: "moderator-password".sha256())
+        try addUser("member", passwordHash: "member-password".sha256())
+        let accountRights = ["wired.account.account.edit_users", "wired.account.account.delete_users"]
+        try grant(accountRights, to: "helper")
+        try grant(accountRights + ["wired.account.user.disconnect_users"], to: "moderator")
+
+        let helper = try connectAndAuthenticate(runtime: runtime, username: "helper", password: "pw").socket
+        defer { helper.disconnect() }
+
+        let edit = P7Message(withName: "wired.account.edit_user", spec: helper.spec)
+        edit.addParameter(field: "wired.account.name", value: "moderator")
+        edit.addParameter(field: "wired.account.password", value: "chosen-by-helper".sha256())
+        XCTAssertEqual(try send(edit, on: helper).string(forField: "wired.error.string"), "wired.error.permission_denied")
+
+        let delete = P7Message(withName: "wired.account.delete_user", spec: helper.spec)
+        delete.addParameter(field: "wired.account.name", value: "moderator")
+        delete.addParameter(field: "wired.account.disconnect_users", value: true)
+        XCTAssertEqual(try send(delete, on: helper).string(forField: "wired.error.string"), "wired.error.permission_denied")
+
+        let moderator = try connectAndAuthenticate(runtime: runtime, username: "moderator", password: "moderator-password").socket
+        moderator.disconnect()
+
+        // An account with no more rights than the editor is still theirs to manage.
+        try editUser(helper, name: "member", password: "new-member-password".sha256())
+        let member = try connectAndAuthenticate(runtime: runtime, username: "member", password: "new-member-password").socket
+        member.disconnect()
+    }
+
     // MARK: - Administering managed folders
 
     func testManagedFolderAdministrationRequiresPrivilegeEvenWithWriteAccess() throws {
@@ -145,6 +204,13 @@ final class AccountAndFolderPrivilegeIntegrationTests: SerializedIntegrationTest
         try runtime.start()
         runtime.ensurePrivilegedUser(username: "it_admin", password: "secret")
         return runtime
+    }
+
+    private func grant(_ privileges: [String], to name: String) throws {
+        let user = try XCTUnwrap(App.usersController.userWithPrivileges(withUsername: name))
+        for privilege in privileges {
+            XCTAssertTrue(App.usersController.setUserPrivilege(privilege, value: true, for: user))
+        }
     }
 
     private func addUser(_ name: String, passwordHash: String, isLegacy: Bool = false) throws {
