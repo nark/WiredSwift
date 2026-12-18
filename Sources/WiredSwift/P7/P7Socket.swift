@@ -996,11 +996,13 @@ public class P7Socket: NSObject {
         timeout: TimeInterval,
         enforceDeadline: Bool
     ) throws -> Data {
-        var buffer = Data()
-        buffer.reserveCapacity(size)
+        // Received straight into its final place: a temporary buffer per read was filled with
+        // zeroes up to the remaining size each time, which made large blocks costly.
+        var buffer = Data(count: size)
+        var received = 0
         let start = Date()
 
-        while buffer.count < size {
+        while received < size {
             if enforceDeadline && Date().timeIntervalSince(start) >= timeout {
                 throw P7SocketError.readFailed("Timed out while reading data")
             }
@@ -1012,33 +1014,28 @@ public class P7Socket: NSObject {
             let available = try socket.wait(for: .read, timeout: timeout)
             guard available else { continue }
 
-            var temp = [UInt8](repeating: 0, count: size - buffer.count)
-            let bytesRead: Int
-            #if os(macOS) || os(iOS) || os(tvOS) || os(watchOS)
-            bytesRead = temp.withUnsafeMutableBytes { rawBuffer in
+            let remaining = size - received
+            var failure: Int32 = 0
+            let bytesRead: Int = buffer.withUnsafeMutableBytes { rawBuffer in
                 guard let base = rawBuffer.baseAddress else { return -1 }
-                return Darwin.recv(socket.fileDescriptor, base, rawBuffer.count, 0)
+                let count = recv(socket.fileDescriptor, base + received, remaining, 0)
+                if count < 0 { failure = errno }
+                return count
             }
-            #else
-            bytesRead = temp.withUnsafeMutableBytes { rawBuffer in
-                guard let base = rawBuffer.baseAddress else { return -1 }
-                return Glibc.recv(socket.fileDescriptor, base, rawBuffer.count, 0)
-            }
-            #endif
 
             if bytesRead == 0 {
                 // Socket fermé proprement
                 throw Socket.Error(errno: ECONNRESET)
             } else if bytesRead < 0 {
                 // Vérifie si c’est une interruption ou un EAGAIN
-                if errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK {
+                if failure == EINTR || failure == EAGAIN || failure == EWOULDBLOCK {
                     continue // réessaye
                 } else {
-                    throw Socket.Error(errno: errno)
+                    throw Socket.Error(errno: failure)
                 }
             }
 
-            buffer.append(temp, count: bytesRead)
+            received += bytesRead
         }
 
         return buffer
