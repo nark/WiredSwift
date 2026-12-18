@@ -85,6 +85,16 @@ public class P7Socket: NSObject {
     /// Maximum allowed P7 message size (64 MB) to prevent OOM from malicious length fields
     private static let maxMessageSize: UInt32 = 64 * 1024 * 1024
 
+    /// Largest message accepted from the peer, as read and once decompressed.
+    ///
+    /// A server lowers it until the peer has logged in, so that an unauthenticated peer
+    /// cannot make it allocate much. Never above 64 MB.
+    public var incomingMessageLimit: UInt32 {
+        get { incomingLimit }
+        set { incomingLimit = min(newValue, Self.maxMessageSize) }
+    }
+    private var incomingLimit: UInt32 = P7Socket.maxMessageSize
+
     /// Maximum time (seconds) allowed for the entire accept/handshake path per read.
     /// Prevents thread-pool exhaustion from clients that connect but never complete auth.
     private static let handshakeTimeout: TimeInterval = 30.0
@@ -878,8 +888,8 @@ public class P7Socket: NSObject {
             Logger.error(errorMessage)
             throw P7SocketError.readFailed(errorMessage)
         }
-        guard messageLength <= P7Socket.maxMessageSize else {
-            let errorMessage = "Message length \(messageLength) exceeds maximum allowed size (\(P7Socket.maxMessageSize))"
+        guard messageLength <= incomingLimit else {
+            let errorMessage = "Message length \(messageLength) exceeds maximum allowed size (\(incomingLimit))"
             Logger.error(errorMessage)
             throw P7SocketError.readFailed(errorMessage)
         }
@@ -2031,27 +2041,21 @@ public class P7Socket: NSObject {
     }
 
     private func decompress(_ data: Data) throws -> Data {
-        if compression == .DEFLATE {
-            if let out = data.inflate() {
-                return out
-            }
-        } else if compression == .LZFSE {
-            if let out = data.decompress(withAlgorithm: .lzfse) {
-                return out
-            }
-
-        } else if compression == .LZ4 {
-            if let out = decodeLZ4StoreFrame(data) {
-                return out
-            }
-            if let out = data.decompress(withAlgorithm: .lz4) {
-                return out
-            }
-
-        } else if compression == .NONE {
+        let limit = Int(incomingLimit)
+        switch compression {
+        case .NONE:
             return data
+        case .DEFLATE:
+            if let out = BoundedDecompression.decompress(data, algorithm: .deflate, limit: limit) { return out }
+        case .LZFSE:
+            if let out = BoundedDecompression.decompress(data, algorithm: .lzfse, limit: limit) { return out }
+        case .LZ4:
+            if let out = decodeLZ4StoreFrame(data) { return out }
+            if let out = BoundedDecompression.decompress(data, algorithm: .lz4, limit: limit) { return out }
+        default:
+            break
         }
-        Logger.error("Compression decode failed for \(compression). input=\(compressionPreview(data))")
+        Logger.error("Compression decode failed for \(compression), or its result exceeds \(limit) bytes. input=\(compressionPreview(data))")
         throw P7SocketError.deflateError
     }
 
