@@ -86,7 +86,7 @@ final class HostileInputIntegrationTests: SerializedIntegrationTestCase {
             XCTAssertTrue(client.write(icon))
             _ = try readMessage(from: client, expectedName: "wired.error", maxReads: 20)
 
-            let seen = try XCTUnwrap(App.clientsController.user(withLogin: "user"))
+            let seen = try XCTUnwrap(App.clientsController.connectedClientsSnapshot().first { $0.user?.username == "user" })
             XCTAssertEqual(seen.nick?.count, 128)
             XCTAssertEqual(seen.status?.count, 256)
             XCTAssertLessThan(seen.icon?.count ?? 0, 300 * 1024)
