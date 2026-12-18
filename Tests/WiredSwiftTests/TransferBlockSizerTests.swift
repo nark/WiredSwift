@@ -25,9 +25,9 @@ final class TransferBlockSizerTests: XCTestCase {
         sizer.sent(sizer.size, at: now)
         var sizes: [Int] = []
         for _ in 0..<6 {
-            // 100 MB/s for a little more than a second.
-            now += 1.01
-            sizer.sent(101_000_000, at: now)
+            // 100 MB/s for a little more than a quarter of a second.
+            now += 0.26
+            sizer.sent(26_000_000, at: now)
             sizes.append(sizer.size)
         }
         XCTAssertEqual(sizes, [32, 64, 128, 256, 256, 256].map { $0 * 1024 })
