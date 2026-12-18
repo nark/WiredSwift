@@ -370,14 +370,17 @@ extension ServerController {
             entries = try App.databaseController.dbQueue.read { db in
                 // Only include users who have a last_nick set (i.e. connected at least once
                 // since v15). This avoids exposing login names or account full names.
+                // The limit is computed here: SQLite's unixepoch() only exists since 3.38, which
+                // many Linux systems do not have, and the whole list failed there.
+                let thirtyDaysAgo = Date().timeIntervalSince1970 - 30 * 86400
                 let rows = try Row.fetchAll(db, sql: """
                     SELECT username, last_nick FROM users
                     WHERE username IS NOT NULL AND username != ''
                       AND last_login_at IS NOT NULL
-                      AND last_login_at > unixepoch('now') - 2592000
+                      AND last_login_at > ?
                       AND last_nick IS NOT NULL AND last_nick != ''
                     ORDER BY last_nick ASC
-                """)
+                """, arguments: [thirtyDaysAgo])
                 return rows.map { row in
                     (login: row["username"] as String, nick: row["last_nick"] as String)
                 }
