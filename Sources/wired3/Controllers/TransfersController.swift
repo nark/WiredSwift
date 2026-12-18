@@ -15,10 +15,6 @@ import CXattr
 import Darwin
 #endif
 
-/// Size of the blocks a download is sent in. Each block costs a fixed amount of work on both
-/// sides; 64 KB keeps that low while a slow peer still has time to take a block before the
-/// transfer timeout (about 2 KB/s).
-let WiredTransferBufferSize = 65536
 let WiredTransferTimeout = 30.0
 let WiredTransferPartialExtension = "WiredTransfer"
 
@@ -708,6 +704,8 @@ public class TransfersController {
         var sendbytes: UInt64 = 0
         // let transfers = self.transfers[transfer.user.username!]
         transfer.beginSpeedMeasurement()
+        // Small blocks on a slow link, large ones on a fast link.
+        var blockSizer = TransferBlockSizer()
 
         while transfer.client.state == .LOGGED_IN {
             if data && transfer.remainingDataSize == 0 {
@@ -719,7 +717,7 @@ public class TransfersController {
             }
 
             // The file may have grown since its size was announced: never send more than that.
-            let wanted = min(transfer.remainingDataSize, UInt64(WiredTransferBufferSize))
+            let wanted = min(transfer.remainingDataSize, UInt64(blockSizer.size))
             let buffer = (try? transfer.dataFd.read(upToCount: Int(wanted))) ?? Data()
             let readbytes = UInt64(buffer.count)
 
@@ -759,6 +757,7 @@ public class TransfersController {
             }
 
             transfer.noteTransferredBytes(sendbytes)
+            blockSizer.sent(Int(sendbytes))
         }
 
         transfer.finishSpeedMeasurement()
