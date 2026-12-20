@@ -81,7 +81,7 @@ public class P7Spec: NSObject, XMLParserDelegate {
        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
        xsi:schemaLocation="http://wired.read-write.fr/wired/html/p7-specification.xsd"
        name="P7"
-       version="1.4">
+       version="1.5">
 
   <p7:types>
     <p7:type name="bool" id="1" size="1" />
@@ -137,6 +137,15 @@ public class P7Spec: NSObject, XMLParserDelegate {
          The client must hash its password with SHA1 instead of SHA256 for this session, and
          will be required to set a new password immediately after login. -->
     <p7:field name="p7.encryption.legacy_password" id="22" type="bool" />
+    <!-- New in P7 v1.5: hybrid key exchange. The server's one-time ML-KEM-768 public key, and the
+         ciphertext the client answers with. The session keys then depend on both the ECDH
+         secret and the ML-KEM one. Only sent to a peer that announced 1.5 or later. -->
+    <p7:field name="p7.encryption.kem_public_key" id="23" type="data" />
+    <p7:field name="p7.encryption.kem_ciphertext" id="24" type="data" />
+    <!-- New in P7 v1.5: the server's persistent ML-DSA-65 identity key and its signature over
+         the same data as the P256 one. -->
+    <p7:field name="p7.encryption.server_identity_pq_key" id="25" type="data" />
+    <p7:field name="p7.encryption.server_identity_pq_sig" id="26" type="data" />
 
     <p7:field name="p7.compatibility_check.specification" id="15" type="string" />
     <p7:field name="p7.compatibility_check.status" id="16" type="bool" />
@@ -172,6 +181,9 @@ public class P7Spec: NSObject, XMLParserDelegate {
       <p7:parameter field="p7.encryption.server_identity_key" />
       <p7:parameter field="p7.encryption.server_identity_sig" />
       <p7:parameter field="p7.encryption.strict_identity" />
+      <p7:parameter field="p7.encryption.kem_public_key" />
+      <p7:parameter field="p7.encryption.server_identity_pq_key" />
+      <p7:parameter field="p7.encryption.server_identity_pq_sig" />
     </p7:message>
 
     <!-- In P7 v1.2 cipher.key and username moved to username_request (separate round trip) -->
@@ -190,6 +202,7 @@ public class P7Spec: NSObject, XMLParserDelegate {
     <p7:message name="p7.encryption.username_request" id="10">
       <p7:parameter field="p7.encryption.cipher.key" use="required" />
       <p7:parameter field="p7.encryption.username"   use="required" />
+      <p7:parameter field="p7.encryption.kem_ciphertext" />
     </p7:message>
 
     <!-- New in P7 v1.2: server sends per-user stored salt (encrypted) before client proves password.

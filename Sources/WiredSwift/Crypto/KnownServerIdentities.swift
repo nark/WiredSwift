@@ -44,6 +44,24 @@ public final class KnownServerIdentities {
         return stored == fingerprint ? .known : .refused
     }
 
+    /// Decides for the post-quantum identity a server proved while connecting, `nil` when the
+    /// session had none. Once a server has shown one it is expected every time: without this,
+    /// whoever can forge the older kind of signature could pass for the server by pretending
+    /// to be an older version of it.
+    public func decidePostQuantum(fingerprint: String?, host: String, port: Int) -> Decision {
+        let key = "\(host):\(port)#pq"
+        lock.lock()
+        defer { lock.unlock() }
+
+        guard let stored = known[key] else {
+            guard let fingerprint, !fingerprint.isEmpty else { return .withoutIdentity }
+            known[key] = fingerprint
+            save()
+            return .recorded
+        }
+        return stored == fingerprint ? .known : .refused
+    }
+
     private func save() {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

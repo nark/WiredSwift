@@ -18,6 +18,39 @@ open class ECDH {
     private var publicKey: P521.KeyAgreement.PublicKey?
     private var privateKey: P521.KeyAgreement.PrivateKey?
     private var sharedSecret: SharedSecret?
+    /// A second shared secret, from a post-quantum key encapsulation, and what it is bound to.
+    private var postQuantumSecret: Data?
+    private var postQuantumBinding: Data?
+
+    /// `true` once a post-quantum secret takes part in every key derived here.
+    public var isHybrid: Bool { postQuantumSecret != nil }
+
+    /// Makes every key derived from now on depend on `secret` as well as on the ECDH secret:
+    /// whoever breaks one of the two still lacks the other. `binding` ties the keys to the
+    /// public values of this exchange; both peers must build it identically.
+    public func addPostQuantumSecret(_ secret: Data, binding: Data) {
+        self.postQuantumSecret = secret
+        self.postQuantumBinding = binding
+    }
+
+    /// HKDF-SHA-512 over the ECDH secret alone or, in a hybrid exchange, over both secrets.
+    private func derive(salt: Data, info: Data, count: Int) -> SymmetricKey? {
+        guard let sharedSecret else { return nil }
+        guard let postQuantumSecret, let postQuantumBinding else {
+            return sharedSecret.hkdfDerivedSymmetricKey(using: SHA512.self, salt: salt, sharedInfo: info, outputByteCount: count)
+        }
+        var material = sharedSecret.withUnsafeBytes { Data($0) }
+        material.append(postQuantumSecret)
+        var hybridInfo = Data("wired-p7-hybrid-p521-mlkem768".utf8)
+        hybridInfo.append(0x1f)
+        hybridInfo.append(postQuantumBinding)
+        hybridInfo.append(0x1f)
+        hybridInfo.append(info)
+        let key = HKDF<SHA512>.deriveKey(inputKeyMaterial: SymmetricKey(data: material), salt: salt,
+                                         info: hybridInfo, outputByteCount: count)
+        material.resetBytes(in: 0..<material.count)
+        return key
+    }
 
     /// Creates a new ephemeral P-521 key pair.
     public init() {
@@ -88,12 +121,7 @@ open class ECDH {
     /// - Parameter salt: Salt data (typically the shared secret hex string encoded as UTF-8).
     /// - Returns: Hex-encoded 32-byte key, or `nil` if no shared secret is available.
     public func derivedSymmetricKey(withSalt salt: Data) -> String? {
-        guard let sharedSecret else { return nil }
-        let deviredKey = sharedSecret.hkdfDerivedSymmetricKey(
-            using: SHA512.self,
-            salt: salt,
-            sharedInfo: Data(),
-            outputByteCount: 32)
+        guard let deviredKey = self.derive(salt: salt, info: Data(), count: 32) else { return nil }
 
         return deviredKey.withUnsafeBytes { body in
             Data(body).hexEncodedString()
@@ -113,12 +141,7 @@ open class ECDH {
     /// - Returns: A tuple `(key, iv)` of the appropriate lengths, or `nil` if no
     ///   shared secret is available.
     public func derivedKey(withSalt salt: Data, andIVofLength ivLength: Int) -> (Data, Data)? {
-        guard let sharedSecret else { return nil }
-        let deviredKey = sharedSecret.hkdfDerivedSymmetricKey(
-            using: SHA512.self,
-            salt: salt,
-            sharedInfo: Data(),
-            outputByteCount: 32 + ivLength)
+        guard let deviredKey = self.derive(salt: salt, info: Data(), count: 32 + ivLength) else { return nil }
 
         let combined = deviredKey.withUnsafeBytes { body in
             Data(body)
@@ -128,12 +151,7 @@ open class ECDH {
 
     /// Derives `count` bytes bound to `info`, which both peers must build identically.
     public func derivedKeyMaterial(withSalt salt: Data, info: Data, count: Int) -> Data? {
-        guard let sharedSecret else { return nil }
-        let material = sharedSecret.hkdfDerivedSymmetricKey(
-            using: SHA512.self,
-            salt: salt,
-            sharedInfo: info,
-            outputByteCount: count)
+        guard let material = self.derive(salt: salt, info: info, count: count) else { return nil }
         return material.withUnsafeBytes { Data($0) }
     }
 }

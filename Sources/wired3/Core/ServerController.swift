@@ -1053,6 +1053,8 @@ public class ServerController: ServerDelegate {
                 p7Socket.incomingMessageLimit = Self.messageLimitBeforeLogin
                 // Clients older than P7 1.4 share one key between both directions.
                 p7Socket.requiresDirectionalKeys = self.configBool("security", "allow_older_clients") == false
+                // Clients older than P7 1.5 have no post-quantum key exchange.
+                p7Socket.requiresPostQuantumKeyExchange = self.configBool("security", "require_post_quantum") == true
 
                 p7Socket.ecdh = self.ecdh
                 p7Socket.passwordProvider = App.usersController

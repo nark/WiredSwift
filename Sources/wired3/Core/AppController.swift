@@ -167,6 +167,11 @@ public class AppController {
                                          strictIdentity: strictIdentity) {
             self.serverController.serverIdentity = identity
             Logger.info("Server identity fingerprint: \(identity.formattedFingerprint())")
+            if let postQuantum = identity.postQuantumFingerprint {
+                Logger.info("Server post-quantum identity fingerprint: \(ServerIdentity.format(fingerprint: postQuantum))")
+            } else {
+                Logger.warning("Could not load the post-quantum identity key — the server proves its identity with the P256 key alone")
+            }
         } else {
             Logger.warning("Could not load server identity key — TOFU will be disabled for this session")
         }

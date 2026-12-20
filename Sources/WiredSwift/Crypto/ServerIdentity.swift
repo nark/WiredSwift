@@ -24,6 +24,16 @@ public class ServerIdentity: ServerIdentityProvider {
 
     private let privateKey: P256.Signing.PrivateKey
 
+    /// The post-quantum identity (ML-DSA-65), beside the P256 one. `nil` if its key file could
+    /// not be read or written: the server then runs with the P256 identity alone.
+    private let postQuantumKey: WiredMLDSA65.PrivateKey?
+
+    /// Where the 32-byte seed of the post-quantum identity key is stored.
+    public let postQuantumKeyFilePath: String
+
+    /// SHA-256 fingerprint of the post-quantum identity public key (hex string).
+    public let postQuantumFingerprint: String?
+
     /// Path to the key file on disk.
     public let keyFilePath: String
 
@@ -43,6 +53,44 @@ public class ServerIdentity: ServerIdentityProvider {
     public func signWithIdentity(data: Data) -> Data? {
         let signature = try! privateKey.signature(for: data)
         return signature.rawRepresentation
+    }
+
+    public var postQuantumIdentityPublicKey: Data? {
+        postQuantumKey?.publicKey
+    }
+
+    public func signWithPostQuantumIdentity(data: Data) -> Data? {
+        try? postQuantumKey?.signature(for: data, context: P7Socket.postQuantumIdentityContext)
+    }
+
+    /// Loads the post-quantum identity key, or creates it on first use.
+    private static func loadOrCreatePostQuantumKey(at path: String) -> WiredMLDSA65.PrivateKey? {
+        let url = URL(fileURLWithPath: path)
+        if FileManager.default.fileExists(atPath: path) {
+            guard let seed = try? Data(contentsOf: url), let key = try? WiredMLDSA65.PrivateKey(seed: seed) else {
+                Logger.error("ServerIdentity: failed to load post-quantum identity key from \(path)")
+                return nil
+            }
+            return key
+        }
+        guard let key = try? WiredMLDSA65.PrivateKey() else {
+            Logger.error("ServerIdentity: failed to generate a post-quantum identity key")
+            return nil
+        }
+        do {
+            // Created empty with its final permissions, so the seed is never readable by others.
+            guard FileManager.default.createFile(atPath: path, contents: nil, attributes: [.posixPermissions: 0o600 as NSNumber]) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            handle.write(key.seed)
+        } catch {
+            try? FileManager.default.removeItem(atPath: path)
+            Logger.error("ServerIdentity: failed to write post-quantum identity key to \(path): \(error)")
+            return nil
+        }
+        return key
     }
 
     // MARK: - Init
@@ -78,6 +126,11 @@ public class ServerIdentity: ServerIdentityProvider {
         }
 
         fingerprint = ServerIdentity.computeFingerprint(privateKey.publicKey.rawRepresentation)
+
+        let postQuantumPath = (workingDirectory as NSString).appendingPathComponent("wired-identity-pq.key")
+        self.postQuantumKeyFilePath = postQuantumPath
+        self.postQuantumKey = ServerIdentity.loadOrCreatePostQuantumKey(at: postQuantumPath)
+        self.postQuantumFingerprint = self.postQuantumKey.map { ServerIdentity.computeFingerprint($0.publicKey) }
     }
 
     // MARK: - Public helpers

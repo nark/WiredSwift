@@ -350,6 +350,7 @@ checksum = SECURE_ONLY
 [security]
 strict_identity = yes
 allow_older_clients = yes
+require_post_quantum = no
 
 [log]
 # Log level: fatal | error | warning | notice | info | debug | verbose

@@ -49,6 +49,15 @@ public protocol ServerIdentityProvider: AnyObject {
     var strictIdentity: Bool { get }
     /// Sign the given data with the persistent identity private key.
     func signWithIdentity(data: Data) -> Data?
+    /// Raw ML-DSA-65 public key of the post-quantum identity, if the server has one.
+    var postQuantumIdentityPublicKey: Data? { get }
+    /// Sign the given data with the post-quantum identity key.
+    func signWithPostQuantumIdentity(data: Data) -> Data?
+}
+
+public extension ServerIdentityProvider {
+    var postQuantumIdentityPublicKey: Data? { nil }
+    func signWithPostQuantumIdentity(data: Data) -> Data? { nil }
 }
 
 /// Full-duplex P7 socket providing TLS-style handshake, ECDH key exchange,
@@ -337,6 +346,30 @@ public class P7Socket: NSObject {
     public var connectTimeout: TimeInterval = 15
 
     public var requiresDirectionalKeys = false
+
+    /// First built-in protocol version with the hybrid key exchange: the session keys depend
+    /// on an ML-KEM-768 secret as well as on the ECDH one, so that traffic recorded today
+    /// stays closed to whoever later breaks elliptic curves.
+    public static let hybridKeyExchangeVersion = ProtocolVersion(major: 1, minor: 5)
+
+    /// Refuse a peer too old for the hybrid key exchange. Set before `connect()` or `accept()`.
+    public var requiresPostQuantumKeyExchange = false
+
+    /// `true` once a handshake completed with the hybrid key exchange.
+    public private(set) var usesPostQuantumKeyExchange = false
+
+    /// Fingerprint of the server's post-quantum identity key, once it proved it holds it
+    /// during the handshake. `nil` when the server has none or is older.
+    public private(set) var serverPostQuantumFingerprint: String?
+
+    /// Called once while connecting, after the server's keys were checked, with the fingerprint
+    /// of its post-quantum identity or `nil` when the session has none (an older server, or one
+    /// without such a key). Return `false` to abort: this is where a client that has already
+    /// seen a post-quantum identity for this server refuses to go without it.
+    public var postQuantumTrustHandler: ((_ fingerprint: String?) -> Bool)?
+
+    /// The server's one-time ML-KEM key pair, while accepting.
+    private var kemPrivateKey: WiredMLKEM768.PrivateKey?
 
     /// `true` once a handshake settled on per-direction keys. When it stays `false` on an
     /// encrypted connection, the peer is older and the session is weaker than it looks.
@@ -1507,6 +1540,45 @@ public class P7Socket: NSObject {
             throw P7SocketError.keyExchangeFailed(message)
         }
 
+        // P7 1.5: the server's one-time ML-KEM key, and what its identity keys sign.
+        let hybrid = self.negotiatesHybridKeyExchange
+        var kemPublicKey = Data()
+        var postQuantumIdentityKey = Data()
+        var identitySignedData = serverPublicKey
+        if hybrid {
+            guard let key = serverKeyMsg.data(forField: "p7.encryption.kem_public_key"),
+                  WiredMLKEM768.isValidPublicKey(key) else {
+                let message = "Server announced P7 1.5 without a valid post-quantum key"
+                Logger.error(message)
+                throw P7SocketError.keyExchangeFailed(message)
+            }
+            kemPublicKey = key
+            postQuantumIdentityKey = serverKeyMsg.data(forField: "p7.encryption.server_identity_pq_key") ?? Data()
+            identitySignedData = Self.serverKeySignedData(
+                ecdhKey: serverPublicKey, kemKey: kemPublicKey,
+                identityKey: serverKeyMsg.data(forField: "p7.encryption.server_identity_key") ?? Data(),
+                postQuantumIdentityKey: postQuantumIdentityKey)
+
+            if !postQuantumIdentityKey.isEmpty {
+                // A public key proves nothing by itself: only its signature over this session's
+                // keys shows that the peer holds it.
+                guard let signature = serverKeyMsg.data(forField: "p7.encryption.server_identity_pq_sig"),
+                      WiredMLDSA65.isValidSignature(signature, for: identitySignedData,
+                                                    context: Self.postQuantumIdentityContext,
+                                                    publicKey: postQuantumIdentityKey) else {
+                    let message = "Server post-quantum identity signature missing or invalid — possible MITM"
+                    Logger.error(message)
+                    throw P7SocketError.keyExchangeFailed(message)
+                }
+                self.serverPostQuantumFingerprint = ServerIdentity.computeFingerprint(postQuantumIdentityKey)
+            }
+        }
+        if let handler = self.postQuantumTrustHandler, !handler(self.serverPostQuantumFingerprint) {
+            let message = "Server post-quantum identity rejected (fingerprint: \(self.serverPostQuantumFingerprint ?? "none"))"
+            Logger.error(message)
+            throw P7SocketError.keyExchangeFailed(message)
+        }
+
         // SECURITY (A_009): TOFU — verify server identity if provided
         if let trustHandler = self.serverTrustHandler {
             let strictIdentity = serverKeyMsg.bool(forField: "p7.encryption.strict_identity") ?? true
@@ -1518,7 +1590,7 @@ public class P7Socket: NSObject {
                 guard let sigData = serverKeyMsg.data(forField: "p7.encryption.server_identity_sig"),
                       let identityPubKey = try? P256.Signing.PublicKey(rawRepresentation: identityKeyData),
                       let ecdsaSig = try? P256.Signing.ECDSASignature(rawRepresentation: sigData),
-                      identityPubKey.isValidSignature(ecdsaSig, for: serverPublicKey) else {
+                      identityPubKey.isValidSignature(ecdsaSig, for: identitySignedData) else {
                     let message = "Server identity signature missing or invalid — possible MITM"
                     Logger.error(message)
                     throw P7SocketError.keyExchangeFailed(message)
@@ -1540,6 +1612,21 @@ public class P7Socket: NSObject {
             let message = "Cannot compute shared secret"
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
+        }
+        // P7 1.5: a second secret, for the server's ML-KEM key, enters every key from here on.
+        var kemCiphertext: Data?
+        if hybrid {
+            guard let ownPublicKey = self.ecdh.publicKeyData(),
+                  let encapsulated = try? WiredMLKEM768.encapsulate(to: kemPublicKey) else {
+                let message = "Cannot encapsulate to the server's post-quantum key"
+                Logger.error(message)
+                throw P7SocketError.keyExchangeFailed(message)
+            }
+            self.ecdh.addPostQuantumSecret(encapsulated.sharedSecret,
+                                           binding: Self.hybridBinding(kemKey: kemPublicKey, ciphertext: encapsulated.ciphertext,
+                                                                       serverKey: serverPublicKey, clientKey: ownPublicKey))
+            kemCiphertext = encapsulated.ciphertext
+            self.usesPostQuantumKeyExchange = true
         }
         guard let ecdhSaltData = serverSharedSecret.data(using: .utf8),
               let (derivedKey, derivedIV) = self.ecdh.derivedKey(withSalt: ecdhSaltData,
@@ -1583,6 +1670,9 @@ public class P7Socket: NSObject {
         let usernameRequest = P7Message(withName: "p7.encryption.username_request", spec: self.spec)
         usernameRequest.addParameter(field: "p7.encryption.cipher.key", value: clientPublicKey.base64EncodedData())
         usernameRequest.addParameter(field: "p7.encryption.username", value: encryptedUsername)
+        if let kemCiphertext {
+            usernameRequest.addParameter(field: "p7.encryption.kem_ciphertext", value: kemCiphertext)
+        }
         _ = self.write(usernameRequest)
 
         // The server keys its checksums as soon as it has read the request: so must the client,
@@ -1716,15 +1806,49 @@ public class P7Socket: NSObject {
         let serverKeyMsg = P7Message(withName: "p7.encryption.server_key", spec: self.spec)
         serverKeyMsg.addParameter(field: "p7.encryption.public_key", value: serverPublicKey)
 
+        // P7 1.5: a one-time ML-KEM key. Its fields only go to a peer that announced 1.5, an
+        // older one would stop reading the message at the first field it does not know.
+        let hybrid = self.negotiatesHybridKeyExchange
+        var kemPublicKey = Data()
+        if hybrid {
+            guard let kemKey = try? WiredMLKEM768.PrivateKey() else {
+                let message = "Failed to generate the post-quantum key"
+                Logger.error(message)
+                throw P7SocketError.keyExchangeFailed(message)
+            }
+            self.kemPrivateKey = kemKey
+            kemPublicKey = kemKey.publicKey
+        }
+
         // SECURITY (A_009): Attach persistent identity key + signature for TOFU
         if let identity = self.identityProvider {
+            let postQuantumIdentityKey = hybrid ? (identity.postQuantumIdentityPublicKey ?? Data()) : Data()
+            let signedData = hybrid
+                ? Self.serverKeySignedData(ecdhKey: serverPublicKey, kemKey: kemPublicKey,
+                                           identityKey: identity.identityPublicKey,
+                                           postQuantumIdentityKey: postQuantumIdentityKey)
+                : serverPublicKey
             serverKeyMsg.addParameter(field: "p7.encryption.server_identity_key",
                                       value: identity.identityPublicKey)
-            if let sig = identity.signWithIdentity(data: serverPublicKey) {
+            if let sig = identity.signWithIdentity(data: signedData) {
                 serverKeyMsg.addParameter(field: "p7.encryption.server_identity_sig", value: sig)
             }
             serverKeyMsg.addParameter(field: "p7.encryption.strict_identity",
                                       value: identity.strictIdentity)
+            if hybrid {
+                serverKeyMsg.addParameter(field: "p7.encryption.kem_public_key", value: kemPublicKey)
+            }
+            if !postQuantumIdentityKey.isEmpty {
+                guard let signature = identity.signWithPostQuantumIdentity(data: signedData) else {
+                    let message = "Failed to sign with the post-quantum identity key"
+                    Logger.error(message)
+                    throw P7SocketError.keyExchangeFailed(message)
+                }
+                serverKeyMsg.addParameter(field: "p7.encryption.server_identity_pq_key", value: postQuantumIdentityKey)
+                serverKeyMsg.addParameter(field: "p7.encryption.server_identity_pq_sig", value: signature)
+            }
+        } else if hybrid {
+            serverKeyMsg.addParameter(field: "p7.encryption.kem_public_key", value: kemPublicKey)
         }
 
         if !self.write(serverKeyMsg) {
@@ -1764,6 +1888,21 @@ public class P7Socket: NSObject {
             let message = "Cannot compute shared secret"
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
+        }
+        // P7 1.5: the secret the client encapsulated for our one-time key enters every key.
+        if hybrid {
+            defer { self.kemPrivateKey = nil }
+            guard let kemKey = self.kemPrivateKey,
+                  let ciphertext = usernameRequestMsg.data(forField: "p7.encryption.kem_ciphertext"),
+                  let kemSecret = try? kemKey.decapsulate(ciphertext) else {
+                let message = "Post-quantum ciphertext missing or invalid in username_request"
+                Logger.error(message)
+                throw P7SocketError.keyExchangeFailed(message)
+            }
+            self.ecdh.addPostQuantumSecret(kemSecret,
+                                           binding: Self.hybridBinding(kemKey: kemPublicKey, ciphertext: ciphertext,
+                                                                       serverKey: serverPublicKey, clientKey: Data(clientPublicKey)))
+            self.usesPostQuantumKeyExchange = true
         }
         guard let ecdhSaltData = serverSharedSecret.data(using: .utf8),
               let (derivedKey, derivedIV) = self.ecdh.derivedKey(withSalt: ecdhSaltData,
@@ -1999,6 +2138,14 @@ public class P7Socket: NSObject {
     /// messages have been exchanged.
     private func settleKeySchedule(clientVersion: String, serverVersion: String, clientProtocol: String, serverProtocol: String) throws {
         self.receiveDigest = nil
+        self.usesPostQuantumKeyExchange = false
+        self.serverPostQuantumFingerprint = nil
+        self.kemPrivateKey = nil
+        if self.requiresPostQuantumKeyExchange && self.cipherType != .NONE && !self.negotiatesHybridKeyExchange {
+            let message = "Peer speaks P7 \(self.negotiatedBuiltinProtocolVersion?.wireFormat ?? "?"), too old for the post-quantum key exchange"
+            Logger.error(message)
+            throw P7SocketError.handshakeFailed(message)
+        }
         guard let negotiated = self.negotiatedBuiltinProtocolVersion, negotiated >= Self.directionalKeysVersion else {
             self.usesDirectionalKeys = false
             self.keyScheduleContext = nil
@@ -2017,6 +2164,38 @@ public class P7Socket: NSObject {
     }
 
     private enum SessionKey { case cipher, checksum, proof }
+
+    // MARK: - HYBRID KEY EXCHANGE
+
+    /// Both peers announced a version that has the hybrid key exchange.
+    private var negotiatesHybridKeyExchange: Bool {
+        guard let negotiated = self.negotiatedBuiltinProtocolVersion else { return false }
+        return negotiated >= Self.hybridKeyExchangeVersion
+    }
+
+    private static func lengthPrefixed(_ label: String, _ parts: [Data]) -> Data {
+        var data = Data(label.utf8)
+        for part in parts {
+            var length = UInt32(part.count).bigEndian
+            data.append(Data(bytes: &length, count: 4))
+            data.append(part)
+        }
+        return data
+    }
+
+    /// What the server's identity keys sign from P7 1.5 on: every public value the server
+    /// presents, so that none can be swapped, the identity keys themselves included.
+    static func serverKeySignedData(ecdhKey: Data, kemKey: Data, identityKey: Data, postQuantumIdentityKey: Data) -> Data {
+        lengthPrefixed("wired-p7-server-key-1.5", [ecdhKey, kemKey, identityKey, postQuantumIdentityKey])
+    }
+
+    /// Separates this use of the post-quantum identity key from any other.
+    static let postQuantumIdentityContext = Data("wired-p7-identity".utf8)
+
+    /// Ties the session keys to the public values of the exchange.
+    static func hybridBinding(kemKey: Data, ciphertext: Data, serverKey: Data, clientKey: Data) -> Data {
+        Data(SHA256.hash(data: lengthPrefixed("wired-p7-hybrid-binding", [kemKey, ciphertext, serverKey, clientKey])))
+    }
 
     /// Key material of one stage of the key exchange, cut into its independent parts:
     /// cipher keys and nonce bases, then checksum keys, each for client to server then server

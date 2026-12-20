@@ -203,8 +203,8 @@ final class DirectionalKeysTests: XCTestCase {
     func testChangingTheNegotiationOnTheWayBreaksTheConnection() throws {
         // Through an untouched relay everything works; through one that rewrites the version
         // announced by the client, each side derives other keys and nothing is understood.
-        for (replacement, works) in [("1.4", true), ("1.9", false)] {
-            let outcome = try connect(relayReplacing: ("1.4", replacement))
+        for (replacement, works) in [("1.5", true), ("1.9", false), ("1.4", false)] {
+            let outcome = try connect(relayReplacing: ("1.5", replacement))
 
             XCTAssertEqual(outcome.clientError == nil, works, replacement)
             XCTAssertEqual(outcome.echoed == "wired.ping", works, replacement)

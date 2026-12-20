@@ -112,6 +112,18 @@ open class Connection: NSObject {
     /// Set before calling connect(withUrl:). See P7Socket.serverTrustHandler for the signature.
     public var serverTrustHandler: ((String, Bool, Bool) -> Bool)?
 
+    /// Forwarded to `P7Socket.postQuantumTrustHandler` during connect/reconnect.
+    public var postQuantumTrustHandler: ((String?) -> Bool)?
+
+    /// Forwarded to `P7Socket.requiresPostQuantumKeyExchange` during connect/reconnect.
+    public var requiresPostQuantumKeyExchange = false
+
+    /// `true` when the session keys of this connection also depend on a post-quantum secret.
+    public var usesPostQuantumKeyExchange: Bool { self.socket?.usesPostQuantumKeyExchange ?? false }
+
+    /// Fingerprint of the server's post-quantum identity key, if it proved one.
+    public var serverPostQuantumFingerprint: String? { self.socket?.serverPostQuantumFingerprint }
+
     private var lastPingDate: Date!
     private var pingCheckTimer: Timer!
 
@@ -242,6 +254,8 @@ open class Connection: NSObject {
         self.socket.compression = compression
         self.socket.checksum    = checksum
         self.socket.serverTrustHandler = self.serverTrustHandler
+        self.socket.postQuantumTrustHandler = self.postQuantumTrustHandler
+        self.socket.requiresPostQuantumKeyExchange = self.requiresPostQuantumKeyExchange
 
         do {
             try self.socket.connect()
@@ -304,6 +318,8 @@ open class Connection: NSObject {
         self.socket.compression = compression
         self.socket.checksum    = checksum
         self.socket.serverTrustHandler = self.serverTrustHandler
+        self.socket.postQuantumTrustHandler = self.postQuantumTrustHandler
+        self.socket.requiresPostQuantumKeyExchange = self.requiresPostQuantumKeyExchange
 
         try self.socket.connect()
         try self.identifyAndLogin()
