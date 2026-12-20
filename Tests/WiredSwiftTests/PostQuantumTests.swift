@@ -101,6 +101,12 @@ final class PostQuantumTests: XCTestCase {
         XCTAssertEqual(sent.sharedSecret.count, 32)
         XCTAssertEqual(try key.decapsulate(sent.ciphertext), sent.sharedSecret)
 
+        // A stored key is its seed.
+        XCTAssertEqual(key.seedRepresentation.count, 64)
+        let restored = try WiredMLKEM768.PrivateKey(seed: key.seedRepresentation)
+        XCTAssertEqual(restored.publicKey, key.publicKey)
+        XCTAssertEqual(try restored.decapsulate(sent.ciphertext), sent.sharedSecret)
+
         let again = try WiredMLKEM768.encapsulate(to: key.publicKey)
         XCTAssertNotEqual(again.sharedSecret, sent.sharedSecret)
         XCTAssertNotEqual(try WiredMLKEM768.PrivateKey().publicKey, key.publicKey)

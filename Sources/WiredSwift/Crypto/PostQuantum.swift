@@ -36,18 +36,19 @@ public enum WiredMLKEM768 {
     public final class PrivateKey {
         public let publicKey: Data
         private var secret: Data
+        private var seed: Data
+
+        /// The 64 bytes the key pair is derived from: what a long-lived key is stored as.
+        /// Empty for a key built from its expanded form.
+        public var seedRepresentation: Data { seed }
 
         /// A fresh key pair.
-        public init() throws {
-            var pk = Data(count: WiredMLKEM768.publicKeySize), sk = Data(count: WiredMLKEM768.privateKeySize)
-            let status = pk.withUnsafeMutableBytes { pkp in
-                sk.withUnsafeMutableBytes { skp in
-                    wired_mlkem768_keypair(pkp.bindMemory(to: UInt8.self).baseAddress, skp.bindMemory(to: UInt8.self).baseAddress)
-                }
-            }
+        public convenience init() throws {
+            var seed = Data(count: Int(WIRED_MLKEM768_KEYPAIRCOINBYTES))
+            let status = seed.withUnsafeMutableBytes { wired_pq_randombytes($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
             guard status == 0 else { throw PostQuantumError.operationFailed(status) }
-            self.publicKey = pk
-            self.secret = sk
+            defer { wipe(&seed) }
+            try self.init(seed: seed)
         }
 
         /// A key pair from its 64 bytes of randomness: for stored keys and known-answer tests.
@@ -62,6 +63,7 @@ public enum WiredMLKEM768 {
             guard status == 0 else { throw PostQuantumError.operationFailed(status) }
             self.publicKey = pk
             self.secret = sk
+            self.seed = Data(seed)
         }
 
         /// From the expanded private key: for known-answer tests only.
@@ -69,9 +71,10 @@ public enum WiredMLKEM768 {
             guard expandedRepresentation.count == WiredMLKEM768.privateKeySize else { throw PostQuantumError.invalidKey }
             self.publicKey = publicKey
             self.secret = expandedRepresentation
+            self.seed = Data()
         }
 
-        deinit { wipe(&secret) }
+        deinit { wipe(&secret); wipe(&seed) }
 
         /// The shared secret a peer put into `ciphertext`. A ciphertext made for another key
         /// gives an unrelated secret rather than an error, as the standard requires.
