@@ -32,12 +32,23 @@ targetDependencies.append(.byName(name: "CZlib"))
 targetDependencies.append(.byName(name: "CLZ4"))
 #endif
 targetDependencies.append(.product(name: "Crypto", package: "swift-crypto"))
+targetDependencies.append(.byName(name: "CWiredPQ"))
 // Note: GRDB is added directly to the wired3 target below, not to WiredSwift lib
 
 targets.append(
     .target(
         name: "SocketSwift",
         path: "Vendor/SocketSwift/Sources"
+    )
+)
+// Post-quantum primitives (ML-KEM-768, ML-DSA-65): vendored C, built as two units that
+// include the vendored sources, which are therefore left out of the target's own sources.
+targets.append(
+    .target(
+        name: "CWiredPQ",
+        path: "Sources/CWiredPQ",
+        exclude: ["vendor"],
+        cSettings: [.headerSearchPath(".")]
     )
 )
 targets.append(
@@ -50,7 +61,8 @@ targets.append(
 targets.append(
     .testTarget(
         name: "WiredSwiftTests",
-        dependencies: ["WiredSwift"]
+        dependencies: ["WiredSwift"],
+        exclude: ["Fixtures"]
     )
 )
 // Extended attributes are not part of the Glibc module on Linux.
