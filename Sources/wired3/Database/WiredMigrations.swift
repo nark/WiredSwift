@@ -63,6 +63,9 @@ enum WiredMigrations {
         migrator.registerMigration("v18_offline_devices") { db in
             try WiredMigrations.v18(db)
         }
+        migrator.registerMigration("v19_offline_device_kem_key") { db in
+            try WiredMigrations.v19(db)
+        }
     }
 
     static func v2(_ db: Database) throws {
@@ -444,6 +447,13 @@ enum WiredMigrations {
                        WHERE recipient_identity = NEW.recipient_identity) >= 100;
             END;
         """)
+    }
+
+    // v19: A device may also have a post-quantum key (ML-KEM-768) for its offline messages.
+    static func v19(_ db: Database) throws {
+        try db.alter(table: "offline_devices") { t in
+            t.add(column: "kem_public_key", .blob)
+        }
     }
 
     // v18: Remember one key per device, and identify messages so that clients can confirm them.

@@ -14,11 +14,16 @@ enum OfflineDevices {
     static let unusedLifetime: TimeInterval = 90 * 24 * 3600
 
     /// Records that `username` uses the device owning `key`, then forgets its outdated devices.
-    static func register(_ key: Data, of username: String, at date: Date = Date(), _ db: Database) throws {
+    ///
+    /// `kemKey` is the post-quantum key the device announces now, if any: a device that comes
+    /// back with an older client announces none, and must no longer be sent what only the
+    /// newer one could read.
+    static func register(_ key: Data, kemKey: Data? = nil, of username: String, at date: Date = Date(), _ db: Database) throws {
         try db.execute(sql: """
-            INSERT INTO offline_devices (username, public_key, last_seen_at) VALUES (?, ?, ?)
-            ON CONFLICT (username, public_key) DO UPDATE SET last_seen_at = excluded.last_seen_at
-        """, arguments: [username, key, date.timeIntervalSince1970])
+            INSERT INTO offline_devices (username, public_key, last_seen_at, kem_public_key) VALUES (?, ?, ?, ?)
+            ON CONFLICT (username, public_key) DO UPDATE
+            SET last_seen_at = excluded.last_seen_at, kem_public_key = excluded.kem_public_key
+        """, arguments: [username, key, date.timeIntervalSince1970, kemKey])
 
         let devices = try Row.fetchAll(db, sql: """
             SELECT public_key, last_seen_at FROM offline_devices
@@ -49,6 +54,13 @@ enum OfflineDevices {
         try Data.fetchAll(db, sql: """
             SELECT public_key FROM offline_devices WHERE username = ? ORDER BY last_seen_at DESC, rowid DESC
         """, arguments: [username])
+    }
+
+    /// Returns the post-quantum keys of the devices of `username`, in the order of `keys(of:)`.
+    static func kemKeys(of username: String, _ db: Database) throws -> [Data?] {
+        try Row.fetchAll(db, sql: """
+            SELECT kem_public_key FROM offline_devices WHERE username = ? ORDER BY last_seen_at DESC, rowid DESC
+        """, arguments: [username]).map { $0["kem_public_key"] }
     }
 
     static func deleteAll(of username: String, _ db: Database) throws {

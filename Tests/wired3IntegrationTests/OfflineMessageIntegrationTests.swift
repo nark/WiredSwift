@@ -188,6 +188,96 @@ final class OfflineMessageIntegrationTests: SerializedIntegrationTestCase {
         }
     }
 
+    // MARK: - Post-quantum keys
+
+    func testSenderLearnsThePostQuantumKeyOfEachDevice() throws {
+        try withServer { runtime, alice in
+            let kemKey = try WiredMLKEM768.PrivateKey().publicKey
+            let phone = try connect(runtime, "bob"), laptop = try connect(runtime, "bob")
+            try register(firstKey, on: phone)
+            try register(secondKey, kemKey: kemKey, on: laptop)
+            phone.disconnect(); laptop.disconnect()
+            XCTAssertTrue(waitUntilAbsent("bob"))
+
+            let announced = try deviceKEMKeys(from: alice)
+            XCTAssertEqual(Set(announced.keys), [firstKey, secondKey])
+            let kemKeys = try XCTUnwrap(announced.kemKeys)
+            XCTAssertEqual(kemKeys.count, announced.keys.count)
+            for (key, kem) in zip(announced.keys, kemKeys) {
+                XCTAssertEqual(kem, key == secondKey ? kemKey.base64EncodedString() : "")
+            }
+        }
+    }
+
+    func testReplyHasNoPostQuantumFieldWhenNoDeviceHasAKey() throws {
+        try withServer { runtime, alice in
+            let bob = try connect(runtime, "bob")
+            try register(firstKey, on: bob)
+            bob.disconnect()
+            XCTAssertTrue(waitUntilAbsent("bob"))
+
+            let announced = try deviceKEMKeys(from: alice)
+            XCTAssertEqual(announced.keys, [firstKey])
+            XCTAssertNil(announced.kemKeys)
+        }
+    }
+
+    func testMalformedPostQuantumKeyIsRefused() throws {
+        try withServer { runtime, alice in
+            let bob = try connect(runtime, "bob")
+            defer { bob.disconnect() }
+            try register(secondKey, kemKey: Data(repeating: 1, count: 100), on: bob, expecting: "wired.error")
+            // The right size, but not a key: every coefficient is out of range.
+            try register(secondKey, kemKey: Data(repeating: 0xff, count: 1184), on: bob, expecting: "wired.error")
+            // Nothing of the refused device was kept.
+            XCTAssertEqual(try deviceKeys(from: alice), [firstKey])
+        }
+    }
+
+    /// A device that comes back with an older client can no longer read what is encrypted
+    /// for its post-quantum key.
+    func testDeviceComingBackWithoutItsPostQuantumKeyLosesIt() throws {
+        try withServer { runtime, alice in
+            let kemKey = try WiredMLKEM768.PrivateKey().publicKey
+            var bob = try connect(runtime, "bob")
+            try register(firstKey, kemKey: kemKey, on: bob)
+            bob.disconnect()
+            XCTAssertTrue(waitUntilAbsent("bob"))
+            XCTAssertEqual(try deviceKEMKeys(from: alice).kemKeys, [kemKey.base64EncodedString()])
+
+            bob = try connect(runtime, "bob")
+            try register(firstKey, on: bob)
+            bob.disconnect()
+            XCTAssertTrue(waitUntilAbsent("bob"))
+            let announced = try deviceKEMKeys(from: alice)
+            XCTAssertEqual(announced.keys, [firstKey])
+            XCTAssertNil(announced.kemKeys)
+        }
+    }
+
+    func testClientsUsingTheProtocolOfBeta25WithoutPostQuantumStillWork() throws {
+        try withServer { runtime, _ in
+            let kemKey = try WiredMLKEM768.PrivateKey().publicKey
+            let newBob = try connect(runtime, "bob")
+            try register(firstKey, kemKey: kemKey, on: newBob)
+            newBob.disconnect()
+            XCTAssertTrue(waitUntilAbsent("bob"))
+
+            let oldSpec = try specWithoutPostQuantumKeys(runtime)
+            let oldAlice = try connect(runtime, "alice", specPath: oldSpec)
+            defer { oldAlice.disconnect() }
+            let announced = try deviceKEMKeys(from: oldAlice)
+            XCTAssertEqual(announced.keys, [firstKey])
+            XCTAssertNil(announced.kemKeys)
+            try sendCopies([(firstKey, "for the classical key")], from: oldAlice)
+
+            let oldBob = try connect(runtime, "bob", specPath: oldSpec)
+            defer { oldBob.disconnect() }
+            try register(firstKey, on: oldBob)
+            _ = try assertReceives("for the classical key", on: oldBob)
+        }
+    }
+
     func testOutdatedDevicesAreForgottenButNeverTheLastOne() throws {
         try withServer { _, _ in
             try App.databaseController.dbQueue.write { db in
@@ -265,9 +355,10 @@ final class OfflineMessageIntegrationTests: SerializedIntegrationTestCase {
         try connectAndAuthenticate(runtime: runtime, username: username, password: "secret", specPath: specPath).socket
     }
 
-    private func register(_ key: Data, on socket: P7Socket, expecting reply: String = "wired.okay") throws {
+    private func register(_ key: Data, kemKey: Data? = nil, on socket: P7Socket, expecting reply: String = "wired.okay") throws {
         let message = P7Message(withName: "wired.user.set_public_key", spec: socket.spec)
         message.addParameter(field: "wired.user.public_key", value: key)
+        if let kemKey { message.addParameter(field: "wired.user.kem_public_key", value: kemKey) }
         XCTAssertTrue(socket.write(message))
         try readMessage(from: socket, expectedName: reply, maxReads: 20)
     }
@@ -288,6 +379,15 @@ final class OfflineMessageIntegrationTests: SerializedIntegrationTestCase {
         message.addParameter(field: "wired.message.offline.bodies", value: copies.map { $0.1 })
         XCTAssertTrue(socket.write(message))
         try readMessage(from: socket, expectedName: reply, maxReads: 20)
+    }
+
+    /// The post-quantum keys the server announces for bob's devices, as sent: `nil` if the
+    /// reply has no such field.
+    private func deviceKEMKeys(from socket: P7Socket) throws -> (keys: [Data], kemKeys: [String]?) {
+        try socket.writeKeyRequest(for: "bob")
+        let reply = try readMessage(from: socket, expectedName: "wired.user.public_key", maxReads: 20)
+        return ((reply.stringList(forField: "wired.user.public_keys") ?? []).compactMap { Data(base64Encoded: $0) },
+                reply.stringList(forField: "wired.user.kem_public_keys"))
     }
 
     private func deviceKeys(from socket: P7Socket) throws -> [Data] {
@@ -314,10 +414,21 @@ final class OfflineMessageIntegrationTests: SerializedIntegrationTestCase {
 
     /// Writes the protocol specification as it was before 3.3.
     private func specWithoutOfflineCopies(_ runtime: IntegrationServerRuntime) throws -> String {
+        try spec(runtime, as: "3.2", without: ["3.3", "3.4"])
+    }
+
+    /// Writes the protocol specification as it was before 3.4.
+    private func specWithoutPostQuantumKeys(_ runtime: IntegrationServerRuntime) throws -> String {
+        try spec(runtime, as: "3.3", without: ["3.4"])
+    }
+
+    private func spec(_ runtime: IntegrationServerRuntime, as version: String, without removed: [String]) throws -> String {
         let document = try XMLDocument(contentsOf: URL(fileURLWithPath: runtime.specPath))
-        for node in try document.nodes(forXPath: "//*[@version='3.3']") where node !== document.rootElement() { node.detach() }
-        document.rootElement()?.attribute(forName: "version")?.stringValue = "3.2"
-        let url = runtime.filesURL.deletingLastPathComponent().appendingPathComponent("wired-3.2.xml")
+        for old in removed {
+            for node in try document.nodes(forXPath: "//*[@version='\(old)']") where node !== document.rootElement() { node.detach() }
+        }
+        document.rootElement()?.attribute(forName: "version")?.stringValue = version
+        let url = runtime.filesURL.deletingLastPathComponent().appendingPathComponent("wired-\(version).xml")
         try document.xmlData.write(to: url)
         return url.path
     }

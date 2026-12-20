@@ -90,6 +90,13 @@ extension ServerController {
             replyError(client: client, error: "wired.error.invalid_message", message: message)
             return
         }
+        // Optional: the device's post-quantum key. A malformed one is refused rather than
+        // ignored, or its owner would believe it is in use.
+        let kemKey = message.data(forField: "wired.user.kem_public_key")
+        if let kemKey, !WiredMLKEM768.isValidPublicKey(kemKey) {
+            replyError(client: client, error: "wired.error.invalid_message", message: message)
+            return
+        }
         let username = client.user?.username ?? ""
         // Anyone can use the guest account: it must not receive private messages for later.
         guard !username.isEmpty, username != "guest" else {
@@ -101,7 +108,7 @@ extension ServerController {
             try App.databaseController.dbQueue.write { db in
                 // Devices still connected are in use, whenever they logged in.
                 for key in connectedKeys { try OfflineDevices.touch(key, of: username, db) }
-                try OfflineDevices.register(keyData, of: username, db)
+                try OfflineDevices.register(keyData, kemKey: kemKey, of: username, db)
                 try db.execute(
                     sql: "UPDATE users SET offline_public_key = ?, offline_key_id = 'x25519' WHERE username = ?",
                     arguments: [keyData, username]
@@ -130,12 +137,20 @@ extension ServerController {
             replyError(client: client, error: "wired.error.permission_denied", message: message)
             return
         }
-        let keys = (try? App.databaseController.dbQueue.read { try OfflineDevices.keys(of: login, $0) }) ?? []
+        let (keys, kemKeys) = (try? App.databaseController.dbQueue.read {
+            (try OfflineDevices.keys(of: login, $0), try OfflineDevices.kemKeys(of: login, $0))
+        }) ?? ([], [])
         let reply = P7Message(withName: "wired.user.public_key", spec: self.spec)
         reply.addParameter(field: "wired.message.offline.recipient_login", value: login)
         if let latestKey = keys.first {
             reply.addParameter(field: "wired.user.public_key", value: latestKey)
             reply.addParameter(field: "wired.user.public_keys", value: keys.map { $0.base64EncodedString() })
+            // Last, and only for a client that knows the field: an older one stops reading a
+            // message at the first field it does not know.
+            if kemKeys.count == keys.count, kemKeys.contains(where: { $0 != nil }),
+               client.socket.peerKnows(fieldNamed: "wired.user.kem_public_keys") {
+                reply.addParameter(field: "wired.user.kem_public_keys", value: kemKeys.map { $0?.base64EncodedString() ?? "" })
+            }
         }
         self.reply(client: client, reply: reply, message: message)
     }

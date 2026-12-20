@@ -3,7 +3,7 @@
              xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
              xsi:schemaLocation="http://www.read-write.fr/wired/html/p7-specification.xsd"
              name="Wired"
-             version="3.3">
+             version="3.4">
     <p7:documentation>
         TBD
         
@@ -431,6 +431,19 @@
             <p7:documentation>
                 Stable identifier (UUID) of an offline message, shared by all its copies. A message
                 delivered again after an interruption keeps the same identifier.
+            </p7:documentation>
+        </p7:field>
+
+        <p7:field name="wired.user.kem_public_key" type="data" id="5020" version="3.4">
+            <p7:documentation>
+                ML-KEM-768 public key of a device (raw 1184-byte representation), beside its X25519 key.
+                A message encrypted for both stays closed to whoever later breaks one of the two.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.user.kem_public_keys" type="list" listtype="string" id="5021" version="3.4">
+            <p7:documentation>
+                Base64-encoded ML-KEM-768 public keys of the devices of a user, in the same order as
+                [field:wired.user.public_keys]. An empty string stands for a device that has none.
             </p7:documentation>
         </p7:field>
 
@@ -1978,6 +1991,7 @@
             </p7:documentation>
             <p7:parameter field="wired.transaction" version="3.0" />
             <p7:parameter field="wired.user.public_key" use="required" version="3.0" />
+            <p7:parameter field="wired.user.kem_public_key" version="3.4" />
         </p7:message>
 
         <p7:message name="wired.user.get_public_key" id="3014" version="3.0">
@@ -1998,6 +2012,7 @@
             <p7:parameter field="wired.message.offline.recipient_login" use="required" version="3.0" />
             <p7:parameter field="wired.user.public_key" version="3.0" />
             <p7:parameter field="wired.user.public_keys" version="3.3" />
+            <p7:parameter field="wired.user.kem_public_keys" version="3.4" />
         </p7:message>
 
         <p7:message name="wired.chat.join_chat" id="4000" version="2.0">
