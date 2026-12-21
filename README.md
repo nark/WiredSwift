@@ -1,7 +1,7 @@
 # WiredSwift
 
 [![CI](https://github.com/nark/WiredSwift/actions/workflows/swift.yml/badge.svg)](https://github.com/nark/WiredSwift/actions/workflows/swift.yml)
-[![Swift](https://img.shields.io/badge/swift-5.4%2B-orange.svg)](https://www.swift.org)
+[![Swift](https://img.shields.io/badge/swift-6.0-orange.svg)](https://www.swift.org)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)](https://github.com/nark/WiredSwift)
 [![Version](https://img.shields.io/github/v/tag/nark/WiredSwift?sort=semver)](https://github.com/nark/WiredSwift/tags)
 [![License](https://img.shields.io/badge/license-BSD-blue.svg)](https://github.com/nark/WiredSwift/blob/main/LICENSE)
@@ -10,24 +10,37 @@
 
 **Wired** is a bulletin board system (BBS) for group chat, private messaging, file sharing, and community administration. Originally created in 2003 by Axel Andersson at Zanka Software as a modern alternative to Hotline, it has been maintained as open-source software ever since.
 
-A Wired server lets you host a private community where users can join public or private chat rooms, exchange messages on discussion boards, share files, and manage accounts with fine-grained permissions. All communications are encrypted end-to-end between client and server.
+A Wired server lets you host a private community where users can join public or private chat rooms, exchange messages on discussion boards, share files, and manage accounts with fine-grained permissions. Everything between a client and the server travels encrypted and authenticated. Chats and boards are not end-to-end encrypted: the server relays and stores them. Messages left for someone who is away are the exception: they are sealed for the recipient.
 
 This repository contains the **Wired 3.0** implementation in Swift:
 
 - **WiredSwift** — reusable Swift library for building Wired clients
 - **wired3** — server daemon (macOS and Linux)
-- **WiredServerApp** — macOS GUI for local server administration
+- **Wired Server** — macOS application for local server administration (SwiftPM target `WiredServerApp`)
+
+The other applications of the suite live in their own repositories:
+
+- **Wired Client** — Mac client: https://github.com/nark/Wired-macOS
+- **Wired Bot** — a bot for your server: https://github.com/nark/WiredBot
+- **wire** — terminal client for Linux, the BSDs and macOS: https://github.com/nark/wire3
 
 The project is currently in beta. It is already usable, but it is still evolving quickly. If you want the latest version, always download the newest beta build from the project's GitHub Releases.
 
 Releases: https://github.com/nark/WiredSwift/releases
 
+Downloads, documentation and release notes: https://wired.read-write.fr
+
+User documentation: https://wired.read-write.fr/docs/server/
+
 > **Client compatibility:** Wired 3.0 uses a new version of the P7 protocol and is **not compatible** with older Wired 2.x clients (including Zankasoftware-era clients). Only Wired 3.x clients can connect to a Wired 3.0 server.
+
+> **Upgrading:** servers up to beta 23 only accept clients of the very same protocol version. Upgrade a server to beta 24 or later before its users move to beta 25 clients. See [Upgrading](https://wired.read-write.fr/docs/server/upgrading/).
 
 ---
 
 ## Table of Contents
 
+- [User documentation](https://wired.read-write.fr/docs/server/)
 - [What changed in Wired 3.0](#what-changed-in-wired-30)
   - [Features](#features)
   - [Security](#security)
@@ -68,10 +81,11 @@ Compared to classic Wired 2.0 deployments and clients, Wired 3.0 adds a broader 
 - **Offline private messaging** so clients can send encrypted private messages to disconnected users and have them delivered when the recipient next logs in
 - **Board reactions** on posts, with dedicated account privilege support for adding reactions
 - **Chat reactions** on public-chat messages (Wired 3.2), with server-assigned message identifiers and a `wired.account.chat.add_reactions` privilege
-- **Continuous folder sync** with a dedicated sync daemon (`wiredsyncd` on macOS) for keeping local folders and remote Wired shares aligned
+- **Continuous folder sync** with a dedicated sync daemon (`wiredsyncd`, part of [Wired Client](https://github.com/nark/Wired-macOS)) for keeping local folders and remote Wired shares aligned
 - **Remote board search** so clients can query discussions server-side and jump directly to matching threads or snippets
 - **FTS5-backed file search** on supported SQLite builds, with automatic fallback to `LIKE` queries when FTS5 is unavailable
 - **Expanded search privileges** for boards and files, making search a first-class capability in the protocol and server permission model
+- **Post-quantum protection** (Wired 3.4): session keys are agreed with a hybrid exchange, ECDH on P-521 together with ML-KEM-768, and the server also proves its identity with an ML-DSA-65 signature
 - **A more modern platform foundation** for current Swift clients, server tooling, and GUI-based administration around the same Wired 3.0 protocol stack
 
 #### Feature comparison (Wired 2.0 vs Wired 3.0)
@@ -82,7 +96,7 @@ Compared to classic Wired 2.0 deployments and clients, Wired 3.0 adds a broader 
 | Live typing indicator | ❌ Not available | ✅ Available |
 | Offline private messaging | ❌ Not available | ✅ Available (encrypted, privilege-gated, delivered on login) |
 | Board reactions | ❌ Not available | ✅ Available (with privilege gating) |
-| Continuous folder sync | ❌ Not available | ✅ Available via `wiredsyncd` |
+| Continuous folder sync | ❌ Not available | ✅ Available via `wiredsyncd` (part of Wired Client) |
 | Remote board search | ⚠️ Limited / client-side patterns | ✅ Server-side remote search |
 | File search | ⚠️ Basic listing/search | ✅ FTS5-backed search with `LIKE` fallback |
 | Server settings (admin) | ✅ Available | ✅ Available |
@@ -101,9 +115,9 @@ Wired 3.0 is also a complete rewrite of the protocol's security layer. Here is w
 
 Wired 2.0 used **RSA key exchange** with a choice of symmetric ciphers: AES (128/192/256-bit), Blowfish-128, and 3DES-192, each combined with SHA-1, SHA-256, or SHA-512 for key derivation — 15 cipher suites total. The RSA public key was sent in the clear during the handshake.
 
-Wired 3.0 replaces RSA with **ECDH key exchange (P-521 curve)** and offers five modern cipher suites: AES-256-CBC, AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305, and XChaCha20-Poly1305. The last four provide **authenticated encryption** (AEAD), meaning tampered data is detected and rejected automatically. Legacy ciphers (Blowfish, 3DES) are dropped entirely.
+Wired 3 replaces RSA with an **ECDH key exchange on P-521**. Since beta 25 the exchange is hybrid: ECDH and ML-KEM-768 together, so that both would have to be broken. Each direction of a session has its own keys. Wired 3 offers five modern cipher suites: AES-256-CBC, AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305, and XChaCha20-Poly1305. The last four provide **authenticated encryption** (AEAD), meaning tampered data is detected and rejected automatically. Legacy ciphers (Blowfish, 3DES) are dropped entirely.
 
-Operators can enforce `cipher = SECURE_ONLY` in `config.ini` to reject unencrypted connections.
+The default, `cipher = SECURE_ONLY`, accepts authenticated ciphers only. The server never accepts a connection without encryption.
 
 #### Integrity checksums
 
@@ -121,19 +135,19 @@ Wired 3.0 stores passwords as **SHA-256 hashes with a per-user random salt**. Au
 
 #### Offline messaging
 
-Wired 3.0 can store **private messages for offline users** and deliver them the next time they log in. The server acts as a **mailbox**: the sender's client **encrypts the message for the recipient** before the server queues it.
+Wired 3.0 can store **private messages for offline users** and deliver them the next time they log in. The server acts as a **mailbox**: the sender's client **encrypts the message for the recipient** before the server queues it. When the recipient's client has published a post-quantum key, the message is sealed with ML-KEM-768 as well.
 
 The server stores only the **encrypted payload** plus basic delivery metadata, then removes messages after **successful delivery**. If delivery is interrupted, remaining messages stay queued for the next login. Offline messaging and offline-user discovery are **privilege-gated**, with **per-recipient queue limits** to reduce storage-abuse risk.
 
 #### Admin password
 
-Wired 2.0 shipped with a well-known default `admin / admin` password. Wired 3.0 **auto-generates a random 16-character password** on first boot and prints it to the console. There is no hardcoded default to forget about.
+Wired 2.0 shipped with a well-known default `admin / admin` password. Wired 3.0 **auto-generates a random 16-character password** on first boot and writes it once to the log. There is no hardcoded default to forget about.
 
 #### Server identity (TOFU)
 
 Wired 2.0 had no mechanism to verify that you were connecting to the right server. A DNS spoof or network-level MITM attack could go undetected.
 
-Wired 3.0 implements **Trust On First Use** (TOFU), similar to SSH known hosts. The server generates a persistent **P-256 ECDSA identity key** on first start and signs every session with it. Clients store the server's fingerprint on first connection. If the fingerprint changes later (possible MITM), the client warns the user and can reject the connection. Strict mode (`strict_identity = yes`, the default) makes key changes a hard failure.
+Wired 3.0 implements **Trust On First Use** (TOFU), similar to SSH known hosts. The server creates two persistent identity keys at first start, a **P-256 ECDSA** key and an **ML-DSA-65** key, and proves its identity with both at every connection. Clients store the server's fingerprint on first connection. If the fingerprint changes later (possible MITM), the client warns the user and can reject the connection. Strict mode (`strict_identity = yes`, the default) announces to clients that the identity must not change. Wired Client then warns its user and asks before going further; Wired Bot refuses to connect.
 
 #### Rate limiting
 
@@ -143,13 +157,13 @@ Wired 2.0 had no protection against brute-force login attempts. Wired 3.0 enforc
 
 | | Wired 2.0 | Wired 3.0 |
 |---|---|---|
-| **Key exchange** | RSA | ECDH (P-521) |
+| **Key exchange** | RSA | ECDH (P-521) + ML-KEM-768 |
 | **Ciphers** | RSA + AES/Blowfish/3DES (15 suites) | ECDH + AES-GCM/ChaCha20-Poly1305 (5 suites, 4 AEAD) |
 | **Password storage** | SHA-1, no salt | SHA-256, per-user salt |
 | **Authentication** | Hash sent directly | Challenge-response, ECDSA proof |
 | **Checksums** | SHA-1, SHA-256, SHA-512 | SHA2, SHA3, HMAC (7 options, SHA-1 dropped) |
 | **Compression** | DEFLATE | DEFLATE, LZ4, LZFSE |
-| **Server identity** | None | P-256 ECDSA + TOFU |
+| **Server identity** | None | P-256 ECDSA + ML-DSA-65, trust on first use |
 | **Rate limiting** | None | Per-IP login, per-user chat, connection cap |
 | **Default admin password** | `admin` | Random, auto-generated |
 
@@ -159,7 +173,7 @@ Wired 2.0 had no protection against brute-force login attempts. Wired 3.0 enforc
 
 ### macOS with Wired Server app
 
-This is the recommended way to run a Wired server on a Mac. `WiredServerApp` is a native macOS GUI around `wired3`.
+This is the recommended way to run a Wired server on a Mac. Wired Server is a native macOS application around `wired3`.
 
 Requirements: macOS 14+
 
@@ -177,13 +191,9 @@ Default runtime paths:
 - Log file: `~/Library/Application Support/Wired3/wired.log`
 - Shared files root: `~/Library/Application Support/Wired3/files`
 
-What you can manage in the app:
+What you can manage in the app: **Dashboard** (state of the server), **General** (install, start and stop, start at login), **Network** (port, and a check that it is reachable from the Internet), **Files** (shared folder, index), **Database** (snapshots, event retention, migration from Wired 2.5), **Security** (admin password, ciphers, server identity), **Logs**.
 
-- **General**: install/uninstall, start/stop, start automatically at login
-- **Network**: listening port and local port check
-- **Files**: files directory and reindex behavior
-- **Advanced**: admin account/password + protocol security options
-- **Logs**: tail-like log viewer
+More: https://wired.read-write.fr/docs/server/macos/
 
 ### Linux with a DEB package
 
@@ -194,10 +204,14 @@ sudo apt update
 sudo apt install ./wired3_<version>_<arch>.deb
 ```
 
-Installed artifacts:
+The package does not start the server. Enable and start it, then read the administrator password:
 
-- Binary: `/usr/local/bin/wired3`
-- Service unit (if included in package): `/lib/systemd/system/wired3.service`
+```bash
+sudo systemctl enable --now wired3
+sudo journalctl -u wired3 | grep "INITIAL ADMIN PASSWORD"
+```
+
+See [On Linux](https://wired.read-write.fr/docs/server/linux/) for what the package installs and where the data is.
 
 Verify:
 
@@ -207,6 +221,8 @@ wired3 --help
 ```
 
 ### Linux with an RPM package
+
+RPM packages are not built for every release: use this section when one is published.
 
 Requirements: RPM-based distro (Fedora, RHEL, Rocky, Alma, etc.), matching architecture (`x86_64` or `aarch64`).
 
@@ -220,10 +236,7 @@ If your distro does not use `dnf`:
 sudo rpm -Uvh wired3-<version>-<release>.<arch>.rpm
 ```
 
-Installed artifacts:
-
-- Binary: `/usr/local/bin/wired3`
-- Service unit: `/usr/lib/systemd/system/wired3.service`
+As with the Debian package, the server is not started: run `sudo systemctl enable --now wired3`. See [On Linux](https://wired.read-write.fr/docs/server/linux/) for what the package installs and where the data is.
 
 Verify:
 
@@ -246,7 +259,7 @@ docker run -d \
 
 Notes:
 
-- Runtime data is stored under `/var/lib/wired3` (persist with a volume).
+- Always mount a volume on `/var/lib/wired3`: it holds the database and the server's identity keys.
 - The container bootstraps `wired.xml`, `banner.png`, and `config.ini` automatically on first run.
 - To run a specific architecture locally, add `--platform linux/amd64` or `--platform linux/arm64`.
 - Release automation publishes multiple tags (version/build, release tag, commit, and optionally `latest` on stable).
@@ -257,6 +270,8 @@ Verify:
 docker logs -f wired3
 docker exec wired3 wired3 --version
 ```
+
+More: https://wired.read-write.fr/docs/server/docker/
 
 ### Building from source on Linux
 
@@ -305,31 +320,15 @@ Typical runtime content:
 - `files/`
 - `wired.xml` (protocol spec)
 
-Important for Linux package users:
-
-- The `.deb` package installs the daemon binary, but your runtime spec file path still matters.
-- Provide `--spec` explicitly, or place `wired.xml` in a path your startup command references.
-
-Example runtime setup:
+With the packages, everything is in place: data in `/var/lib/wired3`, configuration in `/etc/wired3/config.ini`. Running the binary by hand only needs a folder:
 
 ```bash
-sudo mkdir -p /var/lib/wired3/{etc,files}
-sudo chown -R wired3:wired3 /var/lib/wired3
-```
-
-Then run with explicit paths:
-
-```bash
-sudo -u wired3 wired3 \
-  --working-directory /var/lib/wired3 \
-  --config /var/lib/wired3/etc/config.ini \
-  --db /var/lib/wired3/wired3.db \
-  --spec /var/lib/wired3/wired.xml
+wired3 --working-directory /srv/wired3
 ```
 
 ### Running as a systemd service
 
-Recommended service pattern:
+The packages install this unit (`Scripts/debian/wired3.service`):
 
 ```ini
 [Unit]
@@ -341,7 +340,9 @@ Type=simple
 User=wired3
 Group=wired3
 WorkingDirectory=/var/lib/wired3
-ExecStart=/usr/local/bin/wired3 --working-directory /var/lib/wired3 --config /var/lib/wired3/etc/config.ini --db /var/lib/wired3/wired3.db --spec /var/lib/wired3/wired.xml
+StateDirectory=wired3
+StateDirectoryMode=0750
+ExecStart=/usr/local/bin/wired3 --working-directory /var/lib/wired3 --config /etc/wired3/config.ini --spec /var/lib/wired3/wired.xml
 Restart=on-failure
 RestartSec=5
 
@@ -364,6 +365,14 @@ sudo systemctl status wired3
 sudo journalctl -u wired3 -f
 sudo systemctl restart wired3
 ```
+
+Reload the configuration without stopping the server:
+
+```bash
+sudo systemctl kill -s HUP wired3
+```
+
+More: https://wired.read-write.fr/docs/server/linux/
 
 ### Attachment behavior and quotas
 
@@ -390,20 +399,22 @@ The server automatically cleans up expired attachments every 30 seconds.
 
 ### Securing your server
 
+The user documentation covers this in full: [Identity and security](https://wired.read-write.fr/docs/server/security/) and [Accounts](https://wired.read-write.fr/docs/server/accounts/). The essentials follow.
+
 #### Admin password
 
 At database bootstrap (first start), two default accounts are created automatically:
 
 | Login | Default password | Role |
 |-------|-----------------|------|
-| `admin` | *random, printed to console* | Full privileges |
-| `guest` | *(empty)* | Read-only |
+| `admin` | *random, written to the log* | Full privileges |
+| `guest` | *(empty)* | Visitors; set its privileges from Wired Client |
 
-On first boot the server generates a random 16-character admin password and prints it to stdout (look for `===INITIAL ADMIN PASSWORD===` in the log). **Copy it immediately** — it is only shown once.
+On first boot the server generates a random 16-character admin password and writes it to the log (look for `INITIAL ADMIN PASSWORD` in the log). It is written once, at the first start, and stays in the log file: change it right away.
 
 You can change the admin password at any time:
 
-- **WiredServerApp** → **Advanced** tab → "Admin account" section → type a new password → **Set Password**
+- **Wired Server** → **Security** → *Admin account* → type a new password → **Set Password**
 - **CLI / Linux**: connect with any Wired 3 client, log in as `admin` with the generated password, open the admin panel and change it
 
 The server stores passwords as SHA-256 hashes with a per-user salt. There is no plain-text recovery — if you lose the admin password you must reset it via direct database access:
@@ -413,24 +424,25 @@ The server stores passwords as SHA-256 hashes with a per-user salt. There is no 
 sqlite3 wired3.db "UPDATE users SET password = '<sha256_of_password>' WHERE username = 'admin';"
 ```
 
+This is what the **Set Password** button of the Mac app does.
+
 #### Server identity and TOFU
 
-Starting from P7 protocol v1.3, the server generates a **persistent identity key** (P-256 ECDSA) used for Trust On First Use (TOFU) protection against man-in-the-middle attacks.
+Starting from P7 protocol v1.3, the server generates a **persistent identity key** (P-256 ECDSA) used for Trust On First Use (TOFU) protection against man-in-the-middle attacks. From P7 1.5 it also holds a post-quantum identity key (ML-DSA-65), in `wired-identity-pq.key`.
 
 **How it works:**
 
-1. On first start, `wired3` generates a private key stored in `<working-dir>/wired-identity.key`
-2. On every connection, the server signs the ephemeral session key with this identity key
+1. On first start, `wired3` generates its private keys, stored in `<working-dir>/wired-identity.key` and `<working-dir>/wired-identity-pq.key`. Keep both secret and back both up.
+2. On every connection, the server signs the ephemeral session key with its identity keys
 3. Clients receive the identity public key and its fingerprint
 4. On first connection to a server, clients store the fingerprint
 5. On subsequent connections, clients compare the received fingerprint to the stored one
-   - If it matches → connection is allowed (green "Verified Identity" badge in the client)
-   - If it differs and `strict_identity = yes` → connection is **rejected** (possible MITM attack)
-   - If it differs and `strict_identity = no` → fingerprint is updated silently (useful during migration)
+   - If it matches, the connection goes on.
+   - If it differs, the client stops and shows both fingerprints. The user chooses to disconnect or to trust the new identity.
 
-**Viewing the fingerprint (WiredServerApp):**
+**Viewing the fingerprint (Wired Server):**
 
-1. Open **WiredServerApp** → **Advanced** tab
+1. Open **Wired Server** → **Security**
 2. The "Server Identity (TOFU)" section shows:
    - A green dot and the `SHA256:xx:xx:...` fingerprint if the key exists
    - A red dot and a help message if the server has not been started yet
@@ -444,31 +456,16 @@ Use the **Export Public Key** button to save a Base64-encoded copy of the server
 If the server is compromised or you intentionally rotate the key:
 
 1. Stop the server
-2. Delete `<working-dir>/wired-identity.key`
-3. Start the server — a new key is generated automatically
+2. Delete `wired-identity.key` and `wired-identity-pq.key` in the working directory
+3. Start the server — new keys are generated automatically
 4. Notify your users: they will see a "key changed" warning on next connection and must re-trust the new fingerprint
-
-**Temporarily disabling strict mode** (e.g., during migration):
-
-```ini
-# in config.ini
-[security]
-strict_identity = no
-```
-
-Re-enable strict mode once all clients have updated their stored fingerprint.
 
 **Linux / CLI — view the fingerprint:**
 
-```bash
-# OpenSSL one-liner (requires the base64-encoded public key)
-openssl dgst -sha256 -binary wired-identity-public.b64 | xxd -p | fold -w2 | paste -sd':'
+The fingerprint is written in the log at each start:
+
 ```
-
-Or use `wired3 --print-identity` (if available in your build):
-
-```bash
-wired3 --working-directory /var/lib/wired3 --print-identity
+Server identity fingerprint: SHA256:…
 ```
 
 #### Hardening checklist
@@ -478,6 +475,7 @@ wired3 --working-directory /var/lib/wired3 --print-identity
 3. Run the service as a dedicated non-root user (`wired3` on Linux)
 4. Keep `strict_identity = yes` in `config.ini`
 5. Distribute the server identity fingerprint to users out-of-band
+6. Once every user runs a current client, set `allow_older_clients = no` and `require_post_quantum = yes` in the `[security]` section. See [Identity and security](https://wired.read-write.fr/docs/server/security/).
 
 ---
 
@@ -503,9 +501,9 @@ Wired is built on **P7**, a custom binary protocol designed for low-overhead, st
 
 **Protocol specification:** the full catalog of messages, fields, and data types is declared in `wired.xml`, a machine-readable XML file shipped with every server. Clients load this spec at connection time to know which messages exist and how to encode/decode them. When the protocol evolves, only `wired.xml` needs to be updated — the parser, serializer, and network layer adapt automatically.
 
-**Cross-version interoperability:** clients and servers running different *minor* versions of Wired interoperate. During the handshake, peers exchange their full specs (`p7.compatibility_check.specification`) and compute a diff; senders automatically skip messages or fields the peer doesn't know about, and receivers tolerate unknown items rather than dropping the session. Only major-version mismatches (incompatible wire format) are refused. The full policy and the rules for adding new fields/messages live in [COMPATIBILITY.md](COMPATIBILITY.md).
+**Cross-version interoperability:** clients and servers running different *minor* versions of Wired interoperate. During the handshake, peers exchange their full specs (`p7.compatibility_check.specification`) and compute a diff; senders automatically skip messages or fields the peer doesn't know about, and receivers tolerate unknown items rather than dropping the session. Only major-version mismatches (incompatible wire format) are refused. This holds from beta 24 on. Servers up to beta 23 only accept clients of the very same protocol version. The full policy and the rules for adding new fields/messages live in [COMPATIBILITY.md](COMPATIBILITY.md).
 
-**Session lifecycle:** a typical session flows through handshake (version and capability negotiation), key exchange (ECDH + optional identity verification), authentication (challenge-response), and then enters steady-state messaging (chat, file transfers, board operations, admin commands). Each phase is a well-defined sequence of P7 messages documented in `wired.xml`.
+**Session lifecycle:** a typical session flows through handshake (version and capability negotiation), key exchange (ECDH, with ML-KEM-768 from P7 1.5, and identity verification), authentication (challenge-response), and then enters steady-state messaging (chat, file transfers, board operations, admin commands). Each phase is a well-defined sequence of P7 messages documented in `wired.xml`.
 
 For implementation details, see `Sources/WiredSwift/P7/` (parser, socket, spec loader) and `Sources/wired3/` (server-side message handlers).
 
@@ -525,10 +523,10 @@ swift build -v
 
 - `Sources/WiredSwift`: library implementation
 - `Sources/wired3`: server daemon
-- `Sources/WiredServerApp`: macOS wrapper UI
+- `Sources/WiredServerApp`: Wired Server, the macOS application
 - `Scripts/debian`: Debian packaging assets (`control`, maintainer scripts, systemd unit)
 - `Scripts/build-wired-server-app.sh`: macOS app packaging script
-- `.github/workflows/build-linux-deb-packages.yml`: CI workflow for amd64/arm64 `.deb` artifacts
+- `.github/workflows/build-linux-deb-packages.yml`: CI workflow for the Linux packages (amd64/arm64)
 
 ### Build and test status
 
@@ -562,4 +560,4 @@ If you submit a PR touching networking APIs, include test updates when signature
 BSD license. See [LICENSE](LICENSE).
 
 - Copyright (c) 2003-2009 Axel Andersson
-- Copyright (c) 2011-2020 Rafaël Warnault
+- Copyright (c) 2011-2026 Rafaël Warnault

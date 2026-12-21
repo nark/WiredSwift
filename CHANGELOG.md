@@ -5,6 +5,31 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+Work in progress for beta 25.
+
+**Upgrade servers before clients:** servers up to beta 23 only accept clients of
+the same protocol version. Upgrade a server to beta 24 or later before its users
+move to beta 25 clients. See [COMPATIBILITY.md](COMPATIBILITY.md).
+
+### Protocol — P7 1.4 and 1.5, Wired 3.3 and 3.4
+
+- P7 1.4: each direction of a session has its own keys.
+- P7 1.5: hybrid key exchange (ECDH on P-521 with ML-KEM-768) and a second,
+  post-quantum server identity (ML-DSA-65, stored in `wired-identity-pq.key`).
+- Both are negotiated: an older peer connects with what it knows.
+- Wired 3.3: offline messages are delivered to every device of an account.
+- Wired 3.4: a device may publish a post-quantum key for its offline messages.
+
+### Server
+
+- New `[security]` settings: `allow_older_clients` (default `yes`) and
+  `require_post_quantum` (default `no`).
+- The log is rotated instead of erased.
+- Transfer, database, index and network robustness fixes; lower memory use on
+  Linux and faster transfers.
+
+## [3.0-beta.24+50] — 2026-05-05
+
 ### Protocol — Wired 3.2
 
 - Bumped `<p7:protocol version="3.2">`. The 3.2 spec is wire-compatible with 3.1
@@ -22,8 +47,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Reactions live in an in-memory ring buffer (default 500 messages per chat);
   when a message scrolls off the buffer its reactions are dropped — consistent
   with the "chat is a stream" model. No on-disk persistence in 3.2.
-
-## [3.0-beta.24+50] — 2026-05-05
 
 ### Features
 - Chat reactions and server-stamped message IDs (Wired 3.2) ([`786893c`](https://github.com/nark/WiredSwift/commit/786893c8261962331adf20f49ea5e2f856c611d2))

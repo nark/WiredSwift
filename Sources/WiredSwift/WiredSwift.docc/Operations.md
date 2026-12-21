@@ -1,5 +1,7 @@
 # Operations
 
+To run a server rather than build one, see https://wired.read-write.fr/docs/server/.
+
 ## Logging
 
 Use the shared logger to tune output noise during integration.
@@ -44,7 +46,7 @@ docker buildx build \
   -f Dockerfile \
   --target runtime \
   --build-arg WIRED_MARKETING_VERSION=3.0 \
-  --build-arg WIRED_BUILD_NUMBER=12 \
+  --build-arg WIRED_BUILD_NUMBER=<build> \
   --build-arg WIRED_GIT_COMMIT=$(git rev-parse --short HEAD) \
   --load \
   -t wired3:dev .
@@ -64,10 +66,8 @@ docker buildx build \
   -f Dockerfile \
   --target runtime \
   --build-arg WIRED_MARKETING_VERSION=3.0 \
-  --build-arg WIRED_BUILD_NUMBER=12 \
+  --build-arg WIRED_BUILD_NUMBER=<build> \
   --build-arg WIRED_GIT_COMMIT=$(git rev-parse --short HEAD) \
   --push \
-  -t ghcr.io/nark/wired3:3.0-12 .
+  -t ghcr.io/nark/wired3:3.0-<build> .
 ```
-
-If you use the release automation, `Scripts/distribute.sh --prepare --phase docker` and `--upload --phase docker` generate and publish Docker tags automatically.

@@ -5,7 +5,14 @@ contract that client and server implementations agree to follow so that peers
 running different minor versions can interoperate gracefully.
 
 It applies to both `WiredSwift` (this repository) and downstream clients such
-as `Wired-macOS`, which embed the same protocol parser.
+as `Wired-macOS` and `WiredBot`, which embed the same protocol parser.
+
+## Since when
+
+This policy is in force from **3.0-beta.24**. Servers up to beta 23 only accept
+clients of the very same protocol version. A server must therefore be upgraded
+to beta 24 or later **before** its users move to a newer client. See
+[Upgrading](https://wired.read-write.fr/docs/server/upgrading/).
 
 ## Versioning
 
@@ -21,6 +28,24 @@ and exchanged in the handshake under `p7.handshake.protocol.version`) follows
 
 The P7 framing version (`p7.handshake.version`) follows the same rules — peers
 with the same P7 major proceed; different majors abort the handshake.
+
+P7 1.4 gives each direction of a session its own keys. P7 1.5 adds the hybrid
+key exchange (ML-KEM-768) and the post-quantum server identity (ML-DSA-65).
+Both are negotiated: an older peer connects with what it knows, unless the
+server sets `security.allow_older_clients = no` (refuses peers older than 1.4)
+or `security.require_post_quantum = yes` (refuses peers older than 1.5).
+
+### Versions so far
+
+| Version | What it added | Shipped in |
+|---------|---------------|------------|
+| Wired 3.1 | Typing indicator, board reactions | before beta 24 |
+| Wired 3.2 | Chat reactions, message identifiers, attachments | beta 24 |
+| Wired 3.3 | Offline messages delivered to every device of an account | beta 25 |
+| Wired 3.4 | Post-quantum key published by a device for its offline messages | beta 25 |
+| P7 1.3 | Persistent server identity | beta 8 |
+| P7 1.4 | Keys per direction | beta 25 |
+| P7 1.5 | Hybrid key exchange, post-quantum server identity | beta 25 |
 
 ## Negotiation
 
@@ -128,5 +153,5 @@ Both `P7Message` and `P7Socket` tolerate forward-compatible drift:
   logged at WARNING level.
 
 This combination of receiver tolerance, optional capability diff, and the
-length-prefix rule allows a v3.1 client to talk to a v3.0 server (and vice
-versa) without rebuilding either side.
+length-prefix rule allows, for example, a 3.4 client to talk to a 3.2 server (and
+the reverse) without rebuilding either side.

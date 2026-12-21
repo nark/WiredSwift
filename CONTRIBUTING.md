@@ -21,7 +21,7 @@ This document covers setup, conventions, and the PR workflow.
 
 | Tool | Version | Install |
 |------|---------|---------|
-| Swift | 5.9+ | [swift.org](https://swift.org/download/) |
+| Swift | 6.0 (the version CI and the packages are built with) | [swift.org](https://swift.org/download/) |
 | SwiftLint | 0.63+ | `brew install swiftlint` |
 | Git | any | system |
 
@@ -122,16 +122,16 @@ chore(lint): suppress type_body_length in FilesController
 
 ## Pull request workflow
 
-1. Fork the repository and create a branch from `master`:
+1. Fork the repository and create a branch from `main`:
    ```bash
-   git checkout -b feat/my-feature master
+   git checkout -b feat/my-feature main
    ```
 2. Make your changes and ensure the pre-commit hook passes.
 3. Run the full test suite: `swift test`
-4. Open a PR against `master`.  CI runs lint → build → tests.
+4. Open a PR against `main`.  CI runs lint → build → tests.
 5. Address review comments; the PR is merged once CI is green.
 
-> **Branch protection**: never commit directly to `main` or `master`.
+> **Branch protection**: never commit directly to `main`.
 
 ---
 
@@ -141,14 +141,14 @@ chore(lint): suppress type_body_length in FilesController
 |--------|------|
 | `WiredSwift` | Reusable library — P7 protocol parser, crypto, connection abstractions |
 | `wired3` | Server daemon — auth, chat, files, boards, transfers |
-| `WiredServerApp` | macOS GUI wrapper around `wired3` |
+| `WiredServerApp` | Wired Server, the macOS application around `wired3` |
 
 Key directories inside `WiredSwift`:
 
 ```
 Sources/WiredSwift/
 ├── P7/        Protocol parser and socket (P7Message, P7Socket, P7Spec)
-├── Crypto/    ECDSA, ECDH, ciphers, digests
+├── Crypto/    ECDSA, ECDH, ML-KEM and ML-DSA, ciphers, digests, server identity
 ├── Network/   Connection, BlockConnection, URL helpers
 └── Core/      Logger, Config, errors, server events
 ```
@@ -180,3 +180,6 @@ Any PR that touches `wired.xml` must:
 3. Add or update tests under `Tests/WiredSwiftTests/CompatibilityTests.swift`
    covering the new behaviour cross-version.
 4. Reference [COMPATIBILITY.md](COMPATIBILITY.md) in the PR description.
+5. If the change is visible to users or administrators, update the user
+   documentation of the website (https://wired.read-write.fr/docs/) in the
+   same release.

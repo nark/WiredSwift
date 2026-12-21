@@ -3,7 +3,7 @@
 ## Requirements
 
 - Swift Package Manager
-- Platform support declared in this package: iOS 13+, macOS 13+
+- Platform support declared in this package: iOS 13+, macOS 13+ (the Wired Server application needs macOS 14)
 
 ## Add The Dependency
 
@@ -17,13 +17,13 @@ Then add `WiredSwift` to your target dependencies.
 
 This repository uses one release line across `WiredSwift`, `wired3`, and `WiredServerApp`.
 
-- Git tag format: `v3.0+N` (example: `v3.0+4`)
+- Git tag format: `v3.0-beta.N+build` (example: `v3.0-beta.24+50`)
 - SwiftPM semantic version: `3.0.0+N` (example: `3.0.0+4`)
 
 If you need an exact release build match, checkout the matching Git tag first.
 
 ```bash
-git checkout v3.0+4
+git checkout v3.0-beta.24+50
 swift build -c release --product wired3 -Xswiftc -DGRDBCUSTOMSQLITE
 ```
 
