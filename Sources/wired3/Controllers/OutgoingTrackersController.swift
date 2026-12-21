@@ -153,7 +153,7 @@ final class OutgoingTrackersController {
                     where isNotRegisteredError(message) {
                     Logger.info("Tracker \(endpoint.displayName) forgot this server; registering again")
                 } catch {
-                    Logger.warning("Tracker update failed for \(endpoint.displayName): \(error.localizedDescription)")
+                    Logger.warning("Tracker update failed for \(endpoint.displayName): \(Self.describe(error))")
                 }
             }
 
@@ -163,11 +163,21 @@ final class OutgoingTrackersController {
             }
             Logger.info("Registered this server with tracker \(endpoint.displayName)")
         } catch {
-            Logger.warning("Tracker sync failed for \(endpoint.displayName): \(error.localizedDescription)")
+            Logger.warning("Tracker sync failed for \(endpoint.displayName): \(Self.describe(error))")
             stateLock.exclusivelyWrite {
                 hasRegisteredTracker.remove(endpoint.rawValue)
             }
         }
+    }
+
+    /// What went wrong, in words an administrator can act on: a refusal by the tracker names
+    /// its reason (a guest without the right to register servers is the usual one).
+    static func describe(_ error: Error) -> String {
+        if case AsyncConnectionError.serverError(let reply) = error {
+            let reason = App.serverController.spec.error(forMessage: reply)?.name ?? "unknown reason"
+            return "the tracker refused (\(reason))"
+        }
+        return error.localizedDescription
     }
 
     private func sendRegister(to connection: AsyncConnection, endpoint: TrackerEndpoint) async throws {
