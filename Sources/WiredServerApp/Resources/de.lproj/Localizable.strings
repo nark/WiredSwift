@@ -209,6 +209,8 @@
 "error.install_failed" = "Installation fehlgeschlagen";
 "error.uninstall_failed" = "Deinstallation fehlgeschlagen";
 "error.start_failed" = "Start fehlgeschlagen";
+"error.server_exited" = "Der Server wurde unerwartet beendet (Status %d).";
+"error.server_exited.see_logs" = "Den Grund finden Sie im Bereich Protokolle.";
 "error.admin_password_empty" = "Passwort darf nicht leer sein";
 "error.admin_password_set_failed" = "Admin-Passwort konnte nicht gesetzt werden";
 "error.admin_user_create_failed" = "Admin-Benutzer konnte nicht erstellt werden";

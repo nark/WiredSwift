@@ -97,7 +97,8 @@ public class AppController {
     ///
     /// Returns when the server is stopped.
     ///
-    /// - Throws: `ServerStartError` when a value of the configuration cannot be used.
+    /// - Throws: `ServerStartError` when the server cannot start: the database cannot be
+    ///   opened, a value of the configuration cannot be used, or the port cannot be opened.
     ///   The caller logs it and ends the process with a non-zero status.
     public func start() throws {
         // Install LogsController as Logger.delegate first so that every log
@@ -112,8 +113,9 @@ public class AppController {
         // Open the database and run pending migrations FIRST so that dbQueue
         // is valid before any controller that queries it (e.g. IndexController
         // calls detectFTS5() in its init via dbQueue.read).
-        if !self.databaseController.initDatabase() {
-            Logger.error("Error while initializing database")
+        // Without it nothing can be served: stop here rather than run on a missing database.
+        guard self.databaseController.initDatabase() else {
+            throw ServerStartError.databaseUnavailable(path: self.databaseURL.path)
         }
 
         self.clientsController = ClientsController()
@@ -188,7 +190,12 @@ public class AppController {
 
         MemoryRelief.start()
         self.outgoingTrackersController.start()
-        self.serverController.listen()
+        do {
+            try self.serverController.listen()
+        } catch {
+            self.stop()
+            throw error
+        }
     }
 
     /// Stop the TCP listener and disable the periodic file reindex timer.

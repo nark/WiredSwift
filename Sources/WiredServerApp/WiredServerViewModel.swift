@@ -98,6 +98,8 @@ final class WiredServerViewModel: ObservableObject {
     private var process: Process?
     private var isPolling = false
     private var logLineBuffer: [String] = []
+    /// Last lines written by the server this application started, to explain an exit.
+    private var serverOutputTail: [String] = []
 
     private let userDefaults = UserDefaults.standard
     private let launchAtAppStartKey = "wiredswift.server.launchAtAppStart"
@@ -486,7 +488,16 @@ final class WiredServerViewModel: ObservableObject {
                 let data = handle.availableData
                 guard !data.isEmpty, let line = String(data: data, encoding: .utf8) else { return }
                 Task { @MainActor [weak self] in
+                    self?.rememberServerOutput(line)
                     self?.appendLog(line)
+                }
+            }
+
+            serverOutputTail = []
+            // Set before the launch: a server that exits at once must find its handler.
+            task.terminationHandler = { [weak self] finished in
+                Task { @MainActor [weak self] in
+                    await self?.serverProcessDidExit(finished)
                 }
             }
 
@@ -494,16 +505,50 @@ final class WiredServerViewModel: ObservableObject {
             process = task
             isRunning = true
             statusMessage = L("status.server_started")
-
-            task.terminationHandler = { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.isRunning = false
-                    self?.statusMessage = L("status.server_stopped")
-                }
-            }
         } catch {
             publishError("\(L("error.start_failed")): \(error.localizedDescription)")
         }
+    }
+
+    /// The server started by this application has ended. When nobody asked it to stop, say so:
+    /// it refuses to run on a port already in use, a database it cannot open or a configuration
+    /// it cannot use, and the reason is the last fatal line it wrote.
+    private func serverProcessDidExit(_ finished: Process) async {
+        // Its last lines of output may still be on their way.
+        try? await Task.sleep(nanoseconds: 300_000_000)
+
+        // `stopServer()` forgets the process before ending it; another one may have been started since.
+        let endedByItself = process === finished
+        guard endedByItself || process == nil else { return }
+
+        isRunning = false
+        let failed = finished.terminationReason == .uncaughtSignal || finished.terminationStatus != 0
+        guard endedByItself, failed else {
+            statusMessage = L("status.server_stopped")
+            return
+        }
+
+        process = nil
+        let summary = String(format: L("error.server_exited"), finished.terminationStatus)
+        let reason = serverExitReason() ?? L("error.server_exited.see_logs")
+        publishError("\(summary)\n\n\(reason)")
+    }
+
+    private func rememberServerOutput(_ text: String) {
+        serverOutputTail.append(contentsOf: text.components(separatedBy: "\n").filter { !$0.isEmpty })
+        if serverOutputTail.count > 50 { serverOutputTail.removeFirst(serverOutputTail.count - 50) }
+    }
+
+    /// The last fatal line of the server, or failing that its last error line, without the
+    /// date and tag that precede the message. Other lines are never shown here.
+    private func serverExitReason() -> String? {
+        let line = serverOutputTail.last(where: { $0.contains(" FATAL -> ") })
+            ?? serverOutputTail.last(where: { $0.contains(" ERROR -> ") })
+        guard let line else { return nil }
+        if let range = line.range(of: "]\t ") {
+            return String(line[range.upperBound...])
+        }
+        return line
     }
 
     func stopServer() {

@@ -403,31 +403,37 @@ public class ServerController: ServerDelegate {
 
     // MARK: - Lifecycle
 
-    public func listen() {
+    /// Opens the listening socket and serves connections until `stop()`.
+    ///
+    /// - Throws: `ServerStartError.cannotListen` when the port cannot be opened, for instance
+    ///   because another process already uses it. Nothing is left running in that case.
+    public func listen() throws {
+        var opened: Socket?
+        do {
+            let socket = try Socket(.inet, type: .stream, protocol: .tcp)
+            opened = socket
+            try socket.set(option: .reuseAddress, true)
+            try socket.bind(port: Port(self.port), address: nil)
+            try socket.listen()
+            self.socket = socket
+        } catch let error {
+            opened?.close()
+            let reason = (error as? Socket.Error)?.description ?? error.localizedDescription
+            throw ServerStartError.cannotListen(port: self.port, reason: reason)
+        }
+
         self.startTime = Date()
         self.startIdleUpdates()
+        self.isRunning = true
+        Logger.info("Server listening on port \(self.port)...")
 
         group.enter()
-
-        do {
-            self.socket = try Socket(.inet, type: .stream, protocol: .tcp)
-            try self.socket.set(option: .reuseAddress, true)
-            try self.socket.bind(port: Port(self.port), address: nil)
-
-            DispatchQueue.global(qos: .default).async {
-                self.isRunning = true
-
-                self.listenThread()
-
-                self.group.leave()
-            }
-        } catch let error {
-            if let socketError = error as? Socket.Error {
-                Logger.error(socketError.description)
-            } else {
-                Logger.error(error.localizedDescription)
+        DispatchQueue.global(qos: .default).async {
+            while self.isRunning {
+                self.acceptThread()
             }
 
+            self.group.leave()
         }
 
         group.wait()
@@ -1011,24 +1017,6 @@ public class ServerController: ServerDelegate {
     }
 
     // MARK: - Network threads
-
-    private func listenThread() {
-        do {
-            Logger.info("Server listening on port \(self.port)...")
-            try self.socket.listen()
-
-            while self.isRunning {
-                self.acceptThread()
-            }
-
-        } catch let error {
-            if let socketError = error as? Socket.Error {
-                Logger.error(socketError.description)
-            } else {
-                Logger.error(error.localizedDescription)
-            }
-        }
-    }
 
     private func acceptThread() {
         do {

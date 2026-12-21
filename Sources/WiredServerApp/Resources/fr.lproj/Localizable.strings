@@ -209,6 +209,8 @@
 "error.install_failed" = "Installation impossible";
 "error.uninstall_failed" = "Désinstallation impossible";
 "error.start_failed" = "Démarrage impossible";
+"error.server_exited" = "Le serveur s'est arrêté de façon inattendue (code %d).";
+"error.server_exited.see_logs" = "Voir le panneau Logs pour en connaître la raison.";
 "error.admin_password_empty" = "Le mot de passe ne peut pas être vide";
 "error.admin_password_set_failed" = "Impossible de définir le mot de passe admin";
 "error.admin_user_create_failed" = "Création du compte admin impossible";

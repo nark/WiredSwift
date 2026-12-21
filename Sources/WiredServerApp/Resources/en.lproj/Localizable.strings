@@ -218,6 +218,8 @@
 "error.install_failed" = "Installation failed";
 "error.uninstall_failed" = "Uninstallation failed";
 "error.start_failed" = "Start failed";
+"error.server_exited" = "The server stopped unexpectedly (status %d).";
+"error.server_exited.see_logs" = "See the Logs pane for the reason.";
 "error.admin_password_empty" = "Password cannot be empty";
 "error.admin_password_set_failed" = "Could not set admin password";
 "error.admin_user_create_failed" = "Could not create admin user";
