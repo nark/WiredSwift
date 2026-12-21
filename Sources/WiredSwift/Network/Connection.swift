@@ -281,18 +281,7 @@ open class Connection: NSObject {
             self.listen()
         }
 
-        self.pingCheckTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true, block: { (_) in
-            if let lpd = self.lastPingDate {
-                let interval = Date().timeIntervalSince(lpd)
-                if interval > 65 {
-                    Logger.error("Lost ping, server is probably down, disconnecting...")
-
-                    if self.isConnected() {
-                        self.disconnect()
-                    }
-                }
-            }
-        })
+        self.startSilenceWatch()
     }
 
     /// Tears down the current socket and re-runs the full connection and handshake sequence
@@ -300,7 +289,7 @@ open class Connection: NSObject {
     ///
     /// - Throws: Any `Error` thrown during socket reconnect or handshake.
     public func reconnect() throws {
-        self.pingCheckTimer.invalidate()
+        self.pingCheckTimer?.invalidate()
         self.pingCheckTimer = nil
 
         let cipher      = self.socket.cipherType
@@ -328,18 +317,52 @@ open class Connection: NSObject {
             self.listen()
         }
 
-        self.pingCheckTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true, block: { (_) in
-            if let lpd = self.lastPingDate {
-                let interval = Date().timeIntervalSince(lpd)
-                if interval > 65 {
-                    Logger.error("Lost ping, server is probably down, disconnecting...")
+        self.startSilenceWatch()
+    }
 
-                    if self.isConnected() {
-                        self.disconnect()
-                    }
+    /// After this much silence the connection asks the server for a sign of life.
+    static let silenceBeforePing: TimeInterval = 25
+    /// After this much silence the server is taken for gone.
+    static let silenceBeforeDisconnect: TimeInterval = 65
+
+    /// What to do after `silence` seconds without a message from the server.
+    enum SilenceAction: Equatable { case nothing, ping, disconnect }
+
+    static func action(afterSilence silence: TimeInterval) -> SilenceAction {
+        if silence > silenceBeforeDisconnect { return .disconnect }
+        return silence > silenceBeforePing ? .ping : .nothing
+    }
+
+    /// Watches for a server that has gone silent.
+    ///
+    /// The server only speaks when something happens: on a quiet server a healthy connection
+    /// hears nothing for minutes. So the connection asks for a sign of life itself before it
+    /// concludes anything; it used to disconnect after 65 seconds of plain quiet.
+    /// The timer lives on the main run loop: a connection made from a thread without a run loop
+    /// (a reconnection, typically) was not watched at all.
+    private func startSilenceWatch() {
+        let timer = Timer(timeInterval: 10, repeats: true) { [weak self] _ in
+            guard let self, let last = self.lastPingDate else { return }
+            switch Self.action(afterSilence: Date().timeIntervalSince(last)) {
+            case .nothing:
+                break
+            case .ping:
+                if self.isConnected() {
+                    _ = self.send(message: P7Message(withName: "wired.send_ping", spec: self.spec))
+                }
+            case .disconnect:
+                Logger.error("Lost ping, server is probably down, disconnecting...")
+                if self.isConnected() {
+                    self.disconnect()
                 }
             }
-        })
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pingCheckTimer?.invalidate()
+            self.pingCheckTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
     }
 
     /// Closes the connection, stops the background listener, and notifies all delegates on the main queue.
@@ -348,9 +371,11 @@ open class Connection: NSObject {
     public func disconnect() {
         NotificationCenter.default.post(name: .linkConnectionWillDisconnect, object: self)
 
-        self.pingCheckTimer?.invalidate()
+        // A timer is stopped on the thread of its run loop.
+        let watch = self.pingCheckTimer
         self.pingCheckTimer = nil
         self.lastPingDate = nil
+        if Thread.isMainThread { watch?.invalidate() } else { DispatchQueue.main.async { watch?.invalidate() } }
 
         self.stopListening()
 

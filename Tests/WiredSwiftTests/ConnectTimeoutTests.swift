@@ -61,4 +61,13 @@ final class ConnectTimeoutTests: XCTestCase {
         XCTAssertThrowsError(try socket.connect())
         XCTAssertLessThan(Date().timeIntervalSince(start), 5)
     }
+
+    /// A quiet server is asked for a sign of life well before it is taken for gone.
+    func testAQuietServerIsPingedBeforeItIsGivenUp() {
+        XCTAssertEqual(Connection.action(afterSilence: 10), .nothing)
+        XCTAssertEqual(Connection.action(afterSilence: 30), .ping)
+        XCTAssertEqual(Connection.action(afterSilence: 60), .ping)
+        XCTAssertEqual(Connection.action(afterSilence: 70), .disconnect)
+        XCTAssertLessThan(Connection.silenceBeforePing * 2, Connection.silenceBeforeDisconnect)
+    }
 }
