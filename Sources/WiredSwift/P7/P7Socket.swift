@@ -2110,7 +2110,7 @@ public class P7Socket: NSObject {
         // Parse the peer's spec and compute a diff. We never reject the
         // session on divergence anymore — minor-version drift is expected.
         if let xml = response.string(forField: "p7.compatibility_check.specification"),
-           let parsed = P7Spec(withString: xml) {
+           let parsed = P7Spec.peerSpec(parsing: xml) {
             self.remoteSpec = parsed
             self.compatibilityDiff = CompatibilityDiff.diff(local: self.spec, remote: parsed)
 

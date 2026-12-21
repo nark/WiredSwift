@@ -20,6 +20,33 @@ final class P7SpecMetadataTests: XCTestCase {
         XCTAssertEqual(P7SpecType.size(forType: .list), 0)
     }
 
+    func testAParsedSpecificationIsReleasedOnceUnused() throws {
+        let xml = try String(contentsOf: TestResources.specURL, encoding: .utf8)
+        weak var parsed: P7Spec?
+        do {
+            let spec = try XCTUnwrap(P7Spec(withString: xml))
+            XCTAssertNotNil(spec.protocolVersion)
+            XCTAssertFalse(spec.messagesByName.isEmpty)
+            parsed = spec
+        }
+        // It used to stay for ever: its items kept it alive, about 1.4 MB per parsing.
+        XCTAssertNil(parsed)
+    }
+
+    func testPeersSendingTheSameSpecificationShareOneParsedCopy() throws {
+        let xml = try String(contentsOf: TestResources.specURL, encoding: .utf8)
+        let first = try XCTUnwrap(P7Spec.peerSpec(parsing: xml))
+        XCTAssertTrue(first === P7Spec.peerSpec(parsing: xml))
+        XCTAssertNil(P7Spec.peerSpec(parsing: "not a specification"))
+
+        // Only the last few are kept: a peer sending something new each time fills nothing.
+        weak var old: P7Spec?
+        do { old = P7Spec.peerSpec(parsing: xml + "<!-- 0 -->") }
+        XCTAssertNotNil(old)
+        for i in 1...P7Spec.peerSpecsLimit { XCTAssertNotNil(P7Spec.peerSpec(parsing: xml + "<!-- \(i) -->")) }
+        XCTAssertNil(old)
+    }
+
     func testSpecFieldHasExplicitLengthForStringDataAndListOnly() {
         let spec = P7Spec(withPath: nil)
         let stringField = P7SpecField(name: "name", spec: spec, attributes: ["type": "string"])

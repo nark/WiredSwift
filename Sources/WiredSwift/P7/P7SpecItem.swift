@@ -14,7 +14,10 @@ import Foundation
 /// Each item carries the raw XML attributes from its element so subclasses can
 /// access protocol-specific properties without re-parsing.
 public class P7SpecItem: NSObject {
-    public var spec: P7Spec!
+    /// The specification this item belongs to. Weak: the specification owns its items, and a
+    /// strong reference back kept every parsed specification alive for ever — the one a peer
+    /// of another version sends at each connection included.
+    public weak var spec: P7Spec!
     public var name: String!
     public var id: String!
     public var version: String?

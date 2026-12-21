@@ -44,6 +44,8 @@ public class P7Spec: NSObject, XMLParserDelegate {
     public var builtinProtocolVersion: String?
     public var protocolVersion: String?
     public var protocolName: String?
+    /// Whether the last XML text loaded was read to its end without error.
+    private(set) var wellFormed = true
 
     public var fields: [SpecField]             = []
     public var fieldsByName: [String: SpecField]      = [:]
@@ -336,6 +338,43 @@ public class P7Spec: NSObject, XMLParserDelegate {
         self.init(withData: data)
     }
 
+    // MARK: - Specifications received from peers
+
+    private static let peerSpecsLock = NSLock()
+    /// The last specifications parsed for peers, most recent last.
+    private static var peerSpecs: [(xml: String, spec: P7Spec)] = []
+    static let peerSpecsLimit = 8
+
+    /// The parsed form of a specification a peer sent, shared between the connections that
+    /// send the same text. A peer of another version sends its whole specification at each
+    /// connection, transfers included: parsing it once keeps a server full of such clients
+    /// from holding one copy (over a megabyte) per connection. The object is read-only.
+    private static func sameText(_ a: String, _ b: String) -> Bool {
+        a.utf8.count == b.utf8.count && a.utf8.elementsEqual(b.utf8)
+    }
+
+    public static func peerSpec(parsing xml: String) -> P7Spec? {
+        peerSpecsLock.lock()
+        if let index = peerSpecs.firstIndex(where: { sameText($0.xml, xml) }) {
+            let entry = peerSpecs.remove(at: index)
+            peerSpecs.append(entry)
+            peerSpecsLock.unlock()
+            return entry.spec
+        }
+        peerSpecsLock.unlock()
+
+        // Text that is not XML leaves an object holding the built-in messages only: treated as
+        // unreadable, so that the caller falls back on the negotiated version.
+        guard let parsed = P7Spec(withString: xml), parsed.wellFormed else { return nil }
+
+        peerSpecsLock.lock()
+        defer { peerSpecsLock.unlock() }
+        if let known = peerSpecs.first(where: { sameText($0.xml, xml) }) { return known.spec }
+        peerSpecs.append((xml, parsed))
+        if peerSpecs.count > peerSpecsLimit { peerSpecs.removeFirst(peerSpecs.count - peerSpecsLimit) }
+        return parsed
+    }
+
     /**
     Check whether the given specification name and version
      are compatible with the current protocol.
@@ -491,7 +530,7 @@ public class P7Spec: NSObject, XMLParserDelegate {
         let xmlParser = XMLParser(data: data)
         self.parser = xmlParser
         self.parser.delegate = self
-        self.parser.parse()
+        self.wellFormed = self.parser.parse()
 
         // SECURITY (FINDING_P_011): nil-coalescing instead of force unwrap
         Logger.debug("Loaded spec \(self.protocolName ?? "unknown") version \(self.protocolVersion ?? "unknown")")
