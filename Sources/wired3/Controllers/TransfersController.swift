@@ -708,56 +708,61 @@ public class TransfersController {
         var blockSizer = TransferBlockSizer()
 
         while transfer.client.state == .LOGGED_IN {
-            if data && transfer.remainingDataSize == 0 {
-                data = false
+            // One step per pool: without it the blocks of a whole transfer stay in memory on macOS.
+            let goesOn: Bool = transferStep {
+                if data && transfer.remainingDataSize == 0 {
+                    data = false
+                }
+
+                if !data && transfer.remainingRsrcSize == 0 {
+                    return false
+                }
+
+                // The file may have grown since its size was announced: never send more than that.
+                let wanted = min(transfer.remainingDataSize, UInt64(blockSizer.size))
+                let buffer = (try? transfer.dataFd.read(upToCount: Int(wanted))) ?? Data()
+                let readbytes = UInt64(buffer.count)
+
+                if readbytes <= 0 {
+                    Logger.error("Could not read download from \(transfer.realDataPath!)")
+
+                    result = false
+                    return false
+                }
+
+                // TODO: wait timeout ?
+
+                if transfer.client.state != .LOGGED_IN {
+                    result = false
+                    return false
+                }
+
+                if data {
+                    sendbytes = (transfer.remainingDataSize < readbytes) ? transfer.remainingDataSize : readbytes
+                } else {
+                    sendbytes = (transfer.remainingRsrcSize < readbytes) ? transfer.remainingRsrcSize : readbytes
+                }
+
+                do {
+                    let write = try transfer.client.socket.writeOOB(data: buffer, timeout: WiredTransferTimeout)
+                } catch {
+                    Logger.error("Could not write download to \(transfer.client.user!.username!)")
+
+                    result = false
+                    return false
+                }
+
+                if data {
+                    transfer.remainingDataSize -= sendbytes
+                } else {
+                    transfer.remainingRsrcSize -= sendbytes
+                }
+
+                transfer.noteTransferredBytes(sendbytes)
+                blockSizer.sent(Int(sendbytes))
+                return true
             }
-
-            if !data && transfer.remainingRsrcSize == 0 {
-                break
-            }
-
-            // The file may have grown since its size was announced: never send more than that.
-            let wanted = min(transfer.remainingDataSize, UInt64(blockSizer.size))
-            let buffer = (try? transfer.dataFd.read(upToCount: Int(wanted))) ?? Data()
-            let readbytes = UInt64(buffer.count)
-
-            if readbytes <= 0 {
-                Logger.error("Could not read download from \(transfer.realDataPath!)")
-
-                result = false
-                break
-            }
-
-            // TODO: wait timeout ?
-
-            if transfer.client.state != .LOGGED_IN {
-                result = false
-                break
-            }
-
-            if data {
-                sendbytes = (transfer.remainingDataSize < readbytes) ? transfer.remainingDataSize : readbytes
-            } else {
-                sendbytes = (transfer.remainingRsrcSize < readbytes) ? transfer.remainingRsrcSize : readbytes
-            }
-
-            do {
-                let write = try transfer.client.socket.writeOOB(data: buffer, timeout: WiredTransferTimeout)
-            } catch {
-                Logger.error("Could not write download to \(transfer.client.user!.username!)")
-
-                result = false
-                break
-            }
-
-            if data {
-                transfer.remainingDataSize -= sendbytes
-            } else {
-                transfer.remainingRsrcSize -= sendbytes
-            }
-
-            transfer.noteTransferredBytes(sendbytes)
-            blockSizer.sent(Int(sendbytes))
+            if !goesOn { break }
         }
 
         transfer.finishSpeedMeasurement()
@@ -771,67 +776,72 @@ public class TransfersController {
         transfer.beginSpeedMeasurement()
 
         while transfer.client.state == .LOGGED_IN {
-            if transfer.remainingDataSize == 0 {
-                data = false
-            }
-
-            if !data && transfer.remainingRsrcSize == 0 {
-                break
-            }
-
-            // TODO: wait timeout ?
-
-            if transfer.client.state != .LOGGED_IN {
-                result = false
-                break
-            }
-
-            let inData: Data
-            do {
-                inData = try transfer.client.socket.readOOB(timeout: WiredTransferTimeout)
-            } catch {
-                Logger.error("Could not read upload from \(transfer.realDataPath!): \(error)")
-                result = false
-                break
-            }
-
-            let expectedBytes: UInt64 = data ? transfer.remainingDataSize : transfer.remainingRsrcSize
-            guard UInt64(inData.count) <= expectedBytes else {
-                Logger.error("Upload of \(transfer.realDataPath!) exceeds its announced size")
-                result = false
-                break
-            }
-
-            var readBytes: UInt64 = 0
-
-            let written: Bool = inData.withUnsafeBytes { rawBuffer in
-                readBytes = UInt64(rawBuffer.count)
-                guard let baseAddress = rawBuffer.baseAddress else { return false }
-
-                // A nearly full disk may accept only part of the data.
-                var offset = 0
-                while offset < rawBuffer.count {
-                    let count = write(transfer.dataFd.fileDescriptor, baseAddress + offset, rawBuffer.count - offset)
-                    if count < 0 && errno == EINTR { continue }
-                    guard count > 0 else { return false }
-                    offset += count
+            // One step per pool: without it the blocks of a whole transfer stay in memory on macOS.
+            let goesOn: Bool = transferStep {
+                if transfer.remainingDataSize == 0 {
+                    data = false
                 }
+
+                if !data && transfer.remainingRsrcSize == 0 {
+                    return false
+                }
+
+                // TODO: wait timeout ?
+
+                if transfer.client.state != .LOGGED_IN {
+                    result = false
+                    return false
+                }
+
+                let inData: Data
+                do {
+                    inData = try transfer.client.socket.readOOB(timeout: WiredTransferTimeout)
+                } catch {
+                    Logger.error("Could not read upload from \(transfer.realDataPath!): \(error)")
+                    result = false
+                    return false
+                }
+
+                let expectedBytes: UInt64 = data ? transfer.remainingDataSize : transfer.remainingRsrcSize
+                guard UInt64(inData.count) <= expectedBytes else {
+                    Logger.error("Upload of \(transfer.realDataPath!) exceeds its announced size")
+                    result = false
+                    return false
+                }
+
+                var readBytes: UInt64 = 0
+
+                let written: Bool = inData.withUnsafeBytes { rawBuffer in
+                    readBytes = UInt64(rawBuffer.count)
+                    guard let baseAddress = rawBuffer.baseAddress else { return false }
+
+                    // A nearly full disk may accept only part of the data.
+                    var offset = 0
+                    while offset < rawBuffer.count {
+                        let count = write(transfer.dataFd.fileDescriptor, baseAddress + offset, rawBuffer.count - offset)
+                        if count < 0 && errno == EINTR { continue }
+                        guard count > 0 else { return false }
+                        offset += count
+                    }
+                    return true
+                }
+
+                if !written {
+                    Logger.error("Could not write upload \(transfer.realDataPath!): \(String(cString: strerror(errno)))")
+                    result = false
+                    return false
+                }
+
+                if data {
+                    transfer.remainingDataSize -= readBytes
+                } else {
+                    transfer.remainingRsrcSize -= readBytes
+                }
+
+                transfer.noteTransferredBytes(readBytes)
                 return true
             }
-
-            if !written {
-                Logger.error("Could not write upload \(transfer.realDataPath!): \(String(cString: strerror(errno)))")
-                result = false
-                break
-            }
-
-            if data {
-                transfer.remainingDataSize -= readBytes
-            } else {
-                transfer.remainingRsrcSize -= readBytes
-            }
-
-            transfer.noteTransferredBytes(readBytes)
+            if !goesOn { break }
         }
 
         transfer.finishSpeedMeasurement()
@@ -922,4 +932,15 @@ private enum PartialUpload {
         _ = removexattr(path, attribute, 0)
         #endif
     }
+}
+
+/// Runs one step of a transfer. On Apple systems the blocks read, encrypted and sent in a step are
+/// released when a pool drains; a transfer thread has none of its own, so a download of 1.5 GB held
+/// more than 1 GB until it ended.
+private func transferStep(_ body: () -> Bool) -> Bool {
+    #if canImport(Darwin)
+    return autoreleasepool(invoking: body)
+    #else
+    return body()
+    #endif
 }
