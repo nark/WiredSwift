@@ -116,6 +116,20 @@ final class OutgoingTrackersController {
                 return false
             }
         }
+        // The same for its post-quantum identity: once shown, it is expected every time.
+        connection.postQuantumTrustHandler = { fingerprint in
+            switch identities.decidePostQuantum(fingerprint: fingerprint, host: endpoint.url.hostname, port: endpoint.url.port) {
+            case .known, .withoutIdentity:
+                return true
+            case .recorded:
+                Logger.info("Recorded the post-quantum identity of tracker \(endpoint.displayName)")
+                return true
+            case .refused:
+                Logger.error("The post-quantum identity of tracker \(endpoint.displayName) has changed or is missing: "
+                    + "not registering. If the change is expected, remove it from \(identities.fileURL.path)")
+                return false
+            }
+        }
 
         do {
             try connection.connect(
