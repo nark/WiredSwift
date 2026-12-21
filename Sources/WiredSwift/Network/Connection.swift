@@ -400,6 +400,12 @@ open class Connection: NSObject {
         return self.socket?.connected ?? false
     }
 
+    /// The privileges a `wired.account.privileges` message grants: a yes/no privilege counts only when it says yes;
+    /// the other fields (limits, colour) are kept as they are.
+    static func grantedPrivileges(in message: P7Message) -> [String] {
+        message.parameterKeys.filter { message.bool(forField: $0) != false }
+    }
+
     /// Returns `true` if the given privilege key was granted in the server's account privileges message.
     ///
     /// - Parameter key: A Wired account privilege field name, e.g. `"wired.account.user.get_users"`.
@@ -636,9 +642,7 @@ open class Connection: NSObject {
         // read account priviledges
         let privilegesMessage = try self.readLoginReply(named: "wired.account.privileges")
 
-        privilegesMessage.parameterKeys.forEach({ (key) in
-            self.privileges.append(key)
-        })
+        self.privileges = Connection.grantedPrivileges(in: privilegesMessage)
 
         DispatchQueue.main.async {
             for d in self.delegates {

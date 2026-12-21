@@ -644,7 +644,7 @@ final class NetworkLayerTests: XCTestCase {
 
         _ = socket.write(otherUserStatus(spec: spec))
         let privileges = P7Message(withName: "wired.account.privileges", spec: spec)
-        privileges.addParameter(field: "wired.account.settings.get_settings", value: UInt32(1))
+        privileges.addParameter(field: "wired.account.settings.get_settings", value: true)
         _ = socket.write(privileges)
     }
 
