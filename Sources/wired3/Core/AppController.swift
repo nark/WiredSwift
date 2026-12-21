@@ -53,7 +53,7 @@ public class AppController {
     var config: Config
     private var snapshotTimer: DispatchSourceTimer?
 
-    /// When true (--debug flag), log level is pinned to DEBUG and SIGHUP cannot lower it.
+    /// When true (--debug-mode flag), log level is pinned to DEBUG and SIGHUP cannot lower it.
     public var debugMode: Bool = false
 
     // MARK: - Public
@@ -262,7 +262,7 @@ public class AppController {
         self.outgoingTrackersController.refreshConfiguration(resetRegistrations: true)
     }
 
-    /// Apply `[log] level` from config, unless `--debug` is active (debug mode pins to DEBUG).
+    /// Apply `[log] level` from config, unless `--debug-mode` is active (debug mode pins to DEBUG).
     private func reloadLogLevel() {
         guard !debugMode else { return }
         guard let raw = self.config["log", "level"] as? String else { return }

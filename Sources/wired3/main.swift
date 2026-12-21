@@ -366,7 +366,7 @@ require_post_quantum = no
 
 [log]
 # Log level: fatal | error | warning | notice | info | debug | verbose
-# Use --debug at startup to force debug level regardless of this setting.
+# Use --debug-mode at startup to force debug level regardless of this setting.
 level = info
 """
 
@@ -386,7 +386,7 @@ level = info
         // Rotated, not erased: seven previous files are kept, 80 MB at most in all.
         Logger.setLimitLogSize(10 * 1024 * 1024)
 
-        // --debug flag forces DEBUG level and overrides config.
+        // --debug-mode flag forces DEBUG level and overrides config.
         if debugMode {
             Logger.setMaxLevel(.DEBUG)
             return
