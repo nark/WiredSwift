@@ -1,4 +1,5 @@
 "window.title" = "Wired Server";
+"menu.help" = "Aide de Wired Server";
 "alert.error.title" = "Erreur";
 "alert.binary_updated.title" = "Serveur mis à jour";
 "alert.privileged_update.title" = "Mise à jour disponible";

@@ -20,5 +20,14 @@ struct WiredServerApplication: App {
         .windowResizability(.contentSize)
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unified)
+        .commands {
+            // The Help Book is placed in the bundle by Scripts/build-wired-server-app.sh, which
+            // also writes CFBundleHelpBookName. A build without it has no book to open.
+            CommandGroup(replacing: .help) {
+                Button(L("menu.help")) { NSApplication.shared.showHelp(nil) }
+                    .keyboardShortcut("?", modifiers: .command)
+                    .disabled(Bundle.main.object(forInfoDictionaryKey: "CFBundleHelpBookName") == nil)
+            }
+        }
     }
 }

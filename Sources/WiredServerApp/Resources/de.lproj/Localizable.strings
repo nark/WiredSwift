@@ -1,4 +1,5 @@
 "window.title" = "Wired Server";
+"menu.help" = "Wired Server-Hilfe";
 "alert.error.title" = "Fehler";
 "alert.binary_updated.title" = "Server aktualisiert";
 "alert.binary_updated.message" = "Eine neue Version der Server-Binary wurde installiert. Der laufende Server verwendet noch die alte Version. Möchten Sie ihn jetzt neu starten?";
