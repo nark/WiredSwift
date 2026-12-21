@@ -135,10 +135,50 @@ public class FilesController {
     public func real(path: String) -> String {
         // Keep path joins stable across platforms (Linux Foundation can keep
         // duplicate separators when appending absolute components).
+        //
+        // Names are matched whatever Unicode form the client used: a Mac sends
+        // "é" as two code points where most others send one, and Linux keeps
+        // both as different names. Without this the same folder could appear
+        // twice. An existing entry is used as it is stored; a new name is
+        // stored in composed form (NFC).
         let relativePath = path.deletingPrefix("/")
-        return URL(fileURLWithPath: self.rootPath)
-            .appendingPathComponent(relativePath)
-            .path
+        // Joined as plain strings: on macOS a file URL would rewrite the name
+        // in decomposed form.
+        var real = URL(fileURLWithPath: self.rootPath).path
+        while real.count > 1 && real.hasSuffix("/") { real.removeLast() }
+        for component in relativePath.split(separator: "/", omittingEmptySubsequences: true) {
+            let name = storedName(for: String(component), inDirectory: real)
+            real += real.hasSuffix("/") ? name : "/" + name
+        }
+        return real
+    }
+
+    /// The name to use on disk for `name` inside `directory`: the entry that
+    /// already exists under an equivalent Unicode form, else the composed form.
+    /// Plain ASCII names, and names that exist as given, cost nothing more
+    /// than one lookup; the directory is read only as a last resort.
+    func storedName(for name: String, inDirectory directory: String) -> String {
+        if name.utf8.allSatisfy({ $0 < 0x80 }) { return name }
+
+        let fileManager = FileManager.default
+        func exists(_ candidate: String) -> Bool {
+            (try? fileManager.attributesOfItem(atPath: directory + "/" + candidate)) != nil
+        }
+
+        if exists(name) { return name }
+
+        let composed = name.precomposedStringWithCanonicalMapping
+        let sameBytes = composed.utf8.elementsEqual(name.utf8)
+        if !sameBytes && exists(composed) { return composed }
+
+        // Swift compares strings by canonical equivalence, so this finds an
+        // entry stored in any other form (decomposed, or mixed).
+        if let entries = try? fileManager.contentsOfDirectory(atPath: directory),
+           let stored = entries.first(where: { $0 == name }) {
+            return stored
+        }
+
+        return composed
     }
 
     public func virtual(path: String) -> String {

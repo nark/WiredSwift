@@ -35,6 +35,47 @@ final class FilesControllerTests: XCTestCase {
         XCTAssertEqual(controller.virtual(path: root.path), "/")
     }
 
+    func testRealPathFindsAnEntryStoredUnderAnotherUnicodeForm() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let decomposed = "Disquettes trie\u{301}es"
+        let composed = "Disquettes tri\u{E9}es"
+        XCTAssertFalse(decomposed.utf8.elementsEqual(composed.utf8))
+
+        try FileManager.default.createDirectory(
+            atPath: root.path + "/Uploads/" + decomposed,
+            withIntermediateDirectories: true
+        )
+        try Data("x".utf8).write(to: URL(fileURLWithPath: root.path + "/Uploads/" + decomposed + "/a.txt"))
+
+        let controller = FilesController(rootPath: root.path)
+
+        // Asked for in composed form, the existing decomposed folder is used.
+        let found = controller.real(path: "/Uploads/" + composed + "/a.txt")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: found))
+        XCTAssertEqual(controller.storedName(for: composed, inDirectory: root.path + "/Uploads"), decomposed)
+
+        // Creating the "other" form must not add a second folder.
+        try FileManager.default.createDirectory(
+            atPath: controller.real(path: "/Uploads/" + composed),
+            withIntermediateDirectories: true
+        )
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path + "/Uploads").count, 1)
+    }
+
+    func testRealPathStoresANewNameInComposedForm() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let controller = FilesController(rootPath: root.path)
+        let decomposed = "Re\u{301}sume\u{301}.txt"
+        let real = controller.real(path: "/" + decomposed)
+
+        XCTAssertTrue(real.utf8.elementsEqual((root.path + "/R\u{E9}sum\u{E9}.txt").utf8))
+        XCTAssertEqual(controller.real(path: "/plain/ascii.txt"), root.path + "/plain/ascii.txt")
+    }
+
     func testResolvedVirtualPathByResolvingParentPreservesFinalComponent() throws {
         let root = try makeTemporaryDirectory()
         let external = try makeTemporaryDirectory()
