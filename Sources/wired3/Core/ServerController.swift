@@ -257,7 +257,8 @@ public class ServerController: ServerDelegate {
         case "SECURE_ONLY":
             return .SECURE_ONLY
         case "ALL":
-            return .ALL
+            // Every cipher, never the absence of one: the word follows the same rule as the numeric form.
+            return P7Socket.CipherType(rawValue: P7Socket.CipherType.ALL.rawValue & ~P7Socket.CipherType.NONE.rawValue)
         default:
             throw unknown
         }

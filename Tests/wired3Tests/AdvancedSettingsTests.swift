@@ -89,4 +89,11 @@ final class AdvancedSettingsTests: XCTestCase {
             XCTAssertEqual(settings.checksum, value)
         }
     }
+
+    func testTheWordAllNeverAdmitsASessionWithoutEncryption() throws {
+        let parsed = try ServerController.parseCipherSetting("ALL")
+        XCTAssertFalse(parsed.contains(.NONE))
+        XCTAssertTrue(parsed.contains(.ECDH_CHACHA20_POLY1305))
+        XCTAssertTrue(parsed.contains(.ECDH_AES256_SHA256))
+    }
 }
