@@ -114,7 +114,7 @@ struct GeneralTabView: View {
                         .disabled(model.isInstalled || model.isBusy)
 
                         Button(L("general.install.uninstall")) {
-                            model.uninstallServer()
+                            model.showUninstallConfirmation = true
                         }
                         .disabled(!model.isInstalled || model.isBusy || model.isRunning)
 
@@ -216,6 +216,18 @@ struct GeneralTabView: View {
 //                }
             }
             .formStyle(.grouped)
+        }
+        .alert(L("general.uninstall.confirm.title"), isPresented: $model.showUninstallConfirmation) {
+            Button(L("general.uninstall.confirm.keep_data")) {
+                model.uninstallServer(deleteData: false)
+            }
+            .keyboardShortcut(.defaultAction)
+            Button(L("general.uninstall.confirm.delete_data"), role: .destructive) {
+                model.uninstallServer(deleteData: true)
+            }
+            Button(L("common.cancel"), role: .cancel) {}
+        } message: {
+            Text(String(format: L("general.uninstall.confirm.message"), model.workingDirectory))
         }
     }
 }

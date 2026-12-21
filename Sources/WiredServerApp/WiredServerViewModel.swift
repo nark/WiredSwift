@@ -81,6 +81,7 @@ final class WiredServerViewModel: ObservableObject {
     @Published var statusMessage: String = ""
 
     @Published var showErrorAlert: Bool = false
+    @Published var showUninstallConfirmation: Bool = false
     @Published var lastErrorMessage: String = ""
 
     @Published var showRestartAfterUpdateAlert: Bool = false
@@ -419,7 +420,9 @@ final class WiredServerViewModel: ObservableObject {
         }
     }
 
-    func uninstallServer() {
+    /// Removes the service and the program. The data folder (database, configuration, identity
+    /// keys, logs, shared files) is only deleted when `deleteData` is true.
+    func uninstallServer(deleteData: Bool) {
         guard !isBusy else { return }
         isBusy = true
         defer { isBusy = false }
@@ -429,10 +432,19 @@ final class WiredServerViewModel: ObservableObject {
         launchAtLogin = false
 
         do {
-            if fileManager.fileExists(atPath: workingDirectory) {
-                try fileManager.removeItem(atPath: workingDirectory)
+            if deleteData {
+                if fileManager.fileExists(atPath: workingDirectory) {
+                    try fileManager.removeItem(atPath: workingDirectory)
+                }
+                statusMessage = L("status.server_uninstalled")
+            } else {
+                // The program and its staged copies live in `bin`; nothing else is touched.
+                let programDirectory = URL(fileURLWithPath: installedBinaryPath).deletingLastPathComponent().path
+                if fileManager.fileExists(atPath: programDirectory) {
+                    try fileManager.removeItem(atPath: programDirectory)
+                }
+                statusMessage = L("status.server_uninstalled_data_kept")
             }
-            statusMessage = L("status.server_uninstalled")
             refreshAll()
         } catch {
             publishError("\(L("error.uninstall_failed")): \(error.localizedDescription)")

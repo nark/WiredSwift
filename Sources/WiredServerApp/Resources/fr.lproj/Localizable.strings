@@ -32,6 +32,10 @@
 "general.install.uninstall" = "Désinstaller";
 "general.install.state.installed" = "Installé";
 "general.install.state.uninstalled" = "Non installé";
+"general.uninstall.confirm.title" = "Désinstaller Wired Server ?";
+"general.uninstall.confirm.message" = "Le programme du serveur et son démarrage à l'ouverture de session sont supprimés. Vous pouvez conserver les données : la base de données (comptes, discussions, messages), la configuration, les clés d'identité du serveur, les journaux et les fichiers partagés rangés dans le dossier.\n\nSupprimer les données efface tout le dossier %@, sans retour possible. Les clients qui connaissent ce serveur seront avertis que son identité a changé si vous le réinstallez.";
+"general.uninstall.confirm.keep_data" = "Désinstaller et conserver les données";
+"general.uninstall.confirm.delete_data" = "Désinstaller et supprimer toutes les données";
 "general.install.directory" = "Dossier d'installation";
 "general.install.version" = "Version du serveur";
 "general.install.p7_version" = "Protocole P7";
@@ -181,6 +185,7 @@
 "status.installing" = "Installation en cours...";
 "status.server_installed" = "Serveur installé";
 "status.server_uninstalled" = "Serveur désinstallé";
+"status.server_uninstalled_data_kept" = "Serveur désinstallé, données conservées";
 "status.server_started" = "Serveur démarré";
 "status.server_stopped" = "Serveur arrêté";
 "status.port_saved_restart_required" = "Port enregistré. Redémarrage requis.";

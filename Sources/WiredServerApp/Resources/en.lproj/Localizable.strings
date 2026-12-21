@@ -32,6 +32,10 @@
 "general.install.uninstall" = "Uninstall";
 "general.install.state.installed" = "Installed";
 "general.install.state.uninstalled" = "Uninstalled";
+"general.uninstall.confirm.title" = "Uninstall Wired Server?";
+"general.uninstall.confirm.message" = "The server program and its start at login are removed. You can keep the data: the database (accounts, boards, messages), the configuration, the identity keys of the server, the logs and the shared files stored in the folder.\n\nDeleting the data erases the whole folder %@ and cannot be undone. Clients that know this server will be warned that its identity changed if you install it again.";
+"general.uninstall.confirm.keep_data" = "Uninstall and Keep Data";
+"general.uninstall.confirm.delete_data" = "Uninstall and Delete All Data";
 "general.install.directory" = "Install directory";
 "general.install.version" = "Server Version";
 "general.install.p7_version" = "P7 Protocol";
@@ -190,6 +194,7 @@
 "status.installing" = "Installing...";
 "status.server_installed" = "Server installed";
 "status.server_uninstalled" = "Server uninstalled";
+"status.server_uninstalled_data_kept" = "Server uninstalled, data kept";
 "status.server_started" = "Server started";
 "status.server_stopped" = "Server stopped";
 "status.port_saved_restart_required" = "Port saved. Restart required.";

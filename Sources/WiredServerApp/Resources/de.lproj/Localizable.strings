@@ -32,6 +32,10 @@
 "general.install.uninstall" = "Deinstallieren";
 "general.install.state.installed" = "Installiert";
 "general.install.state.uninstalled" = "Nicht installiert";
+"general.uninstall.confirm.title" = "Wired Server deinstallieren?";
+"general.uninstall.confirm.message" = "Das Serverprogramm und sein Start bei der Anmeldung werden entfernt. Sie können die Daten behalten: die Datenbank (Konten, Boards, Nachrichten), die Konfiguration, die Identitätsschlüssel des Servers, die Protokolle und die im Ordner abgelegten freigegebenen Dateien.\n\nDas Löschen der Daten entfernt den gesamten Ordner %@ und kann nicht rückgängig gemacht werden. Clients, die diesen Server kennen, werden bei einer Neuinstallation gewarnt, dass sich seine Identität geändert hat.";
+"general.uninstall.confirm.keep_data" = "Deinstallieren und Daten behalten";
+"general.uninstall.confirm.delete_data" = "Deinstallieren und alle Daten löschen";
 "general.install.directory" = "Installationsverzeichnis";
 "general.install.version" = "Server-Version";
 "general.install.p7_version" = "P7-Protokoll";
@@ -181,6 +185,7 @@
 "status.installing" = "Wird installiert...";
 "status.server_installed" = "Server installiert";
 "status.server_uninstalled" = "Server deinstalliert";
+"status.server_uninstalled_data_kept" = "Server deinstalliert, Daten behalten";
 "status.server_started" = "Server gestartet";
 "status.server_stopped" = "Server gestoppt";
 "status.port_saved_restart_required" = "Port gespeichert. Neustart erforderlich.";
