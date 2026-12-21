@@ -110,12 +110,13 @@ public class ServerController: ServerDelegate {
         return App.workingDirectoryPath.stringByAppendingPathComponent(path: expanded)
     }
 
+    /// Where the banner is kept. A configuration without a `banner` line uses `banner.png`
+    /// in the working directory, as at start-up: without a path the banner an administrator
+    /// sends would be dropped while the server answers that all went well.
     var bannerFilePath: String? {
-        guard let bannerPath = App.config["server", "banner"] as? String else {
-            return nil
-        }
-
-        return resolvedConfigPath(bannerPath)
+        let configured = (App.config["server", "banner"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return resolvedConfigPath(configured?.isEmpty == false ? configured! : "banner.png")
     }
 
     func readFileData(atPath path: String) -> Data? {

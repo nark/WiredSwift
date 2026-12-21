@@ -381,10 +381,15 @@ extension ServerController {
             }
         }
 
-        if let bannerPath = bannerFilePath {
-            if let bannerData = message.data(forField: "wired.info.banner") {
-                try? bannerData.write(to: URL(fileURLWithPath: bannerPath))
+        if let bannerPath = bannerFilePath, let bannerData = message.data(forField: "wired.info.banner") {
+            do {
+                try bannerData.write(to: URL(fileURLWithPath: bannerPath), options: .atomic)
                 changed = true
+            } catch {
+                // Not saved: say so instead of answering that the settings were applied.
+                Logger.error("Could not save the banner to \(bannerPath): \(error.localizedDescription)")
+                App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
+                return
             }
         }
 
