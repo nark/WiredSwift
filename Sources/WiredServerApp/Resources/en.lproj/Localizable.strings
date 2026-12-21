@@ -52,7 +52,7 @@
 "network.port" = "Listening Port";
 "network.check" = "Check";
 "network.check.consent.title" = "External Port Check";
-"network.check.consent.message" = "This will contact api.ipify.org and check-host.net to verify if your server port is reachable from the internet. Your external IP address will be shared with these services.";
+"network.check.consent.message" = "This will contact two outside services to verify if your server port is reachable from the internet: api.seeip.org, to learn your external IP address, and portchecker.co, which receives that address and the port and tries to connect to it.";
 "network.restart_required" = "Server must be restarted after port change.";
 "network.port_status.idle" = "Not checked";
 "network.port_status.unknown" = "Checking external reachability…";
