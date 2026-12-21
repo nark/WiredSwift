@@ -114,6 +114,11 @@ extension ServerController {
             }
         }
 
+        guard App.filesController.syncModeAllowsUpload(forVirtualPath: normalizedPath, user: user) else {
+            App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
+            return
+        }
+
         if let type = File.FileType.type(path: parentPath) {
             switch type {
             case .uploads, .dropbox, .sync:
@@ -219,6 +224,11 @@ extension ServerController {
                 App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
                 return
             }
+        }
+
+        guard App.filesController.syncModeAllowsUpload(forVirtualPath: normalizedPath, user: user) else {
+            App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
+            return
         }
 
         let parentPath = realPath.stringByDeletingLastPathComponent

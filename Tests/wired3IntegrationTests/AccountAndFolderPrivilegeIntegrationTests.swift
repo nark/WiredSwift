@@ -197,6 +197,61 @@ final class AccountAndFolderPrivilegeIntegrationTests: SerializedIntegrationTest
         XCTAssertTrue(FileManager.default.fileExists(atPath: target + "/a.txt"))
     }
 
+    func testSyncFolderRefusesUploadsItsModeDoesNotAllow() throws {
+        let runtime = try startRuntime()
+        defer { try? runtime.stop(cleanup: true) }
+        try addUser("writer", passwordHash: "pw".sha256())
+        let uploads = ["upload_files", "upload_directories", "upload_anywhere"].map { "wired.account.transfer.\($0)" }
+        try grant(uploads, to: "writer")
+        let access: File.FilePermissions = [.ownerRead, .ownerWrite, .everyoneRead, .everyoneWrite]
+        let writer = try connectAndAuthenticate(runtime: runtime, username: "writer", password: "pw").socket
+        defer { writer.disconnect() }
+
+        // The mode of the owner is the opposite one: only the mode of this account counts.
+        for (name, mode, owner, allowed) in [
+            ("Off", SyncPolicy.Mode.disabled, SyncPolicy.Mode.bidirectional, false),
+            ("Down", .serverToClient, .bidirectional, false),
+            ("Up", .clientToServer, .disabled, true),
+            ("Both", .bidirectional, .disabled, true)
+        ] {
+            let folder = makeFolder(runtime, name, type: .sync, mode: access)
+            XCTAssertTrue(SyncPolicy.save(SyncPolicy(userMode: owner, everyoneMode: mode), path: folder))
+            try FileManager.default.createDirectory(atPath: folder + "/deep", withIntermediateDirectories: true)
+
+            let directory = P7Message(withName: "wired.transfer.upload_directory", spec: writer.spec)
+            directory.addParameter(field: "wired.file.path", value: "/\(name)/deep/new")
+            let reply = try send(directory, on: writer)
+            XCTAssertEqual(reply.name, allowed ? "wired.okay" : "wired.error", name)
+            if !allowed { XCTAssertEqual(reply.string(forField: "wired.error.string"), "wired.error.permission_denied", name) }
+            XCTAssertEqual(FileManager.default.fileExists(atPath: folder + "/deep/new"), allowed, name)
+
+            // Each upload on a connection of its own: an accepted one waits for the content.
+            let sender = try connectAndAuthenticate(runtime: runtime, username: "writer", password: "pw").socket
+            defer { sender.disconnect() }
+            let file = P7Message(withName: "wired.transfer.upload_file", spec: sender.spec)
+            file.addParameter(field: "wired.file.path", value: "/\(name)/deep/a.txt")
+            file.addParameter(field: "wired.transfer.data_size", value: UInt64(4))
+            file.addParameter(field: "wired.transfer.rsrc_size", value: UInt64(0))
+            XCTAssertTrue(sender.write(file))
+            let answer = try readMessage(from: sender, expectedNames: ["wired.transfer.upload_ready", "wired.error"], maxReads: 40, timeout: 5)
+            XCTAssertEqual(answer.name, allowed ? "wired.transfer.upload_ready" : "wired.error", name)
+        }
+    }
+
+    func testTheOwnerOfASyncFolderFollowsItsOwnMode() throws {
+        let runtime = try startRuntime()
+        defer { try? runtime.stop(cleanup: true) }
+        let folder = makeFolder(runtime, "Down", type: .sync, mode: [.everyoneRead, .everyoneWrite])
+        let user = try XCTUnwrap(App.usersController.userWithPrivileges(withUsername: "it_admin"))
+        XCTAssertTrue(FilePrivilege.set(privileges: FilePrivilege(owner: "it_admin", group: "", mode: [.ownerRead, .ownerWrite]), path: folder))
+
+        XCTAssertTrue(SyncPolicy.save(SyncPolicy(userMode: .serverToClient, everyoneMode: .bidirectional), path: folder))
+        XCTAssertFalse(App.filesController.syncModeAllowsUpload(forVirtualPath: "/Down/a.txt", user: user))
+        XCTAssertTrue(SyncPolicy.save(SyncPolicy(userMode: .clientToServer), path: folder))
+        XCTAssertTrue(App.filesController.syncModeAllowsUpload(forVirtualPath: "/Down/a.txt", user: user))
+        XCTAssertTrue(App.filesController.syncModeAllowsUpload(forVirtualPath: "/a.txt", user: user), "outside a sync folder")
+    }
+
     // MARK: - Helpers
 
     private func startRuntime() throws -> IntegrationServerRuntime {

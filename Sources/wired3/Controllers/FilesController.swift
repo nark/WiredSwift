@@ -72,6 +72,15 @@ public class FilesController {
         return resolvedPolicy.everyoneMode
     }
 
+    /// Whether `user` may send files and folders to this place. Outside a sync folder, always: other rules
+    /// apply there. Inside, only when the mode announced to this account lets its changes reach the server;
+    /// a client that kept an older mode, or ignores it, is refused.
+    func syncModeAllowsUpload(forVirtualPath path: String, user: User) -> Bool {
+        guard isWithinSyncTree(virtualPath: path) else { return true }
+        let mode = effectiveSyncMode(forVirtualPath: path, user: user)
+        return mode == .clientToServer || mode == .bidirectional
+    }
+
     func mayInspectSyncRemoteMetadata(
         forVirtualPath path: String,
         user: User,
