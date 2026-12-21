@@ -120,10 +120,10 @@ final class WiredServerViewModel: ObservableObject {
         .init(id: P7Socket.Compression.LZ4.description, title: P7Socket.Compression.LZ4.description)
     ]
 
+    // No "None": the server refuses to start without encryption.
     let cipherOptions: [AdvancedOption] = [
         .init(id: P7Socket.CipherType.ALL.description, title: P7Socket.CipherType.ALL.description),
         .init(id: P7Socket.CipherType.SECURE_ONLY.description, title: P7Socket.CipherType.SECURE_ONLY.description),
-        .init(id: P7Socket.CipherType.NONE.description, title: P7Socket.CipherType.NONE.description),
         .init(id: P7Socket.CipherType.ECDH_AES256_SHA256.description, title: P7Socket.CipherType.ECDH_AES256_SHA256.description),
         .init(id: P7Socket.CipherType.ECDH_AES128_GCM.description, title: P7Socket.CipherType.ECDH_AES128_GCM.description),
         .init(id: P7Socket.CipherType.ECDH_AES256_GCM.description, title: P7Socket.CipherType.ECDH_AES256_GCM.description),
@@ -1860,6 +1860,8 @@ strict_identity = yes
         }
     }
 
+    /// A cipher of "None" is not a choice: the server refuses it. Like any value the server
+    /// does not accept, it is shown and saved as the default, `SECURE_ONLY`.
     private func normalizedCipherMode(_ any: Any?) -> String {
         let raw = stringValue(any, default: P7Socket.CipherType.SECURE_ONLY.description)
         if let intValue = UInt32(raw), intValue > 0,
@@ -1872,8 +1874,6 @@ strict_identity = yes
             return P7Socket.CipherType.ALL.description
         case "SECURE_ONLY":
             return P7Socket.CipherType.SECURE_ONLY.description
-        case "NONE":
-            return P7Socket.CipherType.NONE.description
         case "ECDH_AES256_SHA256", "ECDHE_ECDSA_AES256_SHA256":
             return P7Socket.CipherType.ECDH_AES256_SHA256.description
         case "ECDH_AES128_GCM", "ECDHE_ECDSA_AES128_GCM":
@@ -1926,8 +1926,6 @@ strict_identity = yes
             return P7Socket.CipherType.ALL.description
         case .SECURE_ONLY:
             return P7Socket.CipherType.SECURE_ONLY.description
-        case .NONE:
-            return P7Socket.CipherType.NONE.description
         case .ECDH_AES256_SHA256:
             return P7Socket.CipherType.ECDH_AES256_SHA256.description
         case .ECDH_AES128_GCM:

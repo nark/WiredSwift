@@ -52,8 +52,8 @@ final class ServerRobustnessIntegrationTests: SerializedIntegrationTestCase {
         }
     }
 
-    func testOldLoginFailuresAreForgotten() {
-        let server = ServerController(port: 0, spec: P7Spec())
+    func testOldLoginFailuresAreForgotten() throws {
+        let server = try ServerController(port: 0, spec: P7Spec())
         let now = Date()
         for i in 0..<300 {
             server.loginAttempts["10.0.\(i / 250).\(i % 250)"] = .init(failureCount: 1, bannedUntil: nil, lastFailure: now.addingTimeInterval(-3600))

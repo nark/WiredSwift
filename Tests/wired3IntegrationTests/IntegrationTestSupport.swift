@@ -196,7 +196,11 @@ final class IntegrationServerRuntime {
         App = app
 
         DispatchQueue.global(qos: .userInitiated).async {
-            self.app.start()
+            do {
+                try self.app.start()
+            } catch {
+                XCTFail("The integration server did not start: \(error)")
+            }
             self.serverStopped.signal()
         }
 
@@ -211,6 +215,39 @@ final class IntegrationServerRuntime {
 
         started = true
         didStart = true
+    }
+
+    /// Runs the server on the calling thread, for the cases where it must refuse to start.
+    /// Returns the error it stopped on, or `nil` if it started (it is then stopped).
+    func startExpectingFailure() -> Error? {
+        _ = installSIGPIPEIgnore
+        Logger.setMaxLevel(.INFO)
+
+        integrationServerLock.lock()
+        defer { integrationServerLock.unlock() }
+
+        App = app
+
+        // If the server starts after all, do not let the test wait forever.
+        let finished = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            if finished.wait(timeout: .now() + 20) == .timedOut {
+                self.app.stop()
+            }
+        }
+        defer { finished.signal() }
+
+        do {
+            try app.start()
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    /// Reads the configuration file again, after a test has rewritten it.
+    func reloadConfigurationFile() {
+        _ = app.config.load()
     }
 
     func stop(cleanup: Bool = false) throws {

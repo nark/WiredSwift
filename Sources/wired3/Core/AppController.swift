@@ -94,7 +94,12 @@ public class AppController {
     ///
     /// Subsystems are started in dependency order: logging → database → controllers
     /// → seeding → indexing → TCP server.
-    public func start() {
+    ///
+    /// Returns when the server is stopped.
+    ///
+    /// - Throws: `ServerStartError` when a value of the configuration cannot be used.
+    ///   The caller logs it and ends the process with a non-zero status.
+    public func start() throws {
         // Install LogsController as Logger.delegate first so that every log
         // emitted during startup is captured in the buffer and can be
         // replayed via wired.log.get_log once a client subscribes.
@@ -152,7 +157,12 @@ public class AppController {
 
         let port = resolvedServerPort()
 
-        self.serverController = ServerController(port: port, spec: self.spec)
+        do {
+            self.serverController = try ServerController(port: port, spec: self.spec)
+        } catch {
+            self.stop()
+            throw error
+        }
 
         // SECURITY (A_009): init persistent identity key for TOFU
         let strictIdentity = (self.config["security", "strict_identity"] as? Bool)

@@ -143,7 +143,7 @@ final class LogsControllerTests: XCTestCase {
 
         App = app
         app.clientsController = ClientsController()
-        app.serverController = ServerController(port: 0, spec: app.spec)
+        app.serverController = try ServerController(port: 0, spec: app.spec)
 
         addTeardownBlock {
             App = previous

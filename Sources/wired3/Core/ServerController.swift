@@ -154,7 +154,7 @@ public class ServerController: ServerDelegate {
         return result
     }
 
-    private func normalizedAdvancedToken(_ value: String) -> String {
+    private static func normalizedAdvancedToken(_ value: String) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
 
@@ -171,7 +171,31 @@ public class ServerController: ServerDelegate {
             .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
     }
 
-    private func parseCompressionSetting(_ raw: String) -> P7Socket.Compression? {
+    /// The three `[advanced]` values, read from their text. `nil` stands for an absent key and
+    /// gives the default. Throws the error the log reports when a value cannot be used.
+    static func resolveAdvancedSettings(
+        compression: String?,
+        cipher: String?,
+        checksum: String?
+    ) throws -> (compression: P7Socket.Compression, cipher: P7Socket.CipherType, checksum: P7Socket.Checksum) {
+        let compressionString = compression ?? P7Socket.Compression.ALL.description
+        guard let parsedCompression = parseCompressionSetting(compressionString) else {
+            throw ServerStartError.invalidAdvancedSetting(
+                key: "compression", value: compressionString, accepted: ServerStartError.acceptedCompressions)
+        }
+
+        let parsedCipher = try parseCipherSetting(cipher ?? P7Socket.CipherType.SECURE_ONLY.description)
+
+        let checksumString = checksum ?? P7Socket.Checksum.SECURE_ONLY.description
+        guard let parsedChecksum = parseChecksumSetting(checksumString) else {
+            throw ServerStartError.invalidAdvancedSetting(
+                key: "checksum", value: checksumString, accepted: ServerStartError.acceptedChecksums)
+        }
+
+        return (parsedCompression, parsedCipher, parsedChecksum)
+    }
+
+    static func parseCompressionSetting(_ raw: String) -> P7Socket.Compression? {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if let intValue = UInt32(value), intValue > 0 {
             let parsed = P7Socket.Compression(rawValue: intValue)
@@ -198,27 +222,28 @@ public class ServerController: ServerDelegate {
         }
     }
 
-    private func parseCipherSetting(_ raw: String) -> P7Socket.CipherType? {
+    /// SECURITY (FINDING_A_015): a cipher of NONE is never accepted, credentials must be
+    /// encrypted. It is reported as such rather than as an unknown value.
+    static func parseCipherSetting(_ raw: String) throws -> P7Socket.CipherType {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let unknown = ServerStartError.invalidAdvancedSetting(
+            key: "cipher", value: value, accepted: ServerStartError.acceptedCiphers)
+
         if let intValue = UInt32(value), intValue > 0 {
             let parsed = P7Socket.CipherType(rawValue: intValue)
             let allowedMask = P7Socket.CipherType.ALL.rawValue
-            guard (parsed.rawValue & ~allowedMask) == 0 else { return nil }
-            // SECURITY (FINDING_A_015): reject NONE cipher to prevent plaintext credentials
+            guard (parsed.rawValue & ~allowedMask) == 0 else { throw unknown }
             let withoutNone = P7Socket.CipherType(rawValue: parsed.rawValue & ~P7Socket.CipherType.NONE.rawValue)
             if withoutNone.rawValue == 0 {
-                Logger.warning("Cipher NONE rejected — credentials must be encrypted")
-                return nil
+                throw ServerStartError.unencryptedCipher(value: value)
             }
             return withoutNone
         }
 
         let normalized = normalizedAdvancedToken(value)
         switch normalized {
-        // SECURITY (FINDING_A_015): reject NONE cipher to prevent plaintext credentials
         case "NONE":
-            Logger.warning("Cipher NONE rejected — credentials must be encrypted")
-            return nil
+            throw ServerStartError.unencryptedCipher(value: value)
         case "ECDH_AES256_SHA256", "ECDHE_ECDSA_AES256_SHA256":
             return .ECDH_AES256_SHA256
         case "ECDH_AES128_GCM", "ECDHE_ECDSA_AES128_GCM":
@@ -234,11 +259,11 @@ public class ServerController: ServerDelegate {
         case "ALL":
             return .ALL
         default:
-            return nil
+            throw unknown
         }
     }
 
-    private func parseChecksumSetting(_ raw: String) -> P7Socket.Checksum? {
+    static func parseChecksumSetting(_ raw: String) -> P7Socket.Checksum? {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if let intValue = UInt32(value), intValue > 0 {
             let parsed = P7Socket.Checksum(rawValue: intValue)
@@ -322,7 +347,8 @@ public class ServerController: ServerDelegate {
 
     // MARK: - Init
 
-    public init(port: Int, spec: P7Spec) {
+    /// - Throws: `ServerStartError` when a value of the `[advanced]` section cannot be used.
+    public init(port: Int, spec: P7Spec) throws {
         self.port = port
         self.spec = spec
 
@@ -363,26 +389,14 @@ public class ServerController: ServerDelegate {
             self.trackerCategories = value
         }
 
-        let compressionString = configRawString("advanced", "compression") ?? P7Socket.Compression.ALL.description
-        guard let parsedCompression = parseCompressionSetting(compressionString) else {
-            Logger.fatal("Invalid advanced.compression value '\(compressionString)'. Accepted values: ALL, COMPRESSION_ONLY, None, DEFLATE, LZFSE, LZ4")
-            exit(-1)
-        }
-        self.serverCompression = parsedCompression
-
-        let cipherString = configRawString("advanced", "cipher") ?? P7Socket.CipherType.SECURE_ONLY.description
-        guard let parsedCipher = parseCipherSetting(cipherString) else {
-            Logger.fatal("Invalid advanced.cipher value '\(cipherString)'. Accepted values: ALL, SECURE_ONLY, None or cipher descriptions")
-            exit(-1)
-        }
-        self.serverCipher = parsedCipher
-
-        let checksumString = configRawString("advanced", "checksum") ?? P7Socket.Checksum.SECURE_ONLY.description
-        guard let parsedChecksum = parseChecksumSetting(checksumString) else {
-            Logger.fatal("Invalid advanced.checksum value '\(checksumString)'. Accepted values: ALL, SECURE_ONLY, None or checksum descriptions")
-            exit(-1)
-        }
-        self.serverChecksum = parsedChecksum
+        let advanced = try ServerController.resolveAdvancedSettings(
+            compression: configRawString("advanced", "compression"),
+            cipher: configRawString("advanced", "cipher"),
+            checksum: configRawString("advanced", "checksum")
+        )
+        self.serverCompression = advanced.compression
+        self.serverCipher = advanced.cipher
+        self.serverChecksum = advanced.checksum
 
         self.addDelegate(self)
     }
@@ -461,21 +475,21 @@ public class ServerController: ServerDelegate {
         apply("tracker.categories", current: &trackerCategories, new: configStringList("tracker", "categories"))
 
         let compressionString = configRawString("advanced", "compression") ?? P7Socket.Compression.ALL.description
-        if let parsed = parseCompressionSetting(compressionString) {
+        if let parsed = ServerController.parseCompressionSetting(compressionString) {
             apply("advanced.compression", current: &serverCompression, new: parsed)
         } else {
             Logger.warning("  advanced.compression: invalid value '\(compressionString)', keeping current.")
         }
 
         let cipherString = configRawString("advanced", "cipher") ?? P7Socket.CipherType.SECURE_ONLY.description
-        if let parsed = parseCipherSetting(cipherString) {
-            apply("advanced.cipher", current: &serverCipher, new: parsed)
-        } else {
-            Logger.warning("  advanced.cipher: invalid value '\(cipherString)', keeping current.")
+        do {
+            apply("advanced.cipher", current: &serverCipher, new: try ServerController.parseCipherSetting(cipherString))
+        } catch {
+            Logger.warning("  advanced.cipher: \(error) — keeping current.")
         }
 
         let checksumString = configRawString("advanced", "checksum") ?? P7Socket.Checksum.SECURE_ONLY.description
-        if let parsed = parseChecksumSetting(checksumString) {
+        if let parsed = ServerController.parseChecksumSetting(checksumString) {
             apply("advanced.checksum", current: &serverChecksum, new: parsed)
         } else {
             Logger.warning("  advanced.checksum: invalid value '\(checksumString)', keeping current.")

@@ -702,7 +702,7 @@ final class FilesControllerTests: XCTestCase {
         app.clientsController = ClientsController()
         app.filesController = FilesController(rootPath: rootDir.path)
         app.indexController = IndexController(databaseController: app.databaseController, filesController: app.filesController)
-        app.serverController = ServerController(port: 0, spec: app.spec)
+        app.serverController = try ServerController(port: 0, spec: app.spec)
         return (app, workingDir, rootDir, previous)
     }
 

@@ -149,11 +149,23 @@ struct Wired: ParsableCommand {
         }
         sigusr1Source.resume()
 
-        App.start()
+        var startError: Error?
+        do {
+            try App.start()
+        } catch {
+            startError = error
+        }
 
         sighupSource.cancel()
         sigusr1Source.cancel()
         try? FileManager.default.removeItem(atPath: resolved.pidPath)
+
+        if let startError {
+            // Written to the log and to standard output, then a non-zero status: systemd,
+            // launchd and the Wired Server application must see that the server is not running.
+            Logger.fatal("wired3 did not start: \(startError)")
+            Foundation.exit(1)
+        }
     }
 
     private func writePID(to path: String) {
