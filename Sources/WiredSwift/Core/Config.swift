@@ -34,8 +34,11 @@ public class Config {
             let lines = contents.split(separator: "\n")
             var section: String?
 
-            for line in lines {
-                if line.isEmpty {
+            for rawLine in lines {
+                let line = rawLine.trimmingCharacters(in: .whitespaces)
+
+                // Empty lines and comments (";" or "#") carry no setting.
+                if line.isEmpty || line.hasPrefix(";") || line.hasPrefix("#") {
                     continue
                 }
 
@@ -51,7 +54,8 @@ public class Config {
                 }
 
                 if section != nil {
-                    let comps = line.split(separator: "=")
+                    // Only the first "=" separates the key from its value: a value may contain others.
+                    let comps = line.split(separator: "=", maxSplits: 1)
 
                     if comps.count == 2 {
                         config[section!]![comps[0].trimmingCharacters(in: .whitespaces)] = comps[1].trimmingCharacters(in: .whitespaces)
