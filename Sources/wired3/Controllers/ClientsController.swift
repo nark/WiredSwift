@@ -57,9 +57,19 @@ public class ClientsController {
     ///
     /// - Parameter message: The P7 message to broadcast.
     public func broadcast(message: P7Message) {
-        for client in self.connectedClientsSnapshot() {
+        for client in self.broadcastRecipients() {
             App.serverController.send(message: message, client: client)
         }
+    }
+
+    /// Who a broadcast goes to: sessions that have logged in, and nobody else.
+    ///
+    /// A session is registered as soon as its encrypted channel is up, before it has given a
+    /// login. Until then it must not learn who is online, and a message it did not ask for
+    /// would land in the middle of its login exchange, where older clients take the next
+    /// message for the answer to their login.
+    func broadcastRecipients() -> [Client] {
+        self.connectedClientsSnapshot().filter { $0.state == .LOGGED_IN }
     }
 
     /// Returns a point-in-time snapshot of all connected clients.

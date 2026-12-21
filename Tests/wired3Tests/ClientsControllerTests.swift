@@ -37,4 +37,19 @@ final class ClientsControllerTests: XCTestCase {
         XCTAssertNil(controller.user(withID: 222))
         XCTAssertTrue(controller.connectedClientsSnapshot().isEmpty)
     }
+
+    func testBroadcastsGoOnlyToSessionsThatHaveLoggedIn() {
+        let controller = ClientsController()
+        let connecting = makeClient(userID: 301)
+        connecting.state = .CONNECTED
+        let identified = makeClient(userID: 302)
+        identified.state = .GAVE_CLIENT_INFO
+        let loggedIn = makeClient(userID: 303)
+        loggedIn.state = .LOGGED_IN
+        let gone = makeClient(userID: 304)
+        gone.state = .DISCONNECTED
+        for client in [connecting, identified, loggedIn, gone] { controller.addClient(client: client) }
+
+        XCTAssertEqual(controller.broadcastRecipients().map(\.userID), [303])
+    }
 }
