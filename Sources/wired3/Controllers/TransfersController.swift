@@ -916,6 +916,8 @@ private enum PartialUpload {
         var buffer = [UInt8](repeating: 0, count: 32)
         #if os(Linux)
         let count = fgetxattr(fileDescriptor, attribute, &buffer, buffer.count)
+        // `count` is the result of a system call: negative means failure.
+        // swiftlint:disable:next empty_count
         let unsupported = count < 0 && (errno == EOPNOTSUPP || errno == ENOTSUP)
         #else
         let count = fgetxattr(fileDescriptor, attribute, &buffer, buffer.count, 0, 0)

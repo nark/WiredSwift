@@ -1520,6 +1520,8 @@ public class P7Socket: NSObject {
     //   7. Compute saltedPasswordData = SHA256(session_salt || base_hash)
     //   8. Send client_key {ECDSA signature over saltedPasswordData+serverKey, session_salt}
     //   9. Receive acknowledge, verify server signature, derive final session keys
+    // The steps of the exchange are kept in one function, in the order of the protocol, so that it can be read against the specification.
+    // swiftlint:disable:next function_body_length cyclomatic_complexity
     private func connectKeyExchange() throws {
         self.ecdh = ECDH()
         self.digest = Digest(type: .SHA2_256)
@@ -1791,6 +1793,8 @@ public class P7Socket: NSObject {
     //   5. Derive base_hash (mirror client): SHA256(storedSalt || passwordData) if salt present
     //   6. Derive saltedPasswordData = SHA256(session_salt || base_hash), verify ECDSA
     //   7. Send acknowledge {server ECDSA signature over reversed proof}, derive final session keys
+    // The steps of the exchange are kept in one function, in the order of the protocol, so that it can be read against the specification.
+    // swiftlint:disable:next function_body_length cyclomatic_complexity
     private func acceptKeyExchange(timeout: Int) throws {
         // Step 1: send server_key
         self.ecdh = ECDH()

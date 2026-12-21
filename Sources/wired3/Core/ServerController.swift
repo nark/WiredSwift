@@ -1082,7 +1082,8 @@ public class ServerController: ServerDelegate {
 
                     if p7Socket.encryptionEnabled && !p7Socket.usesDirectionalKeys,
                        OlderClientNotice.shared.isDue(for: client.socket.remoteAddress ?? "?") {
-                        Logger.warning("Client at \(client.socket.remoteAddress ?? "?") speaks an older protocol: its connection is less well protected. Set security.allow_older_clients = no to refuse such clients.")
+                        Logger.warning("Client at \(client.socket.remoteAddress ?? "?") speaks an older protocol: its connection is less well protected. "
+                                       + "Set security.allow_older_clients = no to refuse such clients.")
                     }
 
                     self.clientLoop(client)
