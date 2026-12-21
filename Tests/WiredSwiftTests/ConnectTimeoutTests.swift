@@ -27,6 +27,23 @@ final class ConnectTimeoutTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 2)
     }
 
+    /// Each refused connection used to leave its descriptor open: a bot retrying through server
+    /// restarts lost four of them at every restart.
+    func testAFailedConnectionReleasesItsDescriptor() throws {
+        let listener = try Socket.tcpListening(port: 0, address: "127.0.0.1")
+        let port = Int(try listener.port())
+        listener.close()
+        let spec = try XCTUnwrap(P7Spec(withUrl: TestResources.specURL))
+
+        func openDescriptors() -> Int { (0..<1024).filter { fcntl(Int32($0), F_GETFD) != -1 }.count }
+        let before = openDescriptors()
+        for _ in 0..<40 {
+            let socket = P7Socket(hostname: "127.0.0.1", port: port, spec: spec)
+            XCTAssertThrowsError(try socket.connect())
+        }
+        XCTAssertLessThan(openDescriptors() - before, 5)
+    }
+
     /// The client waited for ever for a server that accepts the connection and then says nothing.
     func testConnectGivesUpOnAServerThatStopsAnswering() throws {
         let listener = try Socket.tcpListening(port: 0, address: "127.0.0.1")

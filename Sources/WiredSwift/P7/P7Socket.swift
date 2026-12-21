@@ -667,6 +667,9 @@ public class P7Socket: NSObject {
             }
 
         } catch {
+            // A connection that fails must give its descriptor back: a client that retries for hours
+            // would otherwise run out of them.
+            self.disconnect()
             if let socketError = error as? Socket.Error {
                 throw NetworkError.fromErrno(socketError.errno, host: hostname, port: port)
             } else {
