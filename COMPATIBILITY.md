@@ -14,6 +14,10 @@ clients of the very same protocol version. A server must therefore be upgraded
 to beta 24 or later **before** its users move to a newer client. See
 [Upgrading](https://wired.read-write.fr/docs/server/upgrading/).
 
+The other way round, a client up to beta 23 hangs up unless the server announces
+the very P7 version it has. Servers from beta 25 therefore answer a peer older
+than P7 1.4 with that peer's own version, which is the one the session uses.
+
 ## Versioning
 
 The Wired protocol version (declared in `Sources/WiredSwift/Resources/wired.xml`

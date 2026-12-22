@@ -333,6 +333,9 @@ public class P7Socket: NSObject {
     /// (`min(local, remote)`).
     public var negotiatedBuiltinProtocolVersion: ProtocolVersion?
 
+    /// The P7 framing version the peer announced, as it wrote it.
+    public private(set) var remoteBuiltinProtocolVersion: String?
+
     /// First built-in protocol version in which each direction has its own keys, bound to
     /// what the two peers negotiated.
     public static let directionalKeysVersion = ProtocolVersion(major: 1, minor: 4)
@@ -1266,6 +1269,7 @@ public class P7Socket: NSObject {
         }
 
         self.negotiatedBuiltinProtocolVersion = .negotiated(localBuiltin, remoteBuiltin)
+        self.remoteBuiltinProtocolVersion = p7Version
 
         self.remoteName = response.string(forField: "p7.handshake.protocol.name")
         self.remoteVersion = response.string(forField: "p7.handshake.protocol.version")
@@ -1383,6 +1387,7 @@ public class P7Socket: NSObject {
         }
 
         self.negotiatedBuiltinProtocolVersion = .negotiated(localBuiltin, remoteBuiltin)
+        self.remoteBuiltinProtocolVersion = version
 
         // protocol compatibility check
         guard let remoteName = response.string(forField: "p7.handshake.protocol.name") else {
@@ -1432,7 +1437,10 @@ public class P7Socket: NSObject {
         }
 
         let message = P7Message(withName: "p7.handshake.server_handshake", spec: self.spec)
-        message.addParameter(field: "p7.handshake.version", value: self.spec.builtinProtocolVersion)
+        // Peers older than 1.4 are answered with their own version, which is the one the session
+        // uses. Up to 3.0 beta 23 they hang up on any other, a newer minor version included.
+        let announced = remoteBuiltin < Self.directionalKeysVersion ? version : self.spec.builtinProtocolVersion
+        message.addParameter(field: "p7.handshake.version", value: announced)
         message.addParameter(field: "p7.handshake.protocol.name", value: self.spec.protocolName)
         message.addParameter(field: "p7.handshake.protocol.version", value: self.spec.protocolVersion)
 

@@ -48,7 +48,7 @@ final class DirectionalKeysTests: XCTestCase {
 
     // MARK: - Negotiation
 
-    private struct Outcome { var clientError: Error?; var client: Bool?; var server: Bool?; var echoed: String? }
+    private struct Outcome { var clientError: Error?; var client: Bool?; var server: Bool?; var echoed: String?; var announcedByServer: String? }
 
     /// One connection, one message each way; reports whether each side settled on per-direction keys.
     private func connect(suite: P7Socket.CipherType = .ECDH_CHACHA20_POLY1305,
@@ -93,6 +93,7 @@ final class DirectionalKeysTests: XCTestCase {
         do {
             try client.connect()
             outcome.client = client.usesDirectionalKeys
+            outcome.announcedByServer = client.remoteBuiltinProtocolVersion
             XCTAssertTrue(client.write(P7Message(withName: "wired.send_ping", spec: clientSpec)))
             outcome.echoed = try client.readMessage(timeout: 5, enforceDeadline: true).name
         } catch {
@@ -122,6 +123,17 @@ final class DirectionalKeysTests: XCTestCase {
 
         XCTAssertNil(outcome.clientError)
         XCTAssertEqual(outcome.echoed, "wired.ping")
+    }
+
+    /// Up to 3.0 beta 23, a client hangs up unless the server announces the very version it has:
+    /// the library of today, playing an older client, does not show it.
+    func testOlderClientsAreAnsweredWithTheirOwnVersion() throws {
+        XCTAssertEqual(try connect(clientVersion: "1.3").announcedByServer, "1.3")
+        XCTAssertEqual(try connect(clientVersion: "1.2").announcedByServer, "1.2")
+
+        let current = try XCTUnwrap(P7Spec(withUrl: TestResources.specURL)?.builtinProtocolVersion)
+        XCTAssertEqual(try connect(clientVersion: "1.4").announcedByServer, current)
+        XCTAssertEqual(try connect().announcedByServer, current)
     }
 
     func testOlderClientIsStillServedWithSharedKeys() throws {
