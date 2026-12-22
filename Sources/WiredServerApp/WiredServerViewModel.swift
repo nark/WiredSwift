@@ -416,6 +416,7 @@ final class WiredServerViewModel: ObservableObject {
             try installBinary(from: source)
 
             refreshInstallStatus()
+            refreshInstalledVersion()
             statusMessage = L("status.server_installed")
         } catch {
             publishError("\(L("error.install_failed")): \(error.localizedDescription)")
@@ -463,6 +464,8 @@ final class WiredServerViewModel: ObservableObject {
             try repairPartiallyInitializedDatabaseIfNeeded()
             if !fileManager.isExecutableFile(atPath: installedBinaryPath) {
                 try await installServerIfNeeded()
+                refreshInstallStatus()
+                refreshInstalledVersion()
             }
 
             let executable = fileManager.isExecutableFile(atPath: installedBinaryPath) ? installedBinaryPath : binaryPath
