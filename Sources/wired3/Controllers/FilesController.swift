@@ -12,7 +12,20 @@ import WiredSwift
 public class FilesController {
     static let maxPreviewSizeBytes: UInt64 = 10 * 1_024 * 1_024
 
-    public var rootPath: String
+    public var rootPath: String {
+        didSet { canonicalRootPath = Self.canonicalPath(rootPath) }
+    }
+
+    /// Where the shared folder really is, once every symbolic link on the way is followed. The
+    /// system names files this way (`/private/tmp/…` for `/tmp/…` on a Mac) when it lists or
+    /// watches the folder.
+    private(set) var canonicalRootPath: String
+
+    private static func canonicalPath(_ path: String) -> String {
+        guard let resolved = realpath(path, nil) else { return path }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
     let metadataStore = FileMetadataStore()
     let subscriptionsQueue = DispatchQueue(label: "wired3.files.subscriptions")
     var subscribedRealPathsByClient: [UInt32: Set<String>] = [:]
@@ -20,8 +33,11 @@ public class FilesController {
 
     public init(rootPath: String) {
         self.rootPath = rootPath
+        self.canonicalRootPath = Self.canonicalPath(rootPath)
 
         self.initFilesSystem()
+        // Again, now that the folder exists for sure.
+        self.canonicalRootPath = Self.canonicalPath(rootPath)
     }
 
     func isManagedDirectoryType(_ type: File.FileType?) -> Bool {
@@ -190,13 +206,22 @@ public class FilesController {
         return composed
     }
 
+    /// The path clients see for a path of the disk. The shared folder is recognised by its own
+    /// path and by its canonical one.
     public func virtual(path: String) -> String {
-        if path == self.rootPath {
-            return "/"
-        }
+        relativePath(ofRealPath: path) ?? (path.hasPrefix("/") ? path : "/" + path)
+    }
 
-        let virtualPath = path.deletingPrefix(self.rootPath)
-        return virtualPath.hasPrefix("/") ? virtualPath : "/" + virtualPath
+    /// The path inside the shared folder ("/" for the folder itself), or nil when `path` is
+    /// somewhere else.
+    func relativePath(ofRealPath path: String) -> String? {
+        for var root in [rootPath, canonicalRootPath] {
+            while root.count > 1 && root.hasSuffix("/") { root.removeLast() }
+            if path == root || path == root + "/" { return "/" }
+            if root == "/" { return path }
+            if path.hasPrefix(root + "/") { return String(path.dropFirst(root.count)) }
+        }
+        return nil
     }
 
     public func listDirectory(client: Client, message: P7Message) {

@@ -262,7 +262,9 @@ public class IndexController: TableController {
             performFTS5StartupCheck()
         }
 
-        let newGen = currentGeneration &+ 1
+        // Above whatever the database holds: counting from zero at each start gave the entries of
+        // this run the same number as those of the previous one, which were then kept.
+        let newGen = max(currentGeneration, storedGeneration()) &+ 1
         var newSize: UInt64 = 0
         var newFiles: UInt64 = 0
         var newDirs: UInt64 = 0
@@ -270,7 +272,9 @@ public class IndexController: TableController {
         // Track visited canonical paths to break symlink cycles.
         var visited = Set<String>()
 
-        let rootURL = URL(fileURLWithPath: filesController.rootPath)
+        // The canonical folder: an enumerator does not enter a symbolic link given as its root.
+        let rootURL = URL(fileURLWithPath: filesController.canonicalRootPath, isDirectory: true)
+        let sharedFolder = filesController.real(path: "/")
         guard let enumerator = FileManager.default.enumerator(
             at: rootURL,
             includingPropertiesForKeys: [
@@ -298,7 +302,9 @@ public class IndexController: TableController {
                 return
             }
 
-            let realPath = fileURL.path
+            // Stored under the path the rest of the server uses, whatever the enumerator calls it.
+            let virtualPath = filesController.virtual(path: fileURL.path)
+            let realPath = (sharedFolder == "/" ? "" : sharedFolder) + virtualPath
 
             // Skip .wired metadata directories
             if realPath.contains("/.wired") { continue }
@@ -313,7 +319,6 @@ public class IndexController: TableController {
             let size    = UInt64(resourceValues?.fileSize ?? 0)
 
             let filename    = fileURL.lastPathComponent
-            let virtualPath = filesController.virtual(path: realPath)
 
             batch.append(WiredIndex(name: filename, virtual_path: virtualPath, real_path: realPath,
                                     alias: isAlias, generation_id: newGen))
@@ -385,6 +390,14 @@ public class IndexController: TableController {
             recoverIndexAndFTS5()
             scheduleRebuildRetry()
         }
+    }
+
+    /// The highest generation in the database, left by a previous run or by this one.
+    private func storedGeneration() -> Int64 {
+        let stored = try? databaseController.dbQueue.read { db in
+            try Int64.fetchOne(db, sql: "SELECT MAX(generation_id) FROM \"index\"")
+        }
+        return (stored ?? nil) ?? 0
     }
 
     // MARK: - Private — FTS5 recovery

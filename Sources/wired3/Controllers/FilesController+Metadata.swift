@@ -421,27 +421,27 @@ extension FilesController {
     }
 
     func handleExternalFilesystemChanges(realPaths: [String]) {
-        let root = URL(fileURLWithPath: rootPath).standardizedFileURL.path
         let fileManager = FileManager.default
         var changedDirectories = Set<String>()
         var deletedDirectories = Set<String>()
 
         for realPath in realPaths {
             let standardizedPath = URL(fileURLWithPath: realPath).standardizedFileURL.path
-            guard standardizedPath == root || standardizedPath.hasPrefix(root + "/") else {
+            // `standardizedFileURL` shortens `/private/tmp`, so both spellings are tried.
+            guard let relativePath = relativePath(ofRealPath: standardizedPath) ?? relativePath(ofRealPath: realPath) else {
                 continue
             }
-            guard !standardizedPath.contains("/.wired") else {
+            guard !relativePath.contains("/.wired") else {
                 continue
             }
 
-            if standardizedPath == root {
+            if relativePath == "/" {
                 changedDirectories.insert("/")
                 continue
             }
 
-            let virtualPath = normalizeVirtualPath(virtual(path: standardizedPath))
-            let parentVirtualPath = normalizeVirtualPath(virtual(path: (standardizedPath as NSString).deletingLastPathComponent))
+            let virtualPath = normalizeVirtualPath(relativePath)
+            let parentVirtualPath = normalizeVirtualPath((relativePath as NSString).deletingLastPathComponent)
             changedDirectories.insert(parentVirtualPath)
 
             var isDirectory: ObjCBool = false

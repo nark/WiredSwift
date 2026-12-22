@@ -77,6 +77,69 @@ final class IndexControllerTests: XCTestCase {
         XCTAssertEqual(try rebuildCount(), 3, "No retry should remain after a success")
     }
 
+    /// A server that restarts must not keep what the previous run indexed: every file came up
+    /// twice in a search, and deleted ones were kept, until the next periodic rebuild.
+    func testRestartReplacesTheEntriesOfThePreviousRun() throws {
+        let workspace = try makeTemporaryDirectory()
+        addTeardownBlock { try? FileManager.default.removeItem(at: workspace) }
+        let root = workspace.appendingPathComponent("files", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let dbRoot = workspace.appendingPathComponent("db", isDirectory: true)
+        try FileManager.default.createDirectory(at: dbRoot, withIntermediateDirectories: true)
+        try Data("a".utf8).write(to: root.appendingPathComponent("kept.txt"))
+        try Data("b".utf8).write(to: root.appendingPathComponent("gone.txt"))
+        let db = makeDatabaseController(tempDir: dbRoot)
+
+        let first = IndexController(databaseController: db, filesController: FilesController(rootPath: root.path))
+        first.indexFiles()
+        XCTAssertTrue(waitUntil(timeout: 5) { first.totalFilesCount == 2 })
+
+        try FileManager.default.removeItem(at: root.appendingPathComponent("gone.txt"))
+        let second = IndexController(databaseController: db, filesController: FilesController(rootPath: root.path))
+        second.indexFiles()
+        XCTAssertTrue(waitUntil(timeout: 5) { second.totalFilesCount == 1 })
+
+        let paths = try db.dbQueue.read { try String.fetchAll($0, sql: #"SELECT virtual_path FROM "index""#) }
+        XCTAssertEqual(paths, ["/kept.txt"])
+    }
+
+    /// The shared folder may be reached through a symbolic link (`/tmp` on a Mac, or a link the
+    /// operator made): clients must still see paths of the server, never those of its disk.
+    func testPathsOfASharedFolderReachedThroughALinkAreVirtual() throws {
+        let workspace = try makeTemporaryDirectory()
+        addTeardownBlock { try? FileManager.default.removeItem(at: workspace) }
+        let dbRoot = workspace.appendingPathComponent("db", isDirectory: true)
+        try FileManager.default.createDirectory(at: dbRoot, withIntermediateDirectories: true)
+        let disk = workspace.appendingPathComponent("disk", isDirectory: true)
+        try FileManager.default.createDirectory(at: disk.appendingPathComponent("files/sub"), withIntermediateDirectories: true)
+        try Data("a".utf8).write(to: disk.appendingPathComponent("files/sub/a.txt"))
+        let parentLink = workspace.appendingPathComponent("parent").path
+        let folderLink = workspace.appendingPathComponent("folder").path
+        try FileManager.default.createSymbolicLink(atPath: parentLink, withDestinationPath: disk.path)
+        try FileManager.default.createSymbolicLink(atPath: folderLink, withDestinationPath: disk.appendingPathComponent("files").path)
+
+        for (number, rootPath) in [parentLink + "/files", folderLink, folderLink + "/"].enumerated() {
+            let databaseFolder = dbRoot.appendingPathComponent("\(number)", isDirectory: true)
+            try FileManager.default.createDirectory(at: databaseFolder, withIntermediateDirectories: true)
+            let db = makeDatabaseController(tempDir: databaseFolder)
+            let files = FilesController(rootPath: rootPath)
+            let index = IndexController(databaseController: db, filesController: files)
+            index.indexFiles()
+            XCTAssertTrue(waitUntil(timeout: 5) { index.totalFilesCount == 1 }, rootPath)
+
+            let rows = try db.dbQueue.read { try Row.fetchAll($0, sql: #"SELECT virtual_path, real_path FROM "index" ORDER BY virtual_path"#) }
+            XCTAssertEqual(rows.map { $0["virtual_path"] as String }, ["/sub", "/sub/a.txt"], rootPath)
+            XCTAssertEqual(rows.map { $0["real_path"] as String }, ["/sub", "/sub/a.txt"].map { files.real(path: $0) }, rootPath)
+        }
+    }
+
+    func testVirtualPathOnlyStripsTheSharedFolder() {
+        let files = FilesController(rootPath: "/srv/files")
+        XCTAssertEqual(files.virtual(path: "/srv/files"), "/")
+        XCTAssertEqual(files.virtual(path: "/srv/files/a"), "/a")
+        XCTAssertEqual(files.virtual(path: "/srv/files2/a"), "/srv/files2/a")
+    }
+
     func testAddAndRemoveIndexForSinglePath() throws {
         let workspace = try makeTemporaryDirectory()
         addTeardownBlock { try? FileManager.default.removeItem(at: workspace) }
