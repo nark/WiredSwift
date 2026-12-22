@@ -22,4 +22,20 @@ final class KnownServerIdentitiesTests: XCTestCase {
         let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
         XCTAssertEqual(mode, 0o600)
     }
+
+    /// A damaged file must not turn into "never met anyone": whoever answers would be accepted.
+    func testAnUnreadableFileAcceptsNobodyAndIsLeftAsItIs() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("known-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        for damaged in ["", "{\"example.org:4871\": \"aa1", "[]"] {
+            try Data(damaged.utf8).write(to: file)
+
+            let store = KnownServerIdentities(fileURL: file)
+            XCTAssertTrue(store.isUnreadable)
+            XCTAssertEqual(store.decide(fingerprint: "aa11", host: "example.org", port: 4871), .unreadable)
+            XCTAssertEqual(store.decide(fingerprint: "", host: "other.example.org", port: 4871), .unreadable)
+            XCTAssertEqual(store.decidePostQuantum(fingerprint: "pq11", host: "example.org", port: 4871), .unreadable)
+            XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), damaged)
+        }
+    }
 }

@@ -114,6 +114,10 @@ final class OutgoingTrackersController {
                 Logger.error("The identity of tracker \(endpoint.displayName) has changed: not registering. "
                     + "If the change is expected, remove it from \(identities.fileURL.path)")
                 return false
+            case .unreadable:
+                Logger.error("Cannot read \(identities.fileURL.path): the identity of tracker \(endpoint.displayName) "
+                    + "cannot be checked, not registering. Repair or remove the file, then restart the server.")
+                return false
             }
         }
         // The same for its post-quantum identity: once shown, it is expected every time.
@@ -127,6 +131,8 @@ final class OutgoingTrackersController {
             case .refused:
                 Logger.error("The post-quantum identity of tracker \(endpoint.displayName) has changed or is missing: "
                     + "not registering. If the change is expected, remove it from \(identities.fileURL.path)")
+                return false
+            case .unreadable:
                 return false
             }
         }
