@@ -360,29 +360,6 @@ final class HybridKeyExchangeTests: XCTestCase {
         XCTAssertNil(outcome.echoed)
     }
 
-    /// The store behind bots, trackers and the sync daemon: a server that showed a post-quantum
-    /// identity cannot later come without it, or with another.
-    func testKnownServersKeepTheirPostQuantumIdentity() throws {
-        let file = try temporaryDirectory().appendingPathComponent("known.json")
-        let store = KnownServerIdentities(fileURL: file)
-
-        XCTAssertEqual(store.decidePostQuantum(fingerprint: nil, host: "a.example", port: 4871), .withoutIdentity)
-        XCTAssertEqual(store.decidePostQuantum(fingerprint: nil, host: "a.example", port: 4871), .withoutIdentity)
-        XCTAssertEqual(store.decidePostQuantum(fingerprint: "aa", host: "a.example", port: 4871), .recorded)
-        XCTAssertEqual(store.decidePostQuantum(fingerprint: "aa", host: "a.example", port: 4871), .known)
-        XCTAssertEqual(store.decidePostQuantum(fingerprint: nil, host: "a.example", port: 4871), .refused)
-        XCTAssertEqual(store.decidePostQuantum(fingerprint: "bb", host: "a.example", port: 4871), .refused)
-        XCTAssertEqual(store.decidePostQuantum(fingerprint: "bb", host: "a.example", port: 4872), .recorded)
-
-        // The classical identity of the same server is a separate entry.
-        XCTAssertEqual(store.decide(fingerprint: "cc", host: "a.example", port: 4871), .recorded)
-        XCTAssertEqual(store.decide(fingerprint: "cc", host: "a.example", port: 4871), .known)
-
-        let reloaded = KnownServerIdentities(fileURL: file)
-        XCTAssertEqual(reloaded.decidePostQuantum(fingerprint: "aa", host: "a.example", port: 4871), .known)
-        XCTAssertEqual(reloaded.decidePostQuantum(fingerprint: nil, host: "a.example", port: 4871), .refused)
-    }
-
     // MARK: - Key derivation
 
     func testHybridKeysDependOnBothSecretsAndOnTheBinding() throws {

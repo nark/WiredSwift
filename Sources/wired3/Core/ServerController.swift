@@ -1083,10 +1083,11 @@ public class ServerController: ServerDelegate {
 
                     client.state = .CONNECTED
 
-                    if p7Socket.encryptionEnabled && !p7Socket.usesDirectionalKeys,
-                       OlderClientNotice.shared.isDue(for: client.socket.remoteAddress ?? "?") {
-                        Logger.warning("Client at \(client.socket.remoteAddress ?? "?") speaks an older protocol: its connection is less well protected. "
-                                       + "Set security.allow_older_clients = no to refuse such clients.")
+                    if let limit = OlderClientNotice.Limit(directionalKeys: p7Socket.usesDirectionalKeys,
+                                                           postQuantum: p7Socket.usesPostQuantumKeyExchange),
+                       p7Socket.encryptionEnabled,
+                       OlderClientNotice.shared.isDue(for: client.socket.remoteAddress ?? "?", limit: limit) {
+                        Logger.warning("Client at \(client.socket.remoteAddress ?? "?") \(limit.explanation)")
                     }
 
                     self.clientLoop(client)
@@ -1133,9 +1134,32 @@ public class ServerController: ServerDelegate {
     }
 }
 
-/// Says when an older client deserves a line in the log: once an hour per address, so that a
-/// client that reconnects often does not fill the log.
+/// Says when an older client deserves a line in the log: once an hour per address and per
+/// protection it lacks, so that a client that reconnects often does not fill the log.
 final class OlderClientNotice {
+    /// What a client lacks, and so which setting would refuse it.
+    enum Limit: String {
+        /// Before P7 1.4: both settings refuse it.
+        case directionalKeys
+        /// P7 1.4: only `require_post_quantum` refuses it.
+        case postQuantum
+
+        init?(directionalKeys: Bool, postQuantum: Bool) {
+            if !directionalKeys { self = .directionalKeys } else if !postQuantum { self = .postQuantum } else { return nil }
+        }
+
+        var explanation: String {
+            switch self {
+            case .directionalKeys:
+                return "speaks an older protocol: its connection is less well protected. "
+                    + "Setting security.allow_older_clients = no, or security.require_post_quantum = yes, would refuse it."
+            case .postQuantum:
+                return "has no post-quantum key exchange. "
+                    + "Setting security.require_post_quantum = yes would refuse it."
+            }
+        }
+    }
+
     static let shared = OlderClientNotice()
 
     private var lastNotice: [String: Date] = [:]
@@ -1148,7 +1172,8 @@ final class OlderClientNotice {
         self.capacity = capacity
     }
 
-    func isDue(for address: String, now: Date = Date()) -> Bool {
+    func isDue(for address: String, limit: Limit = .directionalKeys, now: Date = Date()) -> Bool {
+        let address = "\(address) \(limit.rawValue)"
         lock.lock()
         defer { lock.unlock() }
         if let last = lastNotice[address], now.timeIntervalSince(last) < interval { return false }

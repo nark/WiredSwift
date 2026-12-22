@@ -50,6 +50,11 @@ final class OutgoingTrackersController {
         fileURL: URL(fileURLWithPath: App.workingDirectoryPath).appendingPathComponent("known-trackers.json"))
 
     func start() {
+        // Said at start, even if no tracker is contacted yet.
+        if trackerIdentities.isUnreadable {
+            Logger.error("Cannot read \(trackerIdentities.fileURL.path): the identity of trackers cannot be checked, "
+                + "this server will not register. Repair or remove the file, then restart the server.")
+        }
         restartLoop(resetRegistrations: true)
     }
 
@@ -99,43 +104,34 @@ final class OutgoingTrackersController {
         }
     }
 
+    private static func log(_ event: KnownServerIdentities.Event, tracker: String, file: String) {
+        switch event {
+        case .recorded(let kind, _), .updated(let kind, _):
+            Logger.info("Recorded the \(kind == .postQuantum ? "post-quantum " : "")identity of tracker \(tracker)")
+        case .withoutIdentity:
+            break
+        case .refused(let kind, let shown, _):
+            Logger.error("The \(kind == .postQuantum ? "post-quantum " : "")identity of tracker \(tracker) "
+                + "\(shown.isEmpty ? "is missing" : "has changed"): not registering. "
+                + "If the change is expected, remove it from \(file)")
+        case .unreadable:
+            Logger.error("Cannot read \(file): the identity of tracker \(tracker) cannot be checked, "
+                + "not registering. Repair or remove the file, then restart the server.")
+        case .notSaved(let reason):
+            Logger.error("Cannot save the identity of tracker \(tracker) in \(file): \(reason). "
+                + "It will not be recognised after a restart.")
+        }
+    }
+
     private func sync(endpoint: TrackerEndpoint) async {
         let connection = AsyncConnection(withSpec: App.serverController.spec)
         // The tracker receives a login and password: it must be the one registered with before.
         let identities = trackerIdentities
-        connection.serverTrustHandler = { fingerprint, _, _ in
-            switch identities.decide(fingerprint: fingerprint, host: endpoint.url.hostname, port: endpoint.url.port) {
-            case .known, .withoutIdentity:
-                return true
-            case .recorded:
-                Logger.info("Recorded the identity of tracker \(endpoint.displayName)")
-                return true
-            case .refused:
-                Logger.error("The identity of tracker \(endpoint.displayName) has changed: not registering. "
-                    + "If the change is expected, remove it from \(identities.fileURL.path)")
-                return false
-            case .unreadable:
-                Logger.error("Cannot read \(identities.fileURL.path): the identity of tracker \(endpoint.displayName) "
-                    + "cannot be checked, not registering. Repair or remove the file, then restart the server.")
-                return false
-            }
+        let trust = identities.handlers(host: endpoint.url.hostname, port: endpoint.url.port) { event in
+            Self.log(event, tracker: endpoint.displayName, file: identities.fileURL.path)
         }
-        // The same for its post-quantum identity: once shown, it is expected every time.
-        connection.postQuantumTrustHandler = { fingerprint in
-            switch identities.decidePostQuantum(fingerprint: fingerprint, host: endpoint.url.hostname, port: endpoint.url.port) {
-            case .known, .withoutIdentity:
-                return true
-            case .recorded:
-                Logger.info("Recorded the post-quantum identity of tracker \(endpoint.displayName)")
-                return true
-            case .refused:
-                Logger.error("The post-quantum identity of tracker \(endpoint.displayName) has changed or is missing: "
-                    + "not registering. If the change is expected, remove it from \(identities.fileURL.path)")
-                return false
-            case .unreadable:
-                return false
-            }
-        }
+        connection.serverTrustHandler = trust.identity
+        connection.postQuantumTrustHandler = trust.postQuantum
 
         do {
             try connection.connect(

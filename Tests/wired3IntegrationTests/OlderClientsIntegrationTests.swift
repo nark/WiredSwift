@@ -58,4 +58,17 @@ final class OlderClientsIntegrationTests: SerializedIntegrationTestCase {
         XCTAssertFalse(notice.isDue(for: "192.0.2.3", now: start.addingTimeInterval(62)))
         XCTAssertTrue(notice.isDue(for: "192.0.2.1", now: start.addingTimeInterval(3601)))
     }
+
+    /// The administrator reads in the log whether each of the two settings can be turned on.
+    func testTheNoticeTellsWhichSettingWouldRefuseTheClient() {
+        XCTAssertNil(OlderClientNotice.Limit(directionalKeys: true, postQuantum: true))
+        XCTAssertEqual(OlderClientNotice.Limit(directionalKeys: true, postQuantum: false), .postQuantum)
+        XCTAssertEqual(OlderClientNotice.Limit(directionalKeys: false, postQuantum: false), .directionalKeys)
+
+        // Two clients behind one address are both announced.
+        let notice = OlderClientNotice()
+        XCTAssertTrue(notice.isDue(for: "192.0.2.1", limit: .directionalKeys))
+        XCTAssertTrue(notice.isDue(for: "192.0.2.1", limit: .postQuantum))
+        XCTAssertFalse(notice.isDue(for: "192.0.2.1", limit: .postQuantum))
+    }
 }
