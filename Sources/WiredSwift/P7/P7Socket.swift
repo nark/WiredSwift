@@ -692,7 +692,7 @@ public class P7Socket: NSObject {
     ///   - checksum: Checksum algorithms the server is willing to accept.
     /// - Throws: `P7SocketError` on handshake or key-exchange failure.
     public func accept(compression: Compression, cipher: CipherType, checksum: Checksum) throws {
-        self.remoteAddress = self.clientAddress()
+        self.remoteAddress = self.getClientIP()
 
         try self.acceptHandshake(timeout: timeout, compression: compression, cipher: cipher, checksum: checksum)
 

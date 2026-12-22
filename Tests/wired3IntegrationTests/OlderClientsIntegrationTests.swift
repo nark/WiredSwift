@@ -1,3 +1,4 @@
+import SocketSwift
 import XCTest
 import WiredSwift
 @testable import wired3Lib
@@ -70,5 +71,24 @@ final class OlderClientsIntegrationTests: SerializedIntegrationTestCase {
         XCTAssertTrue(notice.isDue(for: "192.0.2.1", limit: .directionalKeys))
         XCTAssertTrue(notice.isDue(for: "192.0.2.1", limit: .postQuantum))
         XCTAssertFalse(notice.isDue(for: "192.0.2.1", limit: .postQuantum))
+    }
+
+    /// The log must name the visitor. On one machine both ends usually have the same address:
+    /// Linux answers on the whole of 127.0.0.0/8, which tells them apart.
+    func testRemoteAddressIsThatOfThePeer() throws {
+        #if !os(Linux)
+        try XCTSkipIf(true, "Needs a second loopback address")
+        #endif
+        let listener = try Socket.tcpListening(port: 0, address: "0.0.0.0")
+        defer { listener.close() }
+        let visitor = try Socket(.inet, type: .stream, protocol: .tcp)
+        defer { visitor.close() }
+        try visitor.connect(port: try listener.port(), address: "127.0.0.2")
+        try visitor.write(Array("not P7 at all, so that the handshake ends".utf8))
+
+        let socket = P7Socket(socket: try listener.accept(), spec: P7Spec(withPath: nil))
+        XCTAssertEqual(socket.clientAddress(), "127.0.0.2")
+        XCTAssertThrowsError(try socket.accept(compression: .NONE, cipher: .ECDH_CHACHA20_POLY1305, checksum: .HMAC_256))
+        XCTAssertEqual(socket.remoteAddress, "127.0.0.1")
     }
 }
