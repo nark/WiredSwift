@@ -38,13 +38,13 @@ on:
       depends:
         description: Debian depends field
         required: true
-        default: "libc6 (>= 2.35), libgcc-s1, libstdc++6, libsqlite3-0, liblz4-1, libxml2, zlib1g"
+        default: "libc6 (>= 2.35), libgcc-s1, libstdc++6, libsqlite3-0, liblz4-1, zlib1g"
       service_enable:
         description: Install systemd unit (1/0)
         required: true
         default: "1"
       wired_xml_update_if_different:
-        description: "Update /var/lib/wired3/wired.xml when package copy differs (1/0)"
+        description: "Kept for older release scripts: the protocol definition is always updated"
         required: false
         default: "1"
       debian_artifact_name:
@@ -61,17 +61,22 @@ on:
         default: linux-rpm-packages
 
 jobs:
-  build-amd64:
-    name: Build deb amd64
-    runs-on: ubuntu-latest
+  build:
+    name: Build packages ${{ matrix.deb_arch }}
+    runs-on: ${{ matrix.runner }}
     container:
       image: swift:6.0-jammy
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - deb_arch: amd64
+            runner: ubuntu-latest
+          - deb_arch: arm64
+            runner: ubuntu-24.04-arm
     defaults:
       run:
         shell: bash
-    env:
-      TARGET_ARCH: amd64
-      FILE_ARCH_TOKEN: x86-64
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -98,499 +103,43 @@ jobs:
             libssl-dev \
             zlib1g-dev
 
-      - name: Build and package
-        run: |
-          set -euo pipefail
+      # Avoids linking sqlite3_snapshot_*, which the SQLite of some systems does not have.
+      - name: Build
+        run: swift build -c release --product wired3 -Xswiftc -DGRDBCUSTOMSQLITE
 
-          # Avoid linking sqlite3_snapshot_* on Linux system SQLite variants
-          # that do not expose snapshot symbols.
-          swift build -c release --product wired3 -Xswiftc -DGRDBCUSTOMSQLITE
-          BIN_DIR="$(swift build -c release --show-bin-path)"
-          BIN_PATH="$BIN_DIR/wired3"
-          mapfile -t SWIFT_DEPS < <(ldd "$BIN_PATH" | awk '/=> \// {print $3}' | grep '/swift/' | sort -u)
-          DEB_NAME="${{ inputs.package_name }}_${{ inputs.marketing_version }}+${{ inputs.build_number }}_${TARGET_ARCH}.deb"
-          RPM_ARCH="x86_64"
-          RPM_NAME="${{ inputs.rpm_package_name }}-${{ inputs.rpm_version }}+${{ inputs.build_number }}-${{ inputs.rpm_release }}.${RPM_ARCH}.rpm"
-          STAGE_DIR="$GITHUB_WORKSPACE/.tmp/deb-stage-$TARGET_ARCH"
-          OUT_DIR="$GITHUB_WORKSPACE/out-$TARGET_ARCH"
-          VERIFY_DIR="$GITHUB_WORKSPACE/.tmp/verify-$TARGET_ARCH"
-          VERIFY_CONTROL_DIR="$GITHUB_WORKSPACE/.tmp/verify-control-$TARGET_ARCH"
-          OUT_DEB="$OUT_DIR/$DEB_NAME"
-          OUT_RPM="$OUT_DIR/$RPM_NAME"
-          DEFAULT_SPEC_SOURCE="$GITHUB_WORKSPACE/Sources/WiredSwift/Resources/wired.xml"
-          DEFAULT_BANNER_SOURCE="$GITHUB_WORKSPACE/Sources/wired3/banner.png"
-          DEFAULT_CONFIG_SOURCE="$GITHUB_WORKSPACE/Sources/wired3/config.ini"
+      - name: Package
+        env:
+          MARKETING_VERSION: ${{ inputs.marketing_version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          PACKAGE_NAME: ${{ inputs.package_name }}
+          MAINTAINER: ${{ inputs.maintainer }}
+          DEPENDS: ${{ inputs.depends }}
+          SERVICE_ENABLE: ${{ inputs.service_enable }}
+          RPM_ENABLE: ${{ inputs.rpm_enable }}
+          RPM_PACKAGE_NAME: ${{ inputs.rpm_package_name }}
+          RPM_VERSION: ${{ inputs.rpm_version }}
+          RPM_RELEASE: ${{ inputs.rpm_release }}
+        run: bash Scripts/package-linux.sh
 
-          file "$BIN_PATH"
-          file "$BIN_PATH" | grep -q "$FILE_ARCH_TOKEN"
-          ldd "$BIN_PATH" || true
-          if [[ ${#SWIFT_DEPS[@]} -eq 0 ]]; then
-            echo "No Swift runtime dependencies found in ldd output"
-            ldd "$BIN_PATH" || true
-            exit 1
-          fi
-          test -f "$DEFAULT_SPEC_SOURCE"
-          test -f "$DEFAULT_BANNER_SOURCE"
-          test -f "$DEFAULT_CONFIG_SOURCE"
-
-          rm -rf "$STAGE_DIR" "$OUT_DIR" "$VERIFY_DIR" "$VERIFY_CONTROL_DIR"
-          mkdir -p "$STAGE_DIR/DEBIAN" "$STAGE_DIR/usr/local/bin" "$STAGE_DIR/usr/lib/wired3" "$STAGE_DIR/usr/share/wired3" "$OUT_DIR" "$VERIFY_DIR" "$VERIFY_CONTROL_DIR"
-
-          cp "$BIN_PATH" "$STAGE_DIR/usr/lib/wired3/wired3-bin"
-          chmod 0755 "$STAGE_DIR/usr/lib/wired3/wired3-bin"
-          cp "${SWIFT_DEPS[@]}" "$STAGE_DIR/usr/lib/wired3/"
-          cp "$DEFAULT_SPEC_SOURCE" "$STAGE_DIR/usr/share/wired3/wired.xml"
-          cp "$DEFAULT_BANNER_SOURCE" "$STAGE_DIR/usr/share/wired3/banner.png"
-          cp "$DEFAULT_CONFIG_SOURCE" "$STAGE_DIR/usr/share/wired3/config.ini.example"
-
-          cat > "$STAGE_DIR/usr/local/bin/wired3" <<'EOF'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          export LD_LIBRARY_PATH="/usr/lib/wired3:${LD_LIBRARY_PATH:-}"
-          exec /usr/lib/wired3/wired3-bin "$@"
-          EOF
-          chmod 0755 "$STAGE_DIR/usr/local/bin/wired3"
-
-          # "libc6" alone is what release settings used to say: the program needs more than that.
-          DEPENDS="${{ inputs.depends }}"
-          if [[ -z "$DEPENDS" || "$DEPENDS" == "libc6" ]]; then
-            DEPENDS="libc6 (>= 2.35), libgcc-s1, libstdc++6, libsqlite3-0, liblz4-1, libxml2, zlib1g"
-          fi
-          sed \
-            -e "s|__PACKAGE_NAME__|${{ inputs.package_name }}|g" \
-            -e "s|__VERSION__|${{ inputs.marketing_version }}+${{ inputs.build_number }}|g" \
-            -e "s|__ARCH__|$TARGET_ARCH|g" \
-            -e "s|__MAINTAINER__|${{ inputs.maintainer }}|g" \
-            -e "s|__DEPENDS__|$DEPENDS|g" \
-            Scripts/debian/control.template > "$STAGE_DIR/DEBIAN/control"
-
-          cp Scripts/debian/postinst "$STAGE_DIR/DEBIAN/postinst"
-          cp Scripts/debian/prerm "$STAGE_DIR/DEBIAN/prerm"
-          chmod 0755 "$STAGE_DIR/DEBIAN/postinst" "$STAGE_DIR/DEBIAN/prerm"
-
-          if [[ "${{ inputs.service_enable }}" == "1" ]]; then
-            mkdir -p "$STAGE_DIR/lib/systemd/system"
-            cp Scripts/debian/wired3.service "$STAGE_DIR/lib/systemd/system/wired3.service"
-          fi
-
-          dpkg-deb --build --root-owner-group "$STAGE_DIR" "$OUT_DEB"
-          dpkg-deb -x "$OUT_DEB" "$VERIFY_DIR"
-          dpkg-deb -e "$OUT_DEB" "$VERIFY_CONTROL_DIR"
-          file "$VERIFY_DIR/usr/lib/wired3/wired3-bin"
-          file "$VERIFY_DIR/usr/lib/wired3/wired3-bin" | grep -q "$FILE_ARCH_TOKEN"
-          grep -q 'chmod 0660 /etc/wired3/config.ini' "$VERIFY_CONTROL_DIR/postinst"
-          grep -q 'install -m 0660 -o root -g wired3' "$VERIFY_CONTROL_DIR/postinst"
-
-          if [[ "${{ inputs.rpm_enable }}" == "1" ]]; then
-            RPM_ROOT="$GITHUB_WORKSPACE/.tmp/rpm-root-$TARGET_ARCH"
-            RPMBUILD_DIR="$GITHUB_WORKSPACE/.tmp/rpmbuild-$TARGET_ARCH"
-            RPM_SOURCES_DIR="$RPMBUILD_DIR/SOURCES"
-            RPM_SPECS_DIR="$RPMBUILD_DIR/SPECS"
-            RPM_BUILDROOT_DIR="$RPMBUILD_DIR/BUILDROOT"
-            SPEC_PATH="$RPM_SPECS_DIR/${{ inputs.rpm_package_name }}.spec"
-
-            rm -rf "$RPM_ROOT" "$RPMBUILD_DIR"
-            mkdir -p "$RPM_ROOT/usr/local/bin" "$RPM_ROOT/usr/lib/wired3" "$RPM_ROOT/usr/share/wired3" "$RPM_ROOT/usr/lib/systemd/system"
-            mkdir -p "$RPMBUILD_DIR/BUILD" "$RPMBUILD_DIR/RPMS" "$RPMBUILD_DIR/SRPMS" "$RPM_SOURCES_DIR" "$RPM_SPECS_DIR" "$RPM_BUILDROOT_DIR"
-
-            cp "$STAGE_DIR/usr/local/bin/wired3" "$RPM_ROOT/usr/local/bin/wired3"
-            cp -a "$STAGE_DIR/usr/lib/wired3/." "$RPM_ROOT/usr/lib/wired3/"
-            cp "$STAGE_DIR/usr/share/wired3/wired.xml" "$RPM_ROOT/usr/share/wired3/wired.xml"
-            cp "$STAGE_DIR/usr/share/wired3/banner.png" "$RPM_ROOT/usr/share/wired3/banner.png"
-            cp "$STAGE_DIR/usr/share/wired3/config.ini.example" "$RPM_ROOT/usr/share/wired3/config.ini.example"
-            cp "$GITHUB_WORKSPACE/Scripts/debian/wired3.service" "$RPM_ROOT/usr/lib/systemd/system/wired3.service"
-
-            tar -C "$RPM_ROOT" -czf "$RPM_SOURCES_DIR/rootfs.tar.gz" .
-
-            printf '%s\n' \
-              '#!/usr/bin/env bash' \
-              'set -euo pipefail' \
-              'if ! getent group wired3 >/dev/null 2>&1; then' \
-              '  groupadd --system wired3' \
-              'fi' \
-              'if ! id -u wired3 >/dev/null 2>&1; then' \
-              '  useradd --system --gid wired3 --home-dir /var/lib/wired3 --create-home --shell /usr/sbin/nologin --comment "Wired 3 service account" wired3' \
-              'fi' \
-              'install -d -m 0750 -o wired3 -g wired3 /var/lib/wired3' \
-              'install -d -m 0755 /etc/wired3' \
-              'if [[ ! -f /var/lib/wired3/wired.xml ]] || ([[ "${{ inputs.wired_xml_update_if_different }}" == "1" ]] && ! cmp -s /usr/share/wired3/wired.xml /var/lib/wired3/wired.xml); then install -m 0640 -o wired3 -g wired3 /usr/share/wired3/wired.xml /var/lib/wired3/wired.xml; fi' \
-              '[[ -f /var/lib/wired3/banner.png ]] || install -m 0644 -o wired3 -g wired3 /usr/share/wired3/banner.png /var/lib/wired3/banner.png' \
-              '[[ -f /etc/wired3/config.ini ]] || install -m 0660 -o root -g wired3 /usr/share/wired3/config.ini.example /etc/wired3/config.ini' \
-              'chgrp wired3 /etc/wired3/config.ini' \
-              'chmod 0660 /etc/wired3/config.ini' \
-              'if ! awk '"'"'BEGIN { in_security = 0; found = 0 } /^[[:space:]]*\\[/ { in_security = ($0 ~ /^[[:space:]]*\\[security\\][[:space:]]*$/) } in_security && $0 ~ /^[[:space:]]*strict_identity[[:space:]]*=/ { found = 1 } END { exit(found ? 0 : 1) }'"'"' /etc/wired3/config.ini; then' \
-              '  tmp="$(mktemp)"' \
-              '  awk '"'"'BEGIN { in_security = 0; inserted = 0 } /^[[:space:]]*\\[/ { if (in_security && !inserted && $0 !~ /^[[:space:]]*\\[security\\][[:space:]]*$/) { print "strict_identity = yes"; inserted = 1 } in_security = ($0 ~ /^[[:space:]]*\\[security\\][[:space:]]*$/); print; next } { print } END { if (in_security && !inserted) { print "strict_identity = yes"; inserted = 1 } if (!inserted) { if (NR > 0) print ""; print "[security]"; print "strict_identity = yes" } }'"'"' /etc/wired3/config.ini > "$tmp"' \
-              '  install -m 0660 -o root -g wired3 "$tmp" /etc/wired3/config.ini' \
-              '  rm -f "$tmp"' \
-              'fi' \
-              'if command -v systemctl >/dev/null 2>&1; then' \
-              '  systemctl daemon-reload || true' \
-              '  if [[ -f /run/wired3.service.was-active ]]; then' \
-              '    systemctl start wired3.service || true' \
-              '    rm -f /run/wired3.service.was-active' \
-              '  fi' \
-              'fi' \
-              > "$RPM_SOURCES_DIR/post.sh"
-            chmod 0755 "$RPM_SOURCES_DIR/post.sh"
-
-            printf '%s\n' \
-              '#!/usr/bin/env bash' \
-              'set -euo pipefail' \
-              'if command -v systemctl >/dev/null 2>&1; then' \
-              '  if [[ "${1:-0}" -ge 1 ]]; then' \
-              '    if systemctl is-active --quiet wired3.service; then' \
-              '      install -D -m 0644 /dev/null /run/wired3.service.was-active' \
-              '    else' \
-              '      rm -f /run/wired3.service.was-active' \
-              '    fi' \
-              '    systemctl stop wired3.service >/dev/null 2>&1 || true' \
-              '  else' \
-              '    rm -f /run/wired3.service.was-active' \
-              '    systemctl stop wired3.service >/dev/null 2>&1 || true' \
-              '    systemctl disable wired3.service >/dev/null 2>&1 || true' \
-              '  fi' \
-              'fi' \
-              > "$RPM_SOURCES_DIR/preun.sh"
-            chmod 0755 "$RPM_SOURCES_DIR/preun.sh"
-
-            printf '%s\n' \
-              '#!/usr/bin/env bash' \
-              'set -euo pipefail' \
-              'if command -v systemctl >/dev/null 2>&1; then' \
-              '  systemctl daemon-reload || true' \
-              'fi' \
-              > "$RPM_SOURCES_DIR/postun.sh"
-            chmod 0755 "$RPM_SOURCES_DIR/postun.sh"
-
-            printf '%s\n' \
-              "Name:           ${{ inputs.rpm_package_name }}" \
-              "Version:        ${{ inputs.rpm_version }}+${{ inputs.build_number }}" \
-              "Release:        ${{ inputs.rpm_release }}" \
-              "Summary:        Wired 3 server daemon" \
-              "License:        Proprietary" \
-              "BuildArch:      ${RPM_ARCH}" \
-              "Source0:        rootfs.tar.gz" \
-              "Source1:        post.sh" \
-              "Source2:        preun.sh" \
-              "Source3:        postun.sh" \
-              "" \
-              "%description" \
-              "Wired 3 server packaged for RPM-based distributions." \
-              "" \
-              "%prep" \
-              "%setup -q -c -T" \
-              "tar -xzf %{SOURCE0} -C ." \
-              "" \
-              "%build" \
-              "" \
-              "%install" \
-              "mkdir -p %{buildroot}" \
-              "cp -a . %{buildroot}/" \
-              "" \
-              "%post -p /bin/bash" \
-              "%{SOURCE1}" \
-              "" \
-              "%preun -p /bin/bash" \
-              "%{SOURCE2}" \
-              "" \
-              "%postun -p /bin/bash" \
-              "%{SOURCE3}" \
-              "" \
-              "%files" \
-              "/usr/local/bin/wired3" \
-              "/usr/lib/wired3" \
-              "/usr/share/wired3" \
-              "/usr/lib/systemd/system/wired3.service" \
-              > "$SPEC_PATH"
-
-            rpmbuild -bb "$SPEC_PATH" \
-              --define "_topdir $RPMBUILD_DIR" \
-              --define "dist %{nil}"
-            cp "$RPMBUILD_DIR/RPMS/$RPM_ARCH/"*.rpm "$OUT_RPM"
-            file "$OUT_RPM" | grep -Eq "x86_64|x86-64"
-          fi
-
-      - name: Upload arch artifact
+      - name: Upload Debian arch artifact
         uses: actions/upload-artifact@v4
         with:
-          name: deb-amd64
-          path: out-amd64/*.deb
+          name: deb-${{ matrix.deb_arch }}
+          path: out-${{ matrix.deb_arch }}/*.deb
           if-no-files-found: error
 
       - name: Upload RPM arch artifact
         if: ${{ inputs.rpm_enable == '1' }}
         uses: actions/upload-artifact@v4
         with:
-          name: rpm-amd64
-          path: out-amd64/*.rpm
-          if-no-files-found: error
-
-  build-arm64:
-    name: Build deb arm64
-    runs-on: ubuntu-24.04-arm
-    container:
-      image: swift:6.0-jammy
-    defaults:
-      run:
-        shell: bash
-    env:
-      TARGET_ARCH: arm64
-      FILE_ARCH_TOKEN: aarch64
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Mark workspace as safe for Git
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-
-      - name: Checkout requested commit
-        if: ${{ inputs.server_commit != '' }}
-        run: git checkout "${{ inputs.server_commit }}"
-
-      - name: Install build dependencies
-        run: |
-          set -euo pipefail
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            file \
-            dpkg-dev \
-            rpm \
-            liblz4-dev \
-            libsqlite3-dev \
-            libssl-dev \
-            zlib1g-dev
-
-      - name: Build and package
-        run: |
-          set -euo pipefail
-
-          # Avoid linking sqlite3_snapshot_* on Linux system SQLite variants
-          # that do not expose snapshot symbols.
-          swift build -c release --product wired3 -Xswiftc -DGRDBCUSTOMSQLITE
-          BIN_DIR="$(swift build -c release --show-bin-path)"
-          BIN_PATH="$BIN_DIR/wired3"
-          mapfile -t SWIFT_DEPS < <(ldd "$BIN_PATH" | awk '/=> \// {print $3}' | grep '/swift/' | sort -u)
-          DEB_NAME="${{ inputs.package_name }}_${{ inputs.marketing_version }}+${{ inputs.build_number }}_${TARGET_ARCH}.deb"
-          RPM_ARCH="aarch64"
-          RPM_NAME="${{ inputs.rpm_package_name }}-${{ inputs.rpm_version }}+${{ inputs.build_number }}-${{ inputs.rpm_release }}.${RPM_ARCH}.rpm"
-          STAGE_DIR="$GITHUB_WORKSPACE/.tmp/deb-stage-$TARGET_ARCH"
-          OUT_DIR="$GITHUB_WORKSPACE/out-$TARGET_ARCH"
-          VERIFY_DIR="$GITHUB_WORKSPACE/.tmp/verify-$TARGET_ARCH"
-          VERIFY_CONTROL_DIR="$GITHUB_WORKSPACE/.tmp/verify-control-$TARGET_ARCH"
-          OUT_DEB="$OUT_DIR/$DEB_NAME"
-          OUT_RPM="$OUT_DIR/$RPM_NAME"
-          DEFAULT_SPEC_SOURCE="$GITHUB_WORKSPACE/Sources/WiredSwift/Resources/wired.xml"
-          DEFAULT_BANNER_SOURCE="$GITHUB_WORKSPACE/Sources/wired3/banner.png"
-          DEFAULT_CONFIG_SOURCE="$GITHUB_WORKSPACE/Sources/wired3/config.ini"
-
-          file "$BIN_PATH"
-          file "$BIN_PATH" | grep -q "$FILE_ARCH_TOKEN"
-          ldd "$BIN_PATH" || true
-          if [[ ${#SWIFT_DEPS[@]} -eq 0 ]]; then
-            echo "No Swift runtime dependencies found in ldd output"
-            ldd "$BIN_PATH" || true
-            exit 1
-          fi
-          test -f "$DEFAULT_SPEC_SOURCE"
-          test -f "$DEFAULT_BANNER_SOURCE"
-          test -f "$DEFAULT_CONFIG_SOURCE"
-
-          rm -rf "$STAGE_DIR" "$OUT_DIR" "$VERIFY_DIR" "$VERIFY_CONTROL_DIR"
-          mkdir -p "$STAGE_DIR/DEBIAN" "$STAGE_DIR/usr/local/bin" "$STAGE_DIR/usr/lib/wired3" "$STAGE_DIR/usr/share/wired3" "$OUT_DIR" "$VERIFY_DIR" "$VERIFY_CONTROL_DIR"
-
-          cp "$BIN_PATH" "$STAGE_DIR/usr/lib/wired3/wired3-bin"
-          chmod 0755 "$STAGE_DIR/usr/lib/wired3/wired3-bin"
-          cp "${SWIFT_DEPS[@]}" "$STAGE_DIR/usr/lib/wired3/"
-          cp "$DEFAULT_SPEC_SOURCE" "$STAGE_DIR/usr/share/wired3/wired.xml"
-          cp "$DEFAULT_BANNER_SOURCE" "$STAGE_DIR/usr/share/wired3/banner.png"
-          cp "$DEFAULT_CONFIG_SOURCE" "$STAGE_DIR/usr/share/wired3/config.ini.example"
-
-          cat > "$STAGE_DIR/usr/local/bin/wired3" <<'EOF'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          export LD_LIBRARY_PATH="/usr/lib/wired3:${LD_LIBRARY_PATH:-}"
-          exec /usr/lib/wired3/wired3-bin "$@"
-          EOF
-          chmod 0755 "$STAGE_DIR/usr/local/bin/wired3"
-
-          # "libc6" alone is what release settings used to say: the program needs more than that.
-          DEPENDS="${{ inputs.depends }}"
-          if [[ -z "$DEPENDS" || "$DEPENDS" == "libc6" ]]; then
-            DEPENDS="libc6 (>= 2.35), libgcc-s1, libstdc++6, libsqlite3-0, liblz4-1, libxml2, zlib1g"
-          fi
-          sed \
-            -e "s|__PACKAGE_NAME__|${{ inputs.package_name }}|g" \
-            -e "s|__VERSION__|${{ inputs.marketing_version }}+${{ inputs.build_number }}|g" \
-            -e "s|__ARCH__|$TARGET_ARCH|g" \
-            -e "s|__MAINTAINER__|${{ inputs.maintainer }}|g" \
-            -e "s|__DEPENDS__|$DEPENDS|g" \
-            Scripts/debian/control.template > "$STAGE_DIR/DEBIAN/control"
-
-          cp Scripts/debian/postinst "$STAGE_DIR/DEBIAN/postinst"
-          cp Scripts/debian/prerm "$STAGE_DIR/DEBIAN/prerm"
-          chmod 0755 "$STAGE_DIR/DEBIAN/postinst" "$STAGE_DIR/DEBIAN/prerm"
-
-          if [[ "${{ inputs.service_enable }}" == "1" ]]; then
-            mkdir -p "$STAGE_DIR/lib/systemd/system"
-            cp Scripts/debian/wired3.service "$STAGE_DIR/lib/systemd/system/wired3.service"
-          fi
-
-          dpkg-deb --build --root-owner-group "$STAGE_DIR" "$OUT_DEB"
-          dpkg-deb -x "$OUT_DEB" "$VERIFY_DIR"
-          dpkg-deb -e "$OUT_DEB" "$VERIFY_CONTROL_DIR"
-          file "$VERIFY_DIR/usr/lib/wired3/wired3-bin"
-          file "$VERIFY_DIR/usr/lib/wired3/wired3-bin" | grep -q "$FILE_ARCH_TOKEN"
-          grep -q 'chmod 0660 /etc/wired3/config.ini' "$VERIFY_CONTROL_DIR/postinst"
-          grep -q 'install -m 0660 -o root -g wired3' "$VERIFY_CONTROL_DIR/postinst"
-
-          if [[ "${{ inputs.rpm_enable }}" == "1" ]]; then
-            RPM_ROOT="$GITHUB_WORKSPACE/.tmp/rpm-root-$TARGET_ARCH"
-            RPMBUILD_DIR="$GITHUB_WORKSPACE/.tmp/rpmbuild-$TARGET_ARCH"
-            RPM_SOURCES_DIR="$RPMBUILD_DIR/SOURCES"
-            RPM_SPECS_DIR="$RPMBUILD_DIR/SPECS"
-            RPM_BUILDROOT_DIR="$RPMBUILD_DIR/BUILDROOT"
-            SPEC_PATH="$RPM_SPECS_DIR/${{ inputs.rpm_package_name }}.spec"
-
-            rm -rf "$RPM_ROOT" "$RPMBUILD_DIR"
-            mkdir -p "$RPM_ROOT/usr/local/bin" "$RPM_ROOT/usr/lib/wired3" "$RPM_ROOT/usr/share/wired3" "$RPM_ROOT/usr/lib/systemd/system"
-            mkdir -p "$RPMBUILD_DIR/BUILD" "$RPMBUILD_DIR/RPMS" "$RPMBUILD_DIR/SRPMS" "$RPM_SOURCES_DIR" "$RPM_SPECS_DIR" "$RPM_BUILDROOT_DIR"
-
-            cp "$STAGE_DIR/usr/local/bin/wired3" "$RPM_ROOT/usr/local/bin/wired3"
-            cp -a "$STAGE_DIR/usr/lib/wired3/." "$RPM_ROOT/usr/lib/wired3/"
-            cp "$STAGE_DIR/usr/share/wired3/wired.xml" "$RPM_ROOT/usr/share/wired3/wired.xml"
-            cp "$STAGE_DIR/usr/share/wired3/banner.png" "$RPM_ROOT/usr/share/wired3/banner.png"
-            cp "$STAGE_DIR/usr/share/wired3/config.ini.example" "$RPM_ROOT/usr/share/wired3/config.ini.example"
-            cp "$GITHUB_WORKSPACE/Scripts/debian/wired3.service" "$RPM_ROOT/usr/lib/systemd/system/wired3.service"
-
-            tar -C "$RPM_ROOT" -czf "$RPM_SOURCES_DIR/rootfs.tar.gz" .
-
-            printf '%s\n' \
-              '#!/usr/bin/env bash' \
-              'set -euo pipefail' \
-              'if ! getent group wired3 >/dev/null 2>&1; then' \
-              '  groupadd --system wired3' \
-              'fi' \
-              'if ! id -u wired3 >/dev/null 2>&1; then' \
-              '  useradd --system --gid wired3 --home-dir /var/lib/wired3 --create-home --shell /usr/sbin/nologin --comment "Wired 3 service account" wired3' \
-              'fi' \
-              'install -d -m 0750 -o wired3 -g wired3 /var/lib/wired3' \
-              'install -d -m 0755 /etc/wired3' \
-              'if [[ ! -f /var/lib/wired3/wired.xml ]] || ([[ "${{ inputs.wired_xml_update_if_different }}" == "1" ]] && ! cmp -s /usr/share/wired3/wired.xml /var/lib/wired3/wired.xml); then install -m 0640 -o wired3 -g wired3 /usr/share/wired3/wired.xml /var/lib/wired3/wired.xml; fi' \
-              '[[ -f /var/lib/wired3/banner.png ]] || install -m 0644 -o wired3 -g wired3 /usr/share/wired3/banner.png /var/lib/wired3/banner.png' \
-              '[[ -f /etc/wired3/config.ini ]] || install -m 0660 -o root -g wired3 /usr/share/wired3/config.ini.example /etc/wired3/config.ini' \
-              'chgrp wired3 /etc/wired3/config.ini' \
-              'chmod 0660 /etc/wired3/config.ini' \
-              'if command -v systemctl >/dev/null 2>&1; then' \
-              '  systemctl daemon-reload || true' \
-              '  if [[ -f /run/wired3.service.was-active ]]; then' \
-              '    systemctl start wired3.service || true' \
-              '    rm -f /run/wired3.service.was-active' \
-              '  fi' \
-              'fi' \
-              > "$RPM_SOURCES_DIR/post.sh"
-            chmod 0755 "$RPM_SOURCES_DIR/post.sh"
-
-            printf '%s\n' \
-              '#!/usr/bin/env bash' \
-              'set -euo pipefail' \
-              'if command -v systemctl >/dev/null 2>&1; then' \
-              '  if [[ "${1:-0}" -ge 1 ]]; then' \
-              '    if systemctl is-active --quiet wired3.service; then' \
-              '      install -D -m 0644 /dev/null /run/wired3.service.was-active' \
-              '    else' \
-              '      rm -f /run/wired3.service.was-active' \
-              '    fi' \
-              '    systemctl stop wired3.service >/dev/null 2>&1 || true' \
-              '  else' \
-              '    rm -f /run/wired3.service.was-active' \
-              '    systemctl stop wired3.service >/dev/null 2>&1 || true' \
-              '    systemctl disable wired3.service >/dev/null 2>&1 || true' \
-              '  fi' \
-              'fi' \
-              > "$RPM_SOURCES_DIR/preun.sh"
-            chmod 0755 "$RPM_SOURCES_DIR/preun.sh"
-
-            printf '%s\n' \
-              '#!/usr/bin/env bash' \
-              'set -euo pipefail' \
-              'if command -v systemctl >/dev/null 2>&1; then' \
-              '  systemctl daemon-reload || true' \
-              'fi' \
-              > "$RPM_SOURCES_DIR/postun.sh"
-            chmod 0755 "$RPM_SOURCES_DIR/postun.sh"
-
-            printf '%s\n' \
-              "Name:           ${{ inputs.rpm_package_name }}" \
-              "Version:        ${{ inputs.rpm_version }}+${{ inputs.build_number }}" \
-              "Release:        ${{ inputs.rpm_release }}" \
-              "Summary:        Wired 3 server daemon" \
-              "License:        Proprietary" \
-              "BuildArch:      ${RPM_ARCH}" \
-              "Source0:        rootfs.tar.gz" \
-              "Source1:        post.sh" \
-              "Source2:        preun.sh" \
-              "Source3:        postun.sh" \
-              "" \
-              "%description" \
-              "Wired 3 server packaged for RPM-based distributions." \
-              "" \
-              "%prep" \
-              "%setup -q -c -T" \
-              "tar -xzf %{SOURCE0} -C ." \
-              "" \
-              "%build" \
-              "" \
-              "%install" \
-              "mkdir -p %{buildroot}" \
-              "cp -a . %{buildroot}/" \
-              "" \
-              "%post -p /bin/bash" \
-              "%{SOURCE1}" \
-              "" \
-              "%preun -p /bin/bash" \
-              "%{SOURCE2}" \
-              "" \
-              "%postun -p /bin/bash" \
-              "%{SOURCE3}" \
-              "" \
-              "%files" \
-              "/usr/local/bin/wired3" \
-              "/usr/lib/wired3" \
-              "/usr/share/wired3" \
-              "/usr/lib/systemd/system/wired3.service" \
-              > "$SPEC_PATH"
-
-            rpmbuild -bb "$SPEC_PATH" \
-              --define "_topdir $RPMBUILD_DIR" \
-              --define "dist %{nil}"
-            cp "$RPMBUILD_DIR/RPMS/$RPM_ARCH/"*.rpm "$OUT_RPM"
-            file "$OUT_RPM" | grep -q "aarch64"
-          fi
-
-      - name: Upload arch artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: deb-arm64
-          path: out-arm64/*.deb
-          if-no-files-found: error
-
-      - name: Upload RPM arch artifact
-        if: ${{ inputs.rpm_enable == '1' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: rpm-arm64
-          path: out-arm64/*.rpm
+          name: rpm-${{ matrix.deb_arch }}
+          path: out-${{ matrix.deb_arch }}/*.rpm
           if-no-files-found: error
 
   assemble-artifacts:
     name: Assemble deb artifacts
     runs-on: ubuntu-latest
-    needs:
-      - build-amd64
-      - build-arm64
+    needs: build
     steps:
       - name: Download amd64 artifact
         uses: actions/download-artifact@v4

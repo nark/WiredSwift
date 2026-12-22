@@ -524,7 +524,8 @@ swift build -v
 - `Sources/WiredSwift`: library implementation
 - `Sources/wired3`: server daemon
 - `Sources/WiredServerApp`: Wired Server, the macOS application
-- `Scripts/debian`: Debian packaging assets (`control`, maintainer scripts, systemd unit)
+- `Scripts/package-linux.sh`: Debian and RPM packages, from a release build
+- `Scripts/debian`: maintainer scripts and systemd unit, for both kinds of package
 - `Scripts/build-wired-server-app.sh`: macOS app packaging script
 - `.github/workflows/build-linux-deb-packages.yml`: CI workflow for the Linux packages (amd64/arm64)
 
