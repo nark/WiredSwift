@@ -63,7 +63,7 @@ open class ECDH {
     ///
     /// Use this when you need to represent the peer without a local private key.
     ///
-    /// - Parameter data: Raw uncompressed P-521 public key bytes (133 bytes).
+    /// - Parameter data: Raw P-521 public key: X then Y, 132 bytes, without the leading byte of the X9.63 form.
     public init(withPublicKey data: Data) {
         do {
             self.publicKey  = try P521.KeyAgreement.PublicKey(rawRepresentation: data)
@@ -73,9 +73,9 @@ open class ECDH {
         }
     }
 
-    /// Returns the raw uncompressed representation of the local public key.
+    /// Returns the raw representation of the local public key, the one sent on the wire: X then Y.
     ///
-    /// - Returns: 133-byte P-521 public key, or `nil` if no key has been generated.
+    /// - Returns: 132-byte P-521 public key (133 in the X9.63 form, which is not used), or `nil` if no key has been generated.
     public func publicKeyData() -> Data? {
         self.publicKey?.rawRepresentation
     }
@@ -96,7 +96,7 @@ open class ECDH {
     /// The resulting shared secret is stored internally and also returned as a
     /// hex string for use as the HKDF salt in subsequent key derivation.
     ///
-    /// - Parameter data: Raw uncompressed P-521 public key bytes from the peer (133 bytes).
+    /// - Parameter data: The peer's raw P-521 public key (132 bytes).
     /// - Returns: Hex-encoded shared secret, or `nil` if the operation fails.
     public func computeSecret(withPublicKey data: Data) -> String? {
         guard let privateKey else {
