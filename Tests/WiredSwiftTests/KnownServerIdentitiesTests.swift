@@ -122,7 +122,8 @@ final class KnownServerIdentitiesTests: XCTestCase {
         let store = KnownServerIdentities(fileURL: blocked.appendingPathComponent("known.json"))
 
         func failed(_ outcome: KnownServerIdentities.Outcome) -> Bool {
-            outcome.isAccepted && outcome.events.contains { if case .notSaved = $0 { return true } else { return false } }
+            guard outcome.isAccepted, outcome.events.count == 1, case .notSaved = outcome.events[0] else { return false }
+            return true
         }
         XCTAssertTrue(failed(decide(store, "aa", "pq")))
         XCTAssertTrue(failed(decide(store, "aa", "pq")))

@@ -26,8 +26,8 @@ public final class KnownServerIdentities {
         case refused(Kind, shown: String, recorded: String)
         /// The file of identities cannot be read: nothing can be compared, so the server is refused.
         case unreadable
-        /// The server is accepted, but what was learnt about it could not be written: it is only
-        /// remembered until the program stops. Writing is tried again at the next connection.
+        /// Instead of `recorded` or `updated`: the server is accepted, but what was learnt about it
+        /// could not be written, and is only remembered until the program stops. Writing is tried again at the next connection.
         case notSaved(reason: String)
     }
 
@@ -110,7 +110,11 @@ public final class KnownServerIdentities {
                 known[Self.key(host: host, port: port, kind: kind)] = fingerprint
                 needsSaving = true
             }
-            if needsSaving, let failure = save() { events.append(.notSaved(reason: failure)) }
+            if needsSaving, let failure = save() {
+                // Nothing is announced as recorded when it is not.
+                events.removeAll { $0 != .withoutIdentity }
+                events.append(.notSaved(reason: failure))
+            }
         }
         return Outcome(isAccepted: true, events: events)
     }
