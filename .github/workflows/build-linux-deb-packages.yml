@@ -38,7 +38,7 @@ on:
       depends:
         description: Debian depends field
         required: true
-        default: libc6
+        default: "libc6 (>= 2.35), libgcc-s1, libstdc++6, libsqlite3-0, liblz4-1, libxml2, zlib1g"
       service_enable:
         description: Install systemd unit (1/0)
         required: true
@@ -151,12 +151,17 @@ jobs:
           EOF
           chmod 0755 "$STAGE_DIR/usr/local/bin/wired3"
 
+          # "libc6" alone is what release settings used to say: the program needs more than that.
+          DEPENDS="${{ inputs.depends }}"
+          if [[ -z "$DEPENDS" || "$DEPENDS" == "libc6" ]]; then
+            DEPENDS="libc6 (>= 2.35), libgcc-s1, libstdc++6, libsqlite3-0, liblz4-1, libxml2, zlib1g"
+          fi
           sed \
             -e "s|__PACKAGE_NAME__|${{ inputs.package_name }}|g" \
             -e "s|__VERSION__|${{ inputs.marketing_version }}+${{ inputs.build_number }}|g" \
             -e "s|__ARCH__|$TARGET_ARCH|g" \
             -e "s|__MAINTAINER__|${{ inputs.maintainer }}|g" \
-            -e "s|__DEPENDS__|${{ inputs.depends }}|g" \
+            -e "s|__DEPENDS__|$DEPENDS|g" \
             Scripts/debian/control.template > "$STAGE_DIR/DEBIAN/control"
 
           cp Scripts/debian/postinst "$STAGE_DIR/DEBIAN/postinst"
@@ -411,12 +416,17 @@ jobs:
           EOF
           chmod 0755 "$STAGE_DIR/usr/local/bin/wired3"
 
+          # "libc6" alone is what release settings used to say: the program needs more than that.
+          DEPENDS="${{ inputs.depends }}"
+          if [[ -z "$DEPENDS" || "$DEPENDS" == "libc6" ]]; then
+            DEPENDS="libc6 (>= 2.35), libgcc-s1, libstdc++6, libsqlite3-0, liblz4-1, libxml2, zlib1g"
+          fi
           sed \
             -e "s|__PACKAGE_NAME__|${{ inputs.package_name }}|g" \
             -e "s|__VERSION__|${{ inputs.marketing_version }}+${{ inputs.build_number }}|g" \
             -e "s|__ARCH__|$TARGET_ARCH|g" \
             -e "s|__MAINTAINER__|${{ inputs.maintainer }}|g" \
-            -e "s|__DEPENDS__|${{ inputs.depends }}|g" \
+            -e "s|__DEPENDS__|$DEPENDS|g" \
             Scripts/debian/control.template > "$STAGE_DIR/DEBIAN/control"
 
           cp Scripts/debian/postinst "$STAGE_DIR/DEBIAN/postinst"
