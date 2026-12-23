@@ -25,6 +25,20 @@ final class KnownServerIdentitiesTests: XCTestCase {
 
     private let silent = KnownServerIdentities.Outcome(isAccepted: true, events: [])
 
+    func testForgettingAServerRecordsTheNextIdentityAndLeavesTheOthers() throws {
+        let store = KnownServerIdentities(fileURL: file)
+        _ = decide(store, "aa11", "bb22")
+        _ = decide(store, "cc33", host: "other.example.org")
+        XCTAssertTrue(store.forget(host: "EXAMPLE.org", port: 4871))
+        XCTAssertEqual(try content(), ["other.example.org:4871": "cc33"])
+        XCTAssertTrue(decide(store, "dd44").isAccepted)
+
+        try Data("not json".utf8).write(to: file)
+        let unreadable = KnownServerIdentities(fileURL: file)
+        XCTAssertFalse(unreadable.forget(host: "example.org", port: 4871))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "not json")
+    }
+
     func testFirstIdentityIsRecordedAndAnyOtherRefused() throws {
         let store = KnownServerIdentities(fileURL: file)
         XCTAssertEqual(decide(store, "", host: "old.example.org"), .init(isAccepted: true, events: [.withoutIdentity]))

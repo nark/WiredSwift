@@ -119,6 +119,21 @@ public final class KnownServerIdentities {
         return Outcome(isAccepted: true, events: events)
     }
 
+    /// Forgets both identities of a server, on the user's explicit request only: the next
+    /// connection records whatever the server shows.
+    ///
+    /// - Returns: `false` when the file could not be written, or cannot be understood.
+    @discardableResult
+    public func forget(host: String, port: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !isUnreadable else { return false }
+        for kind in [Kind.classical, .postQuantum] {
+            if known.removeValue(forKey: Self.key(host: host, port: port, kind: kind)) != nil { needsSaving = true }
+        }
+        return !needsSaving || save() == nil
+    }
+
     /// The two handlers of a connection, `serverTrustHandler` and `postQuantumTrustHandler`.
     /// Both must be set.
     ///
