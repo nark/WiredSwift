@@ -278,7 +278,8 @@ final class HybridKeyExchangeTests: XCTestCase {
         XCTAssertEqual(first.fingerprint, second.fingerprint)
 
         let attributes = try FileManager.default.attributesOfItem(atPath: first.postQuantumKeyFilePath)
-        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        try assertOnlyTheUserMayOpen(first.postQuantumKeyFilePath)
+        try assertOnlyTheUserMayOpen(first.keyFilePath)
         XCTAssertEqual((attributes[.size] as? NSNumber)?.intValue, 32)
     }
 

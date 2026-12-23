@@ -41,8 +41,7 @@ final class KnownServerIdentitiesTests: XCTestCase {
         XCTAssertEqual(decide(restarted, ""),
                        .init(isAccepted: false, events: [.refused(.classical, shown: "", recorded: "aa11")]))
         XCTAssertTrue(decide(restarted, "bb22", port: 4872).isAccepted)
-        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
-        XCTAssertEqual(mode, 0o600)
+        try assertOnlyTheUserMayOpen(file.path)
     }
 
     /// The post-quantum identity of a server is expected once it has been seen: a server known by

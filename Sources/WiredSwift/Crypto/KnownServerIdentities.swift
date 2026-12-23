@@ -209,16 +209,13 @@ public final class KnownServerIdentities {
         do {
             let folder = fileURL.deletingLastPathComponent()
             if !FileManager.default.fileExists(atPath: folder.path) {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
-                                                        attributes: [.posixPermissions: 0o700])
+                try PrivateFile.createDirectory(atPath: folder.path)
             }
-            try encoder.encode(known).write(to: fileURL, options: .atomic)
+            try PrivateFile.replace(encoder.encode(known), atPath: fileURL.path)
         } catch {
             return error.localizedDescription
         }
         needsSaving = false
-        // The file holds no secret: on a volume without permissions it is still good.
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
         return nil
     }
 }
