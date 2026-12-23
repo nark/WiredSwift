@@ -32,7 +32,6 @@ final class ConnectTimeoutTests: XCTestCase {
         #endif
     }
 
-    #if !os(Windows) // `fcntl` counts descriptors, and sockets are not among them there.
     /// Each refused connection used to leave its descriptor open: a bot retrying through server
     /// restarts lost four of them at every restart.
     func testAFailedConnectionReleasesItsDescriptor() throws {
@@ -41,15 +40,25 @@ final class ConnectTimeoutTests: XCTestCase {
         listener.close()
         let spec = try XCTUnwrap(P7Spec(withUrl: TestResources.specURL))
 
+        #if os(Windows)
+        // The C library does not count sockets there: asks the system about every handle, numbered by
+        // fours. Fewer attempts, since each refusal takes two seconds.
+        func openDescriptors() -> Int { stride(from: 4, to: 65536, by: 4).filter { (try? Socket(with: $0).port()) != nil }.count }
+        let attempts = 10
+        #else
         func openDescriptors() -> Int { (0..<1024).filter { fcntl(Int32($0), F_GETFD) != -1 }.count }
+        let attempts = 40
+        #endif
         let before = openDescriptors()
-        for _ in 0..<40 {
+        let open = try Socket.tcpListening(port: 0, address: "127.0.0.1")
+        XCTAssertGreaterThan(openDescriptors(), before, "the count must see an open socket")
+        open.close()
+        for _ in 0..<attempts {
             let socket = P7Socket(hostname: "127.0.0.1", port: port, spec: spec)
             XCTAssertThrowsError(try socket.connect())
         }
         XCTAssertLessThan(openDescriptors() - before, 5)
     }
-    #endif
 
     /// The client waited for ever for a server that accepts the connection and then says nothing.
     func testConnectGivesUpOnAServerThatStopsAnswering() throws {

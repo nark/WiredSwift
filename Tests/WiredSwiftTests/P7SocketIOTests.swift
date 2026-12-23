@@ -315,22 +315,21 @@ final class P7SocketIOTests: XCTestCase {
         listener.close()
     }
 
-    #if !os(Windows) // `fcntl` does not know sockets there.
     /// The system reuses the number of a closed descriptor at once: what a thread is writing to a
     /// connection closed by another one could end up in the file opened next.
     func testDescriptorStaysOpenUntilItsLastUserIsDone() throws {
         let server = try makeConnectedPair().server
         let descriptor = try XCTUnwrap(server.getNativeSocket()).fileDescriptor
+        func isOpen() -> Bool { (try? Socket(with: descriptor).port()) != nil }
 
         _ = server.withOpenSocket { _ in
             server.disconnect()
             XCTAssertFalse(server.connected)
-            XCTAssertNotEqual(fcntl(descriptor, F_GETFD), -1)
+            XCTAssertTrue(isOpen())
         }
-        XCTAssertEqual(fcntl(descriptor, F_GETFD), -1)
+        XCTAssertFalse(isOpen())
         XCTAssertFalse(server.write(P7Message(withName: "wired.send_ping", spec: spec)))
     }
-    #endif
 
     private func makeConnectedPair() throws -> (client: P7Socket, server: P7Socket, listener: Socket) {
         let listener = try Socket.tcpListening(port: 0, address: "127.0.0.1")
