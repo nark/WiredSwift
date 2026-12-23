@@ -431,7 +431,7 @@ open class Connection: NSObject {
     /// - Returns: `true` on a successful socket write; `false` when not connected or the write fails.
     @discardableResult
     public func send(message: P7Message) -> Bool {
-        if self.socket.connected {
+        if self.isConnected() {
             message.addParameter(field: "wired.transaction", value: nextTransaction())
 
             let r = self.socket.write(message)

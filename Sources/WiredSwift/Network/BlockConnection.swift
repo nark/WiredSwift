@@ -30,7 +30,7 @@ open class BlockConnection: Connection {
     public func send(message: P7Message, completionBlock: @escaping (P7Message?) -> Void) {
         self.transactionCounter += 1
 
-        if self.socket.connected {
+        if self.isConnected() {
             message.addParameter(field: "wired.transaction", value: self.transactionCounter)
 
             if !self.socket.write(message) {
@@ -55,7 +55,7 @@ open class BlockConnection: Connection {
     public func send(message: P7Message, progressBlock: @escaping (P7Message) -> Void, completionBlock: @escaping (P7Message?) -> Void) {
         self.transactionCounter += 1
 
-        if self.socket.connected {
+        if self.isConnected() {
             message.addParameter(field: "wired.transaction", value: self.transactionCounter)
 
             if !self.socket.write(message) {

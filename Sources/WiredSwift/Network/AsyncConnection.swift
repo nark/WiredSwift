@@ -59,7 +59,8 @@ open class AsyncConnection: Connection {
         _ message: P7Message
     ) throws -> AsyncThrowingStream<P7Message, Error> {
 
-        guard socket.connected else {
+        // Before `connect` there is no socket at all.
+        guard isConnected() else {
             throw AsyncConnectionError.notConnected
         }
 
