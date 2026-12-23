@@ -2,6 +2,9 @@ name: Windows
 
 # The library alone: the server and its application are not part of the package on Windows.
 on:
+  # A manual start needs this file on the main branch: until then, each push to the branch runs it.
+  push:
+    branches: [feat/windows]
   pull_request:
   workflow_dispatch:
 
