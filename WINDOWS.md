@@ -1,8 +1,9 @@
 # WiredSwift on Windows
 
-**State: written, never built on Windows.** No Windows machine has compiled or run this code yet.
-The workflow `.github/workflows/windows.yml` is there to do it. What was checked, and how, is
-[below](#what-was-checked).
+**State: the library builds and its tests pass on Windows, x86_64 and arm64**, on the machines of
+GitHub (Swift 6.2.4, Windows Server 2022 and Windows 11). The workflow `.github/workflows/windows.yml`
+does it again for each pull request. No application uses it there yet: see
+[what is not covered](#what-is-not-covered).
 
 ## What the package contains there
 
@@ -69,13 +70,30 @@ an ordinary file on Windows. A client must pass each name through `LocalFileName
 - A refused connection to this same machine takes about two seconds: Windows tries again by itself.
 - LZFSE is not available. A session with a program that prefers it uses another compression.
 
-## What was checked
+## What the first builds taught
 
-- `Scripts/check-windows-shim.sh` compiles the C code with MinGW-w64 and runs its test under Wine.
+- `<unistd.h>` was asked for by the vendored zlib: one line of it is changed, see `Vendor/Zlib/README.md`.
+- The compiler (6.2.4, with assertions, the default of the installer) stops when a type of one module
+  gets `Collection` from an extension of another that only has a plain getter for `subscript`. The
+  extension must provide `_read`, as `OptionSet+Collection.swift` does.
+- Visual C++ 14.52 refuses the clang of Swift 6.2. Either install an older one (14.44 works), or add
+  `-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH` to `swift build` and `swift test`.
+
+## Checking without Windows
+
+- `Scripts/check-windows-shim.sh` compiles the C code with MinGW-w64 and runs its test under Wine. The
+  workflow runs the same test on Windows, for x86_64.
 - `Scripts/simulate-windows.sh` compiles the Swift branches for Windows on Linux, over a stand-in of
   `CWiredWindows`, and runs the tests of the library.
 
-Neither is Windows: not the same compiler, headers, C library, Foundation, nor file system.
+Neither replaces the workflow.
+
+## What is not covered
+
+- A real session with a Wired server or client of another system: the tests connect Windows to itself.
+- An ordinary user account: the machines of GitHub run as an administrator.
+- Windows 10, network folders, FAT and exFAT volumes, paths longer than 260 characters from Swift.
+- Transfers of files by an application, sleep and loss of network, several days of running.
 
 ## Porting the server
 

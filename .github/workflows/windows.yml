@@ -87,3 +87,7 @@ jobs:
 
       - name: Test
         run: swift test ${{ matrix.flags }}
+
+      # What an application ships: other code comes out of the optimizer.
+      - name: Build for Release
+        run: swift build -c release ${{ matrix.flags }}
