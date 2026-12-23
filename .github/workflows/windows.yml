@@ -1,0 +1,80 @@
+name: Windows
+
+# The library alone: the server and its application are not part of the package on Windows.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build and Test (Windows ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: windows-2022
+            platform: windows10
+          - arch: arm64
+            runner: windows-11-arm
+            platform: windows10-arm64
+    env:
+      SWIFT_VERSION: 6.2.4
+
+    steps:
+      # The sources of BoringSSL have long paths.
+      - name: Allow long paths
+        run: git config --global core.longpaths true
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Quick, and does not depend on Swift: tells a mistake in the C code from one elsewhere.
+      - name: Test the C layer
+        if: matrix.arch == 'x86_64'
+        shell: bash
+        env:
+          WINDOWS_CC: gcc
+        run: Scripts/check-windows-shim.sh
+
+      - name: Install Swift
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $release = "swift-$env:SWIFT_VERSION-RELEASE"
+          $url = "https://download.swift.org/swift-$env:SWIFT_VERSION-release/${{ matrix.platform }}/$release/$release-${{ matrix.platform }}.exe"
+          $installer = Join-Path $env:RUNNER_TEMP 'swift.exe'
+          Invoke-WebRequest -Uri $url -OutFile $installer
+          $signature = Get-AuthenticodeSignature $installer
+          if ($signature.Status -ne 'Valid') { throw "The installer is not signed: $($signature.Status)" }
+          Write-Host "Signed by $($signature.SignerCertificate.Subject)"
+          $process = Start-Process -FilePath $installer -ArgumentList '/quiet', '/norestart' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "The installer failed: $($process.ExitCode)" }
+          # The installer changes the environment of the next sessions, not of this one.
+          foreach ($scope in 'Machine', 'User') {
+            [Environment]::GetEnvironmentVariable('Path', $scope) -split ';' | Where-Object { $_ -match 'Swift' } |
+              Add-Content $env:GITHUB_PATH
+            $sdk = [Environment]::GetEnvironmentVariable('SDKROOT', $scope)
+            if ($sdk) { "SDKROOT=$sdk" | Add-Content $env:GITHUB_ENV }
+          }
+
+      - name: Swift Version
+        run: swift --version
+
+      - name: Resolve Dependencies
+        run: swift package resolve
+
+      - name: Build
+        run: swift build -v
+
+      - name: Test
+        run: swift test
