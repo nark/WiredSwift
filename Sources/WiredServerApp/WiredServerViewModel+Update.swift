@@ -84,9 +84,14 @@ extension WiredServerViewModel {
             var quietChecks = 0
             while waitsForIdleToUpdate {
                 let probe = self.probe
-                let connections = await Task.detached { probe.snapshot().connections }.value
-                dashboardConnectedUsers = connections
-                quietChecks = connections == 0 ? quietChecks + 1 : 0
+                let snapshot = await Task.detached { probe.snapshot() }.value
+                // Stopped meanwhile by the administrator: nothing starts it again for him.
+                guard !snapshot.pids.isEmpty else {
+                    waitsForIdleToUpdate = false
+                    return
+                }
+                dashboardConnectedUsers = snapshot.connections
+                quietChecks = snapshot.connections == 0 ? quietChecks + 1 : 0
                 // Twice in a row: between two transfers a client may have no connection open.
                 if quietChecks >= 2, waitsForIdleToUpdate {
                     waitsForIdleToUpdate = false
