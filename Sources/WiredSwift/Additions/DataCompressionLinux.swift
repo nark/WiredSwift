@@ -1,8 +1,32 @@
-#if os(Linux)
+// Compression for the platforms without Apple's framework.
+#if os(Linux) || os(Windows)
 import Foundation
+#if os(Windows)
+import CWiredZlib
+
+// The vendored zlib (see Vendor/Zlib) has its own prefix on every name.
+private typealias ZStream = cnioextras_z_stream
+private let Z_OK = CNIOEXTRAS_Z_OK
+private let Z_STREAM_END = CNIOEXTRAS_Z_STREAM_END
+private let Z_NO_FLUSH = CNIOEXTRAS_Z_NO_FLUSH
+private let Z_FINISH = CNIOEXTRAS_Z_FINISH
+private let Z_DEFAULT_COMPRESSION = CNIOEXTRAS_Z_DEFAULT_COMPRESSION
+private let Z_DEFLATED = CNIOEXTRAS_Z_DEFLATED
+private let Z_DEFAULT_STRATEGY = CNIOEXTRAS_Z_DEFAULT_STRATEGY
+private let ZLIB_VERSION = CNIOEXTRAS_ZLIB_VERSION
+private let deflateInit2_ = cnioextras_z_deflateInit2_
+private let deflate = cnioextras_z_deflate
+private let deflateEnd = cnioextras_z_deflateEnd
+private let inflateInit2_ = cnioextras_z_inflateInit2_
+private let inflate = cnioextras_z_inflate
+private let inflateEnd = cnioextras_z_inflateEnd
+#else
 import Glibc
 import CZlib
 import CLZ4
+
+private typealias ZStream = z_stream
+#endif
 
 public enum LinuxCompressionSupport {
     public static var isLZFSEAvailable: Bool {
@@ -55,7 +79,7 @@ public extension Data {
     }
 }
 
-/// Entry point of `BoundedDecompression` on Linux.
+/// Entry point of `BoundedDecompression` on Linux and Windows.
 enum LinuxBoundedDecompression {
     static func decompress(_ data: Data, algorithm: BoundedDecompression.Algorithm, limit: Int) -> Data? {
         switch algorithm {
@@ -80,7 +104,7 @@ private enum LinuxCompressionCodec {
     }
 
     private static func processZlib(input: Data, compress: Bool, limit: Int = .max) -> Data? {
-        var stream = z_stream()
+        var stream = ZStream()
 
         let initStatus: Int32 = compress
             ? deflateInit2_(&stream,
@@ -90,11 +114,11 @@ private enum LinuxCompressionCodec {
                             MAX_MEM_LEVEL,
                             Z_DEFAULT_STRATEGY,
                             ZLIB_VERSION,
-                            Int32(MemoryLayout<z_stream>.size))
+                            Int32(MemoryLayout<ZStream>.size))
             : inflateInit2_(&stream,
                             -MAX_WBITS,
                             ZLIB_VERSION,
-                            Int32(MemoryLayout<z_stream>.size))
+                            Int32(MemoryLayout<ZStream>.size))
 
         guard initStatus == Z_OK else {
             return nil
@@ -117,12 +141,12 @@ private enum LinuxCompressionCodec {
             }
 
             stream.next_in = UnsafeMutablePointer(mutating: baseAddress)
-            stream.avail_in = uInt(input.count)
+            stream.avail_in = UInt32(input.count)
 
             while true {
                 let status: Int32 = buffer.withUnsafeMutableBufferPointer { outBuffer in
                     stream.next_out = outBuffer.baseAddress
-                    stream.avail_out = uInt(chunkSize)
+                    stream.avail_out = UInt32(chunkSize)
 
                     if compress {
                         return deflate(&stream, Z_FINISH)
@@ -169,6 +193,11 @@ private enum LinuxCompressionCodec {
         return framed
     }
 
+    #if os(Windows)
+    static func lz4Decompress(_ input: Data, limit: Int = .max) -> Data? {
+        LZ4Decoder.decompressFrame(input, limit: limit)
+    }
+    #else
     static func lz4Decompress(_ input: Data, limit: Int = .max) -> Data? {
         if input.isEmpty {
             return Data()
@@ -255,6 +284,7 @@ private enum LinuxCompressionCodec {
         let payload = input.subdata(in: payloadStart..<payloadEnd)
         return (payload, expectedSize, variant)
     }
+    #endif
 
     static func lzfseCompress(_ input: Data) -> Data? {
         guard let encode = LinuxLZFSE.shared.encode else {
@@ -337,6 +367,12 @@ private struct LinuxLZFSE {
 
     static let shared = LinuxLZFSE()
 
+    #if os(Windows)
+    // Never offered to the peer: see `P7Socket.normalizedCompression`.
+    let encode: EncodeFn? = nil
+    let decode: DecodeFn? = nil
+    var isAvailable: Bool { false }
+    #else
     let handle: UnsafeMutableRawPointer?
     let encode: EncodeFn?
     let decode: DecodeFn?
@@ -377,5 +413,6 @@ private struct LinuxLZFSE {
         self.encode = unsafeBitCast(encodeSymbol, to: EncodeFn.self)
         self.decode = unsafeBitCast(decodeSymbol, to: DecodeFn.self)
     }
+    #endif
 }
 #endif
