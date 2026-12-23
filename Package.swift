@@ -80,6 +80,7 @@ targets.append(
 targets.append(
     .target(
         name: "CWiredWindows",
+        cSettings: [.define("_CRT_SECURE_NO_WARNINGS")],
         linkerSettings: [.linkedLibrary("ws2_32"), .linkedLibrary("bcrypt"), .linkedLibrary("advapi32")]
     )
 )

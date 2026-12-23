@@ -27,9 +27,12 @@ jobs:
           - arch: x86_64
             runner: windows-2022
             platform: windows10
+            flags: ''
           - arch: arm64
             runner: windows-11-arm
             platform: windows10-arm64
+            # This runner has a newer Visual C++, whose headers do not expect the clang of Swift 6.2.
+            flags: -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
     env:
       SWIFT_VERSION: 6.2.4
 
@@ -70,14 +73,17 @@ jobs:
             if ($sdk) { "SDKROOT=$sdk" | Add-Content $env:GITHUB_ENV }
           }
 
-      - name: Swift Version
-        run: swift --version
+      - name: Versions
+        run: |
+          swift --version
+          Get-ChildItem 'C:\Program Files*\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*' -Name
+          Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Include' -Name
 
       - name: Resolve Dependencies
         run: swift package resolve
 
       - name: Build
-        run: swift build --build-tests
+        run: swift build --build-tests ${{ matrix.flags }}
 
       - name: Test
-        run: swift test
+        run: swift test ${{ matrix.flags }}
