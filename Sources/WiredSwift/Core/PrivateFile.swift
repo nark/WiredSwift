@@ -9,15 +9,15 @@ import CWiredWindows
 /// - Windows: an access list that names the current user alone and inherits nothing from the
 ///   folder. Setting `posixPermissions` there succeeds without protecting anything, so it must not
 ///   be used. On a volume that keeps no access lists (FAT, exFAT), writing fails.
-enum PrivateFile {
-    struct Failure: LocalizedError, Equatable {
-        let code: Int32
-        let reason: String
-        var errorDescription: String? { "\(reason) (\(code))" }
+public enum PrivateFile {
+    public struct Failure: LocalizedError, Equatable {
+        public let code: Int32
+        public let reason: String
+        public var errorDescription: String? { "\(reason) (\(code))" }
     }
 
     /// Writes a new file, whole or not at all. An existing file is never touched: the call fails.
-    static func create(_ data: Data, atPath path: String) throws {
+    public static func create(_ data: Data, atPath path: String) throws {
         #if os(Windows)
         try write(data, atPath: path, replacing: false)
         #else
@@ -41,7 +41,7 @@ enum PrivateFile {
     /// Writes a file that holds no secret but that others should not change, over the previous one.
     ///
     /// On POSIX, a volume without permissions is accepted.
-    static func replace(_ data: Data, atPath path: String) throws {
+    public static func replace(_ data: Data, atPath path: String) throws {
         #if os(Windows)
         try write(data, atPath: path, replacing: true)
         #else
@@ -51,7 +51,7 @@ enum PrivateFile {
     }
 
     /// Creates a folder that only the current user may open, and those above it that are missing.
-    static func createDirectory(atPath path: String) throws {
+    public static func createDirectory(atPath path: String) throws {
         #if os(Windows)
         let parent = (path as NSString).deletingLastPathComponent
         if !parent.isEmpty, !FileManager.default.fileExists(atPath: parent) {
@@ -66,7 +66,7 @@ enum PrivateFile {
 
     #if os(Windows)
     /// Whether nobody else may open a file or a folder.
-    static func isPrivate(atPath path: String) throws -> Bool {
+    public static func isPrivate(atPath path: String) throws -> Bool {
         var isPrivate: Int32 = 0
         try check(systemPath(path).withCString(encodedAs: UTF16.self) { wired_win_is_private($0, &isPrivate) })
         return isPrivate != 0
