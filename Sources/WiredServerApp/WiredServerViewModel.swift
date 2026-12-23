@@ -84,7 +84,16 @@ final class WiredServerViewModel: ObservableObject {
     @Published var showUninstallConfirmation: Bool = false
     @Published var lastErrorMessage: String = ""
 
-    @Published var showRestartAfterUpdateAlert: Bool = false
+    /// This application holds a newer server program than the installed one. It is put in place
+    /// when the administrator restarts or starts the server, never before.
+    @Published var serverUpdateIsReady: Bool = false
+    @Published var showServerUpdateAlert: Bool = false
+    /// The administrator chose to restart the server once nobody is connected.
+    @Published var waitsForIdleToUpdate: Bool = false
+    /// The server is being stopped, replaced and started again.
+    @Published var isReplacingServer: Bool = false
+    var didAnnounceServerUpdate = false
+    var whenServerIsReplaced: [() -> Void] = []
     @Published var showInitialPasswordAlert: Bool = false
     @Published var initialAdminPassword: String = ""
 
@@ -93,15 +102,15 @@ final class WiredServerViewModel: ObservableObject {
     @Published var migrationOutput: String = ""
     @Published var migrationOverwrite: Bool = false
 
-    private let fileManager = FileManager.default
+    let fileManager = FileManager.default
     private var pollTimer: Timer?
-    private var process: Process?
+    var process: Process?
     private var isPolling = false
     private var logLineBuffer: [String] = []
     /// Last lines written by the server this application started, to explain an exit.
-    private var serverOutputTail: [String] = []
+    var serverOutputTail: [String] = []
 
-    private let userDefaults = UserDefaults.standard
+    let userDefaults = UserDefaults.standard
     private let launchAtAppStartKey = "wiredswift.server.launchAtAppStart"
     private let launchAgentLabel = "fr.read-write.wired3.server"
     private let embeddedBinarySHAKey = "Wired3EmbeddedSHA256"
@@ -216,12 +225,7 @@ final class WiredServerViewModel: ObservableObject {
 
     func refreshAll() {
         bootstrapRuntimeIfNeeded()
-        var binaryWasUpdated = false
-        do {
-            binaryWasUpdated = try synchronizeInstalledBinaryIfNeeded(allowInstallIfMissing: false)
-        } catch {
-            publishError("\(L("error.install_failed")): \(error.localizedDescription)")
-        }
+        refreshServerUpdateState()
         refreshInstallStatus()
         refreshInstalledVersion()
         launchAtLogin = isLaunchAtLoginEnabled()
@@ -230,9 +234,7 @@ final class WiredServerViewModel: ObservableObject {
         refreshAdminStatus()
         refreshLogText()
         refreshDashboard(force: true)
-        if binaryWasUpdated {
-            showRestartAfterUpdateAlert = true
-        }
+        announceServerUpdateOrFinishInterruptedOne()
     }
 
     func chooseWorkingDirectory() {
@@ -454,63 +456,74 @@ final class WiredServerViewModel: ObservableObject {
         }
     }
 
+    /// Starts the server. A newer program held by this application is put in place first, and
+    /// the previous one comes back if the new one does not run.
     func startServer() async {
         refreshRunningStatus()
-        guard !isRunning else { return }
+        guard !isRunning, !isReplacingServer else { return }
+
+        bootstrapRuntimeIfNeeded()
+        refreshServerUpdateState()
+        if serverUpdateIsReady {
+            await replaceServerProgramAndStart(asLaunchAgent: false)
+            return
+        }
 
         do {
-            bootstrapRuntimeIfNeeded()
-            _ = try synchronizeInstalledBinaryIfNeeded()
-            try repairPartiallyInitializedDatabaseIfNeeded()
-            if !fileManager.isExecutableFile(atPath: installedBinaryPath) {
-                try await installServerIfNeeded()
-                refreshInstallStatus()
-                refreshInstalledVersion()
-            }
-
-            let executable = fileManager.isExecutableFile(atPath: installedBinaryPath) ? installedBinaryPath : binaryPath
-            guard fileManager.isExecutableFile(atPath: executable) else {
-                throw WiredServerError.missingBinary
-            }
-
-            let task = Process()
-            task.executableURL = URL(fileURLWithPath: executable)
-            task.currentDirectoryURL = URL(fileURLWithPath: workingDirectory, isDirectory: true)
-            task.arguments = [
-                "--working-directory", workingDirectory,
-                "--db", databasePath,
-                "--config", configPath,
-                "--root", (filesDirectory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? runtimeFilesPath : filesDirectory)
-            ]
-
-            let pipe = Pipe()
-            task.standardOutput = pipe
-            task.standardError = pipe
-
-            pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-                let data = handle.availableData
-                guard !data.isEmpty, let line = String(data: data, encoding: .utf8) else { return }
-                Task { @MainActor [weak self] in
-                    self?.rememberServerOutput(line)
-                    self?.appendLog(line)
-                }
-            }
-
-            serverOutputTail = []
-            // Set before the launch: a server that exits at once must find its handler.
-            task.terminationHandler = { [weak self] finished in
-                Task { @MainActor [weak self] in
-                    await self?.serverProcessDidExit(finished)
-                }
-            }
-
-            try task.run()
-            process = task
-            isRunning = true
+            try await launchServerProcess()
             statusMessage = L("status.server_started")
         } catch {
             publishError("\(L("error.start_failed")): \(error.localizedDescription)")
         }
+    }
+
+    func launchServerProcess() async throws {
+        try repairPartiallyInitializedDatabaseIfNeeded()
+        if !fileManager.isExecutableFile(atPath: installedBinaryPath) {
+            try await installServerIfNeeded()
+            refreshInstallStatus()
+            refreshInstalledVersion()
+        }
+
+        let executable = fileManager.isExecutableFile(atPath: installedBinaryPath) ? installedBinaryPath : binaryPath
+        guard fileManager.isExecutableFile(atPath: executable) else {
+            throw WiredServerError.missingBinary
+        }
+
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: executable)
+        task.currentDirectoryURL = URL(fileURLWithPath: workingDirectory, isDirectory: true)
+        task.arguments = [
+            "--working-directory", workingDirectory,
+            "--db", databasePath,
+            "--config", configPath,
+            "--root", (filesDirectory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? runtimeFilesPath : filesDirectory)
+        ]
+
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        task.standardError = pipe
+
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty, let line = String(data: data, encoding: .utf8) else { return }
+            Task { @MainActor [weak self] in
+                self?.rememberServerOutput(line)
+                self?.appendLog(line)
+            }
+        }
+
+        serverOutputTail = []
+        // Set before the launch: a server that exits at once must find its handler.
+        task.terminationHandler = { [weak self] finished in
+            Task { @MainActor [weak self] in
+                await self?.serverProcessDidExit(finished)
+            }
+        }
+
+        try task.run()
+        process = task
+        isRunning = true
     }
 
     /// The server started by this application has ended. When nobody asked it to stop, say so:
@@ -525,6 +538,8 @@ final class WiredServerViewModel: ObservableObject {
         guard endedByItself || process == nil else { return }
 
         isRunning = false
+        // The replacement of the server watches the start itself, and explains a failure.
+        guard !isReplacingServer else { return }
         let failed = finished.terminationReason == .uncaughtSignal || finished.terminationStatus != 0
         guard endedByItself, failed else {
             statusMessage = L("status.server_stopped")
@@ -537,14 +552,14 @@ final class WiredServerViewModel: ObservableObject {
         publishError("\(summary)\n\n\(reason)")
     }
 
-    private func rememberServerOutput(_ text: String) {
+    func rememberServerOutput(_ text: String) {
         serverOutputTail.append(contentsOf: text.components(separatedBy: "\n").filter { !$0.isEmpty })
         if serverOutputTail.count > 50 { serverOutputTail.removeFirst(serverOutputTail.count - 50) }
     }
 
     /// The last fatal line of the server, or failing that its last error line, without the
     /// date and tag that precede the message. Other lines are never shown here.
-    private func serverExitReason() -> String? {
+    func serverExitReason() -> String? {
         let line = serverOutputTail.last(where: { $0.contains(" FATAL -> ") })
             ?? serverOutputTail.last(where: { $0.contains(" ERROR -> ") })
         guard let line else { return nil }
@@ -587,8 +602,7 @@ final class WiredServerViewModel: ObservableObject {
     }
 
     func restartServer() async {
-        stopServer()
-        try? await Task.sleep(nanoseconds: 500_000_000)
+        await stopServerAndWait()
         await startServer()
     }
 
@@ -785,16 +799,25 @@ final class WiredServerViewModel: ObservableObject {
     }
 
     private func pollState() {
-        refreshRunningStatus()
-        refreshLogText()
-        refreshDashboard()
+        // The database and the program are being replaced: look again afterwards.
+        guard !isReplacingServer, !isPolling else { return }
+        isPolling = true
+        let probe = self.probe
+        Task {
+            let snapshot = await Task.detached(priority: .utility) { probe.snapshot() }.value
+            isPolling = false
+            guard !isReplacingServer else { return }
+            isRunning = process.map { $0.isRunning } ?? !snapshot.pids.isEmpty
+            refreshLogText()
+            refreshDashboard(snapshot: snapshot)
+        }
     }
 
-    private func refreshInstallStatus() {
+    func refreshInstallStatus() {
         isInstalled = fileManager.isExecutableFile(atPath: installedBinaryPath) || fileManager.isExecutableFile(atPath: binaryPath)
     }
 
-    private func refreshInstalledVersion() {
+    func refreshInstalledVersion() {
         let executableCandidates = [installedBinaryPath, binaryPath]
         guard let executable = executableCandidates.first(where: { fileManager.isExecutableFile(atPath: $0) }) else {
             installedServerVersion = "-"
@@ -821,7 +844,7 @@ final class WiredServerViewModel: ObservableObject {
         wiredProtocolVersion = spec.protocolVersion ?? "-"
     }
 
-    private func refreshRunningStatus() {
+    func refreshRunningStatus() {
         if let task = process {
             isRunning = task.isRunning
         } else {
@@ -829,18 +852,8 @@ final class WiredServerViewModel: ObservableObject {
         }
     }
 
-    private func activeServerPIDs() -> [Int32] {
-        let output = runCommand("/usr/sbin/lsof", ["-t", databasePath])
-        guard !output.isEmpty else { return [] }
-
-        let pids = output
-            .split(separator: "\n")
-            .compactMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-
-        return pids.filter { pid in
-            let command = runCommand("/bin/ps", ["-p", String(pid), "-o", "command="]).lowercased()
-            return command.contains("/wired3") || command.hasSuffix("wired3")
-        }
+    func activeServerPIDs() -> [Int32] {
+        probe.pids()
     }
 
     private var launchAgentPlistURL: URL {
@@ -853,11 +866,11 @@ final class WiredServerViewModel: ObservableObject {
         "gui/\(getuid())"
     }
 
-    private var launchctlService: String {
+    var launchctlService: String {
         "\(launchctlDomain)/\(launchAgentLabel)"
     }
 
-    private func isLaunchAtLoginEnabled() -> Bool {
+    func isLaunchAtLoginEnabled() -> Bool {
         guard fileManager.fileExists(atPath: launchAgentPlistURL.path) else {
             return false
         }
@@ -887,7 +900,6 @@ final class WiredServerViewModel: ObservableObject {
 
     private func writeLaunchAgentPlist() throws {
         bootstrapRuntimeIfNeeded()
-        _ = try synchronizeInstalledBinaryIfNeeded(allowInstallIfMissing: false)
 
         let executableCandidates = [installedBinaryPath, binaryPath]
         guard let executable = executableCandidates.first(where: { fileManager.isExecutableFile(atPath: $0) }) else {
@@ -923,36 +935,15 @@ final class WiredServerViewModel: ObservableObject {
         return trimmed.isEmpty ? runtimeFilesPath : trimmed
     }
 
-    private func runProcess(_ launchPath: String, _ arguments: [String]) -> ProcessResult {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: launchPath)
-        task.arguments = arguments
-
-        let outputPipe = Pipe()
-        let errorPipe = Pipe()
-        task.standardOutput = outputPipe
-        task.standardError = errorPipe
-
-        do {
-            try task.run()
-            task.waitUntilExit()
-        } catch {
-            return ProcessResult(status: 1, output: "", errorOutput: error.localizedDescription)
-        }
-
-        let outputData = outputPipe.fileHandleForReading.readDataToEndOfFile()
-        let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
-
-        let output = String(data: outputData, encoding: .utf8) ?? ""
-        let errorOutput = String(data: errorData, encoding: .utf8) ?? ""
-        return ProcessResult(
-            status: task.terminationStatus,
-            output: output,
-            errorOutput: errorOutput
-        )
+    var probe: ServerProbe {
+        ServerProbe(databasePath: databasePath, port: serverPort)
     }
 
-    private func runCommand(_ launchPath: String, _ arguments: [String]) -> String {
+    func runProcess(_ launchPath: String, _ arguments: [String]) -> ProcessResult {
+        ProcessResult.run(launchPath, arguments)
+    }
+
+    func runCommand(_ launchPath: String, _ arguments: [String]) -> String {
         runProcess(launchPath, arguments).output
     }
 
@@ -1108,7 +1099,7 @@ final class WiredServerViewModel: ObservableObject {
         // Dashboard is refreshed by the polling loop — no subprocess call here.
     }
 
-    private func bootstrapRuntimeIfNeeded() {
+    func bootstrapRuntimeIfNeeded() {
         do {
             try fileManager.createDirectory(atPath: workingDirectory, withIntermediateDirectories: true)
             try fileManager.createDirectory(
@@ -1167,112 +1158,14 @@ final class WiredServerViewModel: ObservableObject {
     private func installBinary(from sourcePath: String) throws {
         let expectedSHA256 = try normalizedSHA256ForFile(at: sourcePath)
         appendRuntimeLog("binary-update: manual install requested from \(sourcePath)")
-        try installBinaryWithStagingRollback(from: sourcePath, expectedSHA256: expectedSHA256)
+        try ServerProgramInstaller(workingDirectory: URL(fileURLWithPath: workingDirectory))
+            .install(from: URL(fileURLWithPath: sourcePath), expectedSHA256: expectedSHA256)
+        binaryPath = installedBinaryPath
+        copyBundledRuntimeAssetsIfNeeded()
         appendRuntimeLog("binary-update: manual install completed")
     }
 
-    @discardableResult
-    private func synchronizeInstalledBinaryIfNeeded(allowInstallIfMissing: Bool = true) throws -> Bool {
-        guard let bundledBinary = bundledServerBinaryPath() else {
-            appendRuntimeLog("binary-update: no bundled wired3 found, skipping synchronization")
-            return false
-        }
-
-        let bundledSHA256 = try normalizedSHA256ForFile(at: bundledBinary)
-        let metadataSHA256 = bundledBinaryExpectedSHA256()
-        let expectedSHA256 = (metadataSHA256 == bundledSHA256 ? metadataSHA256 : nil) ?? bundledSHA256
-
-        if fileManager.isExecutableFile(atPath: installedBinaryPath) {
-            let installedSHA256 = try normalizedSHA256ForFile(at: installedBinaryPath)
-            if installedSHA256 == expectedSHA256 {
-                binaryPath = installedBinaryPath
-                appendRuntimeLog("binary-update: up-to-date (\(expectedSHA256.prefix(8)))")
-                return false
-            }
-            appendRuntimeLog("binary-update: update required (installed: \(installedSHA256.prefix(8)), expected: \(expectedSHA256.prefix(8)))")
-        } else {
-            appendRuntimeLog("binary-update: no installed binary found, provisioning from bundle")
-            if !allowInstallIfMissing {
-                appendRuntimeLog("binary-update: auto-install disabled for this flow, skipping")
-                return false
-            }
-        }
-
-        try installBinaryWithStagingRollback(from: bundledBinary, expectedSHA256: expectedSHA256)
-        return true
-    }
-
-    private func installBinaryWithStagingRollback(from sourcePath: String, expectedSHA256: String) throws {
-        let destinationURL = URL(fileURLWithPath: installedBinaryPath)
-        let destinationDirectory = destinationURL.deletingLastPathComponent()
-        let updatesDirectory = destinationDirectory.appendingPathComponent(".updates", isDirectory: true)
-        let token = UUID().uuidString.lowercased()
-        let stagingURL = updatesDirectory.appendingPathComponent("wired3.staged.\(token)", isDirectory: false)
-        let backupURL = updatesDirectory.appendingPathComponent("wired3.backup.\(token)", isDirectory: false)
-
-        try fileManager.createDirectory(at: destinationDirectory, withIntermediateDirectories: true)
-        try fileManager.createDirectory(at: updatesDirectory, withIntermediateDirectories: true)
-
-        if fileManager.fileExists(atPath: stagingURL.path) {
-            try fileManager.removeItem(at: stagingURL)
-        }
-        try fileManager.copyItem(atPath: sourcePath, toPath: stagingURL.path)
-        try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stagingURL.path)
-
-        let stagedHash = try normalizedSHA256ForFile(at: stagingURL.path)
-        guard stagedHash == expectedSHA256 else {
-            try? fileManager.removeItem(at: stagingURL)
-            appendRuntimeLog("binary-update: staging hash mismatch, aborting update")
-            throw WiredServerError.binaryIntegrityCheckFailed("staging hash mismatch")
-        }
-
-        if fileManager.fileExists(atPath: backupURL.path) {
-            try? fileManager.removeItem(at: backupURL)
-        }
-
-        let destinationExists = fileManager.fileExists(atPath: destinationURL.path)
-
-        do {
-            if destinationExists {
-                try fileManager.moveItem(at: destinationURL, to: backupURL)
-            }
-            try fileManager.moveItem(at: stagingURL, to: destinationURL)
-            try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: destinationURL.path)
-
-            let installedHash = try normalizedSHA256ForFile(at: destinationURL.path)
-            guard installedHash == expectedSHA256 else {
-                appendRuntimeLog("binary-update: post-install hash mismatch, rolling back")
-                throw WiredServerError.binaryIntegrityCheckFailed("installed hash mismatch")
-            }
-
-            if fileManager.fileExists(atPath: backupURL.path) {
-                try? fileManager.removeItem(at: backupURL)
-            }
-
-            binaryPath = destinationURL.path
-            appendRuntimeLog("binary-update: updated successfully (\(expectedSHA256.prefix(8)))")
-        } catch {
-            appendRuntimeLog("binary-update: update failed (\(error.localizedDescription)), attempting rollback")
-            if fileManager.fileExists(atPath: destinationURL.path) {
-                try? fileManager.removeItem(at: destinationURL)
-            }
-
-            if fileManager.fileExists(atPath: backupURL.path) {
-                do {
-                    try fileManager.moveItem(at: backupURL, to: destinationURL)
-                    appendRuntimeLog("binary-update: rollback restored previous binary")
-                } catch {
-                    appendRuntimeLog("binary-update: rollback failed (\(error.localizedDescription))")
-                    throw WiredServerError.binaryRollbackFailed(error.localizedDescription)
-                }
-            }
-
-            try? fileManager.removeItem(at: stagingURL)
-            throw error
-        }
-    }
-
-    private func bundledBinaryExpectedSHA256() -> String? {
+    func bundledBinaryExpectedSHA256() -> String? {
         guard let rawValue = Bundle.main.object(forInfoDictionaryKey: embeddedBinarySHAKey) as? String else {
             return nil
         }
@@ -1287,29 +1180,18 @@ final class WiredServerViewModel: ObservableObject {
     }
 
     private func normalizedSHA256ForFile(at path: String) throws -> String {
-        let result = runProcess("/usr/bin/shasum", ["-a", "256", path])
-        guard result.status == 0 else {
-            let message = result.errorOutput.isEmpty ? result.output : result.errorOutput
-            throw WiredServerError.binaryHashFailed(message.trimmingCharacters(in: .whitespacesAndNewlines))
+        do {
+            return try ServerProgramInstaller.sha256(of: URL(fileURLWithPath: path))
+        } catch {
+            throw WiredServerError.binaryHashFailed(error.localizedDescription)
         }
-
-        guard let hashToken = result.output.split(separator: " ", omittingEmptySubsequences: true).first else {
-            throw WiredServerError.binaryHashFailed("missing SHA-256 output")
-        }
-
-        let normalized = String(hashToken).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard isValidSHA256Hex(normalized) else {
-            throw WiredServerError.binaryHashFailed("invalid SHA-256 output format")
-        }
-
-        return normalized
     }
 
     private func isValidSHA256Hex(_ value: String) -> Bool {
         value.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
     }
 
-    private func appendRuntimeLog(_ message: String) {
+    func appendRuntimeLog(_ message: String) {
         let timestamp = ISO8601DateFormatter().string(from: Date())
         let line = "[\(timestamp)] [WiredServerApp] \(message)\n"
         let data = Data(line.utf8)
@@ -1330,11 +1212,11 @@ final class WiredServerViewModel: ObservableObject {
         appendLog(line)
     }
 
-    private func refreshDashboard(force: Bool = false) {
+    private func refreshDashboard(force: Bool = false, snapshot: ServerProbe.Snapshot? = nil) {
         let now = Date()
 
         if force || now.timeIntervalSince(lastDashboardLightRefresh) >= 2 {
-            refreshDashboardLightweight()
+            refreshDashboardLightweight(snapshot ?? probe.snapshot())
             lastDashboardLightRefresh = now
         }
 
@@ -1344,17 +1226,16 @@ final class WiredServerViewModel: ObservableObject {
         }
     }
 
-    private func refreshDashboardLightweight() {
+    private func refreshDashboardLightweight(_ snapshot: ServerProbe.Snapshot) {
         dashboardHostUptime = formattedDuration(ProcessInfo.processInfo.systemUptime)
 
-        let activePIDs = activeServerPIDs()
-        if let pid = activePIDs.first {
+        if let pid = snapshot.pids.first {
             dashboardServerPID = String(pid)
-            let metrics = processMetrics(for: pid)
+            let metrics = processMetrics(snapshot.usage)
             dashboardServerUptime = metrics.uptime
             dashboardServerCPU = metrics.cpu
             dashboardServerMemory = metrics.memory
-            dashboardConnectedUsers = connectedUsersCount(for: pid)
+            dashboardConnectedUsers = snapshot.connections
         } else {
             dashboardServerPID = "-"
             dashboardServerUptime = "-"
@@ -1416,18 +1297,7 @@ final class WiredServerViewModel: ObservableObject {
         }
     }
 
-    private func processMetrics(for pid: Int32) -> DashboardProcessMetrics {
-        let result = runProcess("/bin/ps", ["-p", String(pid), "-o", "%cpu=", "-o", "rss=", "-o", "etime="])
-        guard result.status == 0 else {
-            return .empty
-        }
-
-        let lines = result.output
-            .split(separator: "\n", omittingEmptySubsequences: true)
-            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard let line = lines.first else { return .empty }
-
-        let parts = line.split(whereSeparator: \.isWhitespace).map(String.init)
+    private func processMetrics(_ parts: [String]) -> DashboardProcessMetrics {
         guard parts.count >= 3 else { return .empty }
 
         let cpu = parts[0].replacingOccurrences(of: ",", with: ".")
@@ -1439,13 +1309,6 @@ final class WiredServerViewModel: ObservableObject {
                 ? byteCountFormatter.string(fromByteCount: memoryKB * 1024)
                 : "-"
         )
-    }
-
-    private func connectedUsersCount(for pid: Int32) -> Int {
-        let result = runProcess("/usr/sbin/lsof", ["-a", "-p", String(pid), "-nP", "-iTCP:\(serverPort)", "-sTCP:ESTABLISHED"])
-        guard result.status == 0 else { return 0 }
-        let lines = result.output.split(separator: "\n", omittingEmptySubsequences: true)
-        return max(0, lines.count - 1)
     }
 
     private func extractLastErrorLine(from text: String) -> String {
@@ -1554,7 +1417,7 @@ final class WiredServerViewModel: ObservableObject {
         body(config)
     }
 
-    private func bundledServerBinaryPath() -> String? {
+    func bundledServerBinaryPath() -> String? {
         if let explicit = Bundle.main.path(forResource: "wired3", ofType: nil),
            fileManager.isExecutableFile(atPath: explicit) {
             return explicit
@@ -1570,14 +1433,15 @@ final class WiredServerViewModel: ObservableObject {
         return nil
     }
 
-    private func copyBundledRuntimeAssetsIfNeeded() {
+    func copyBundledRuntimeAssetsIfNeeded() {
         syncBundledSpec(named: "wired.xml", to: URL(fileURLWithPath: workingDirectory).appendingPathComponent("wired.xml").path)
         copyBundledFileIfMissing(named: "banner.png", to: URL(fileURLWithPath: workingDirectory).appendingPathComponent("banner.png").path)
     }
 
     /// Syncs wired.xml from the app bundle to the working directory.
     /// Unlike banner.png, the spec is not user-editable — it is a protocol definition
-    /// shipped with the binary. Always overwrite when the bundled version differs.
+    /// shipped with the binary. Overwrite it when the bundled version differs, except while a
+    /// newer program waits to be put in place.
     private func syncBundledSpec(named fileName: String, to destinationPath: String) {
         guard fileName == "wired.xml",
               let source = WiredProtocolSpec.bundledSpecURL()?.path,
@@ -1600,6 +1464,8 @@ final class WiredServerViewModel: ObservableObject {
         else { return }
 
         guard bundledData != installedData else { return }
+        // The specification goes with the program: an older program keeps its own.
+        guard serverProgramState() != .updateReady else { return }
 
         try? fileManager.removeItem(atPath: destinationPath)
         try? fileManager.copyItem(atPath: source, toPath: destinationPath)
@@ -2014,7 +1880,7 @@ strict_identity = yes
         }
     }
 
-    private func publishError(_ message: String) {
+    func publishError(_ message: String) {
         lastErrorMessage = message
         showErrorAlert = true
         statusMessage = message
@@ -2179,12 +2045,6 @@ struct DashboardHealthSummary {
     let detail: String
 }
 
-private struct ProcessResult {
-    let status: Int32
-    let output: String
-    let errorOutput: String
-}
-
 private struct DashboardDatabaseStats {
     let isInitialized: Bool
     let accountsCount: Int
@@ -2241,6 +2101,8 @@ enum WiredServerError: LocalizedError, Equatable {
     case binaryHashFailed(String)
     case binaryIntegrityCheckFailed(String)
     case binaryRollbackFailed(String)
+    case serverDidNotStop
+    case newServerDidNotRun(String)
     case databaseOpenFailed
     case databaseNotInitialized
     case databaseStatementFailed(String)
@@ -2260,6 +2122,10 @@ enum WiredServerError: LocalizedError, Equatable {
             return "wired3 binary integrity check failed: \(message)"
         case .binaryRollbackFailed(let message):
             return "wired3 binary rollback failed: \(message)"
+        case .serverDidNotStop:
+            return L("error.server_update.did_not_stop")
+        case .newServerDidNotRun(let reason):
+            return reason
         case .databaseOpenFailed:
             return L("error.database_open_failed")
         case .databaseNotInitialized:

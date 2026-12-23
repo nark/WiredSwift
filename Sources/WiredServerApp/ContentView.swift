@@ -42,19 +42,10 @@ struct ContentView: View {
         } message: {
             Text(model.lastErrorMessage)
         }
-        .alert(L("alert.binary_updated.title"), isPresented: $model.showRestartAfterUpdateAlert) {
-            Button(model.isRunning ? L("alert.binary_updated.restart") : L("alert.binary_updated.start")) {
-                Task {
-                    if model.isRunning {
-                        await model.restartServer()
-                    } else {
-                        await model.startServer()
-                    }
-                }
-            }
-            Button(L("alert.binary_updated.later"), role: .cancel) {}
+        .alert(L("server_update.title"), isPresented: $model.showServerUpdateAlert) {
+            ServerUpdateButtons()
         } message: {
-            Text(model.isRunning ? L("alert.binary_updated.message") : L("alert.binary_updated.message.stopped"))
+            Text(model.serverUpdateMessage)
         }
         .alert(L("alert.initial_password.title"), isPresented: $model.showInitialPasswordAlert) {
             Button(L("alert.initial_password.copy")) {

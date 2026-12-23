@@ -1,0 +1,40 @@
+import SwiftUI
+
+@available(macOS 14.0, *)
+public struct WiredServerApplication: App {
+    @StateObject private var model = WiredServerViewModel()
+    @StateObject private var updater = AppUpdater()
+
+    public init() {}
+
+    public var body: some Scene {
+        WindowGroup(L("window.title")) {
+            ContentView()
+                .environmentObject(model)
+                .environmentObject(updater)
+                .frame(width: 880, height: 580)
+                .onAppear {
+                    updater.postponeRelaunch = { model.holdRelaunchDuringReplacement($0) }
+                    updater.start()
+                }
+        }
+        .defaultSize(width: 880, height: 580)
+        .windowResizability(.contentSize)
+        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button(L("updates.check")) { updater.checkForUpdates() }
+                    .disabled(!updater.canCheckForUpdates)
+            }
+
+            // The Help Book is placed in the bundle by Scripts/build-wired-server-app.sh, which
+            // also writes CFBundleHelpBookName. A build without it has no book to open.
+            CommandGroup(replacing: .help) {
+                Button(L("menu.help")) { NSApplication.shared.showHelp(nil) }
+                    .keyboardShortcut("?", modifiers: .command)
+                    .disabled(Bundle.main.object(forInfoDictionaryKey: "CFBundleHelpBookName") == nil)
+            }
+        }
+    }
+}

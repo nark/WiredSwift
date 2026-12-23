@@ -186,6 +186,8 @@ struct GeneralTabView: View {
                     }
                 }
 
+                UpdatesSection()
+
                 Section(L("general.execution.section")) {
                     HStack {
                         StatusDot(color: model.isRunning ? .green : .red)

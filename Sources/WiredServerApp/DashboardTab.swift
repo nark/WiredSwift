@@ -128,6 +128,8 @@ struct DashboardTabView: View {
     var body: some View {
         SettingsScrollPane {
             VStack(alignment: .leading, spacing: 18) {
+                ServerUpdateBanner()
+
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(L("dashboard.title"))

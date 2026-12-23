@@ -20,6 +20,11 @@ dependencies.append(.package(url: "https://github.com/apple/swift-argument-parse
 dependencies.append(.package(url: "https://github.com/groue/GRDB.swift.git", from: "6.0.0"))
 dependencies.append(.package(url: "https://github.com/apple/swift-crypto.git", from: "3.0.0"))
 dependencies.append(.package(url: "https://github.com/swiftlang/swift-docc-plugin", from: "1.1.0"))
+#if os(macOS)
+// Updates the Wired Server application. Pinned to one version, the one Wired Client pins too:
+// moving to another is a decision, taken after reading its release notes and security advisories.
+dependencies.append(.package(name: "Sparkle", url: "https://github.com/sparkle-project/Sparkle", .exact("2.11.1")))
+#endif
 
 targetDependencies.append(.byName(name: "AEXML"))
 targetDependencies.append(.byName(name: "CryptoSwift"))
@@ -111,17 +116,39 @@ targets.append(
     )
 )
 
+#if os(macOS)
+let serverAppUpdateDependencies: [Target.Dependency] = [.product(name: "Sparkle", package: "Sparkle")]
+#else
+let serverAppUpdateDependencies: [Target.Dependency] = []
+#endif
 #if !os(Linux)
+// Like wired3: everything in a library, that the tests can import, and a main.swift.
 targets.append(
-    .executableTarget(
-        name: "WiredServerApp",
+    .target(
+        name: "WiredServerAppLib",
         dependencies: [
             .byName(name: "WiredSwift"),
             .byName(name: "CryptoSwift")
-        ],
+        ] + serverAppUpdateDependencies,
+        path: "Sources/WiredServerApp",
+        exclude: ["main.swift", "Resources"]
+    )
+)
+targets.append(
+    .executableTarget(
+        name: "WiredServerApp",
+        dependencies: ["WiredServerAppLib"],
+        path: "Sources/WiredServerApp",
+        sources: ["main.swift"],
         resources: [
             .process("Resources")
         ]
+    )
+)
+targets.append(
+    .testTarget(
+        name: "WiredServerAppTests",
+        dependencies: ["WiredServerAppLib"]
     )
 )
 #endif
