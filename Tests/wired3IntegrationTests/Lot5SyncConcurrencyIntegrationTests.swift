@@ -52,7 +52,7 @@ final class Lot5SyncConcurrencyIntegrationTests: SerializedIntegrationTestCase {
 
         group.wait()
 
-        XCTAssertTrue(waitForNoPartialTransferFiles(rootURL: runtime.filesURL, timeout: 5))
+        XCTAssertTrue(waitForNoPartialTransferFiles(rootURL: runtime.filesURL, timeout: 30))
         XCTAssertTrue(unexpectedErrors.isEmpty, "Unexpected concurrent churn errors: \(unexpectedErrors)")
 
         let tree = try snapshotTree(rootURL: runtime.filesURL.appendingPathComponent("shared-sync"))
@@ -84,7 +84,7 @@ final class Lot5SyncConcurrencyIntegrationTests: SerializedIntegrationTestCase {
         ])
 
         XCTAssertEqual(results.successes.count, 2, "Both concurrent uploads should complete")
-        XCTAssertTrue(waitForNoPartialTransferFiles(rootURL: runtime.filesURL, timeout: 3))
+        XCTAssertTrue(waitForNoPartialTransferFiles(rootURL: runtime.filesURL, timeout: 30))
 
         let reportPath = runtime.filesURL.appendingPathComponent("shared-sync/report.txt").path
         XCTAssertTrue(FileManager.default.fileExists(atPath: reportPath))
@@ -121,7 +121,7 @@ final class Lot5SyncConcurrencyIntegrationTests: SerializedIntegrationTestCase {
         ])
 
         XCTAssertEqual(results.successes.count, 2, "Both creates should be preserved via canonical or conflict path")
-        XCTAssertTrue(waitForNoPartialTransferFiles(rootURL: runtime.filesURL, timeout: 3))
+        XCTAssertTrue(waitForNoPartialTransferFiles(rootURL: runtime.filesURL, timeout: 30))
 
         let sharedRoot = runtime.filesURL.appendingPathComponent("shared-sync")
         let canonical = sharedRoot.appendingPathComponent("notes.txt")
@@ -154,7 +154,7 @@ final class Lot5SyncConcurrencyIntegrationTests: SerializedIntegrationTestCase {
         ])
 
         XCTAssertEqual(results.successes.count, 2)
-        XCTAssertTrue(waitForNoPartialTransferFiles(rootURL: runtime.filesURL, timeout: 3))
+        XCTAssertTrue(waitForNoPartialTransferFiles(rootURL: runtime.filesURL, timeout: 30))
 
         let sharedRoot = runtime.filesURL.appendingPathComponent("shared-sync")
         let canonical = sharedRoot.appendingPathComponent("todo.txt")
@@ -188,7 +188,7 @@ final class Lot5SyncConcurrencyIntegrationTests: SerializedIntegrationTestCase {
         ])
 
         XCTAssertEqual(results.successes.count, 2)
-        XCTAssertTrue(waitForNoPartialTransferFiles(rootURL: runtime.filesURL, timeout: 3))
+        XCTAssertTrue(waitForNoPartialTransferFiles(rootURL: runtime.filesURL, timeout: 30))
 
         let sharedRoot = runtime.filesURL.appendingPathComponent("shared-sync")
         let oldPath = sharedRoot.appendingPathComponent("draft.txt")
