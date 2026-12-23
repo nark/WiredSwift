@@ -53,6 +53,14 @@ static void test_sockets(void)
   EXPECT(wired_win_resolve(P(L"localhost"), (uint16_t)port, found, 8) > 0);
   EXPECT(wired_win_resolve(P(L"no-such-host.invalid"), 1, found, 8) == -EAGAIN);
 
+  /* The count of handles sees a socket that stays open: the tests in Swift rely on it. */
+  intptr_t held[20];
+  int handles = wired_win_handle_count();
+  for (int i = 0; i < 20; i++) held[i] = wired_win_socket_open(WIRED_WIN_AF_INET, WIRED_WIN_SOCK_STREAM, WIRED_WIN_IPPROTO_TCP);
+  EXPECT(handles > 0 && wired_win_handle_count() >= handles + 20);
+  for (int i = 0; i < 20; i++) wired_win_socket_close(held[i]);
+  EXPECT(wired_win_handle_count() < handles + 5);
+
   intptr_t client = wired_win_socket_open(WIRED_WIN_AF_INET, WIRED_WIN_SOCK_STREAM, WIRED_WIN_IPPROTO_TCP);
   EXPECT(wired_win_socket_set_option(client, WIRED_WIN_SO_RCVTIMEO, 10000) == 0);
   EXPECT(wired_win_socket_set_option(client, WIRED_WIN_SO_SNDTIMEO, 10000) == 0);

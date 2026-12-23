@@ -109,5 +109,7 @@ uint32_t wired_win_error_text(uint32_t code, uint16_t *text, uint32_t capacity);
 
 /* 1 when the processor is an ARM64 one (whatever this program was built for), 0 for x86_64, -1 otherwise. */
 int32_t wired_win_native_arm64(void);
+/* How many files, sockets, threads... this program holds, to look for leaks. -1 on failure. */
+int32_t wired_win_handle_count(void);
 
 #endif

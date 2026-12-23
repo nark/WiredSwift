@@ -3,6 +3,7 @@
  * Windows be compiled and tried on Linux. Never part of the package.
  */
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
@@ -209,4 +210,13 @@ int32_t wired_win_native_arm64(void)
 #else
   return 0;
 #endif
+}
+int32_t wired_win_handle_count(void)
+{
+  int32_t count = 0;
+  DIR *folder = opendir("/proc/self/fd");
+  if (folder == NULL) return -1;
+  while (readdir(folder)) count++;
+  closedir(folder);
+  return count;
 }

@@ -1,5 +1,8 @@
 import XCTest
 import SocketSwift
+#if os(Windows)
+import CWiredWindows
+#endif
 @testable import WiredSwift
 
 /// A host that does not answer must not hold the caller for the minute or more the system waits.
@@ -41,18 +44,17 @@ final class ConnectTimeoutTests: XCTestCase {
         let spec = try XCTUnwrap(P7Spec(withUrl: TestResources.specURL))
 
         #if os(Windows)
-        // The C library does not count sockets there: asks the system about every handle, numbered by
-        // fours. Fewer attempts, since each refusal takes two seconds.
-        func openDescriptors() -> Int { stride(from: 4, to: 65536, by: 4).filter { (try? Socket(with: $0).port()) != nil }.count }
-        let attempts = 10
+        // Files, threads and sockets together: only the system knows. Fewer attempts, since each
+        // refusal takes two seconds.
+        func openDescriptors() -> Int { Int(wired_win_handle_count()) }
+        let attempts = 15
         #else
         func openDescriptors() -> Int { (0..<1024).filter { fcntl(Int32($0), F_GETFD) != -1 }.count }
         let attempts = 40
         #endif
+        // What the first connection of the program opens for good is not a leak.
+        XCTAssertThrowsError(try P7Socket(hostname: "127.0.0.1", port: port, spec: spec).connect())
         let before = openDescriptors()
-        let open = try Socket.tcpListening(port: 0, address: "127.0.0.1")
-        XCTAssertGreaterThan(openDescriptors(), before, "the count must see an open socket")
-        open.close()
         for _ in 0..<attempts {
             let socket = P7Socket(hostname: "127.0.0.1", port: port, spec: spec)
             XCTAssertThrowsError(try socket.connect())

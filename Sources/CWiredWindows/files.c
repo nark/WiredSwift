@@ -276,4 +276,10 @@ int32_t wired_win_native_arm64(void)
   if (!IsWow64Process2(GetCurrentProcess(), &process, &native)) return -1;
   return native == IMAGE_FILE_MACHINE_ARM64 ? 1 : native == IMAGE_FILE_MACHINE_AMD64 ? 0 : -1;
 }
+
+int32_t wired_win_handle_count(void)
+{
+  DWORD count = 0;
+  return GetProcessHandleCount(GetCurrentProcess(), &count) ? (int32_t)count : -1;
+}
 #endif
