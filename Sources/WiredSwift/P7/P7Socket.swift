@@ -601,7 +601,11 @@ public class P7Socket: NSObject {
         self.compressionFallback = normalizedCompression(self.compressionFallback)
 
         do {
-            self.socket = try Socket(.inet, type: .stream, protocol: .tcp)
+            let opened = try Socket(.inet, type: .stream, protocol: .tcp)
+            // `abort()` may look at it from another thread.
+            connectionStateLock.lock()
+            self.socket = opened
+            connectionStateLock.unlock()
 
             try socket?.set(option: .receiveTimeout, TimeValue(seconds: 10, milliseconds: 0, microseconds: 0))
             try socket?.set(option: .sendTimeout, TimeValue(seconds: 10, milliseconds: 0, microseconds: 0))
