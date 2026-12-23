@@ -2,7 +2,9 @@
 
 **State: the library builds and its tests pass on Windows, x86_64 and arm64**, on the machines of
 GitHub (Swift 6.2.4, Windows Server 2022 and Windows 11). The workflow `.github/workflows/windows.yml`
-does it again for each pull request. No application uses it there yet: see
+does it again for each pull request. The first program to use it there is the batch mode of `wire`
+(branch `feat/windows` of the wire3 repository), whose workflow runs whole sessions with a published
+server: see
 [what is not covered](#what-is-not-covered).
 
 ## What the package contains there
@@ -50,7 +52,8 @@ does not mean Apple.
 - A private key or the file of known identities is written with an access list that names the
   current user alone and inherits nothing. The list is read back before any content is written. On a
   volume that keeps no such lists (FAT, exFAT), the call fails: no key is created there.
-  `FileManager` accepts `posixPermissions` on Windows and protects nothing: use `PrivateFile`.
+  `FileManager` accepts `posixPermissions` on Windows and protects nothing: use `PrivateFile`, which
+  applications can use for their own files.
 - `FileManager.set(mode:toPath:)` and `File.set(executable:path:)` return `false`.
 - Options of sockets without an equivalent do not exist (`reuseAddress`, `reusePort`...). A listening
   socket asks for `SO_EXCLUSIVEADDRUSE`: `SO_REUSEADDR` would let another program take the port.
@@ -90,10 +93,11 @@ Neither replaces the workflow.
 
 ## What is not covered
 
-- A real session with a Wired server or client of another system: the tests connect Windows to itself.
+- Sessions through a real network: those of the workflow of `wire` stay inside one machine, between
+  Windows and a Linux in WSL.
 - An ordinary user account: the machines of GitHub run as an administrator.
 - Windows 10, network folders, FAT and exFAT volumes, paths longer than 260 characters from Swift.
-- Transfers of files by an application, sleep and loss of network, several days of running.
+- Transfers of several gigabytes, sleep and loss of network, several days of running.
 
 ## Porting the server
 
