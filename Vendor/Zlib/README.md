@@ -9,8 +9,10 @@ Used on Windows only, which has no zlib of its own. The other platforms use thei
 | Licence | zlib, at the top of `include/nioextras-zlib.h`; `include/CNIOExtrasZlib.h` is Apache-2.0 (Apple) |
 
 This is an altered version of zlib: the SwiftNIO project prefixes its names with `cnioextras_z_` and
-leaves out the `gz*` functions. Wired changes nothing more: every file but this one is identical to
-the one of that commit.
+leaves out the `gz*` functions. Wired changes one line, marked "changed by Wired" in
+`include/nioextras-zconf.h`: the copy was configured on a system that has `<unistd.h>`, which Windows
+has not. No build setting can undo it, since Swift reads that header too. Every other file but this
+one is identical to the one of that commit.
 
-To update: copy the same folder from a newer tag, update this table, and run the tests
+To update: copy the same folder from a newer tag, make the same change, update this table, and run the tests
 (`BoundedDecompressionTests`).

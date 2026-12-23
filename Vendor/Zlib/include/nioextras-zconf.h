@@ -443,7 +443,7 @@ typedef uLong FAR uLongf;
    typedef unsigned long cnioextras_z_crc_t;
 #endif
 
-#if 1     /* was set to #if 1 by ./configure */
+#ifndef _WIN32     /* changed by Wired: was set to #if 1 by ./configure */
 #  define CNIOEXTRAS_Z_HAVE_UNISTD_H
 #endif
 
