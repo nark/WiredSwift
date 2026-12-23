@@ -24,9 +24,15 @@ final class ConnectTimeoutTests: XCTestCase {
 
         let start = Date()
         XCTAssertThrowsError(try socket.connect())
+        #if os(Windows)
+        // Windows asks three times, half a second apart or more, before it believes a refusal.
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+        #else
         XCTAssertLessThan(Date().timeIntervalSince(start), 2)
+        #endif
     }
 
+    #if !os(Windows) // `fcntl` counts descriptors, and sockets are not among them there.
     /// Each refused connection used to leave its descriptor open: a bot retrying through server
     /// restarts lost four of them at every restart.
     func testAFailedConnectionReleasesItsDescriptor() throws {
@@ -43,6 +49,7 @@ final class ConnectTimeoutTests: XCTestCase {
         }
         XCTAssertLessThan(openDescriptors() - before, 5)
     }
+    #endif
 
     /// The client waited for ever for a server that accepts the connection and then says nothing.
     func testConnectGivesUpOnAServerThatStopsAnswering() throws {

@@ -5,7 +5,7 @@
 
 import Foundation
 
-#if os(Linux)
+#if os(Linux) || os(Windows)
 public typealias Certificate = (cert: Data, key: Data)
 #else
 public typealias Certificate = CFArray
@@ -25,7 +25,7 @@ open class TLS {
         }
     }
 
-    #if os(Linux)
+    #if os(Linux) || os(Windows)
     public static func initialize() throws {
         // No-op: TLS backend intentionally removed from this fork.
     }
@@ -53,7 +53,7 @@ open class TLS {
 }
 
 extension TLS {
-    #if os(Linux)
+    #if os(Linux) || os(Windows)
     open class func importCert(at path: URL, withKey key: URL, password: String?) -> Certificate {
         let cert = (try? Data(contentsOf: path)) ?? Data()
         let keyData = (try? Data(contentsOf: key)) ?? Data()
