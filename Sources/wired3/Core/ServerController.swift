@@ -414,9 +414,20 @@ public class ServerController: ServerDelegate {
             let socket = try Socket(.inet, type: .stream, protocol: .tcp)
             opened = socket
             try socket.set(option: .reuseAddress, true)
-            try socket.bind(port: Port(self.port), address: nil)
+            // Every address by default. A server that must only be reached from its own machine
+            // (a trial, a tunnel) names it: listen_address = 127.0.0.1
+            let listenAddress = configRawString("server", "listen_address")?.trimmingCharacters(in: .whitespaces)
+            var parsed = in_addr()
+            // A mistake must not open the server to every address.
+            if let listenAddress, !listenAddress.isEmpty, inet_pton(AF_INET, listenAddress, &parsed) != 1 {
+                opened?.close()
+                throw ServerStartError.cannotListen(port: self.port, reason: "listen_address is not an IPv4 address")
+            }
+            try socket.bind(port: Port(self.port), address: listenAddress?.isEmpty == false ? listenAddress : nil)
             try socket.listen()
             self.socket = socket
+        } catch let error as ServerStartError {
+            throw error
         } catch let error {
             opened?.close()
             let reason = (error as? Socket.Error)?.description ?? error.localizedDescription
