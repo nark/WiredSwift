@@ -224,6 +224,16 @@ public class FilesController {
         return nil
     }
 
+    /// Whether `user` may see what a folder holds: asked for by its path, or met in a recursive list.
+    private func canList(virtualPath path: String, user: User) -> Bool {
+        // file privileges (dropbox inherited in path)
+        guard let privilege = dropBoxPrivileges(forVirtualPath: path) else {
+            return user.hasPrivilege(name: "wired.account.file.list_files")
+        }
+        let type = File.FileType.type(path: resolvedVirtualPath(for: path).resolvedRealPath)
+        return canBrowseManagedDirectory(atVirtualPath: path, user: user, privilege: privilege, type: type)
+    }
+
     public func listDirectory(client: Client, message: P7Message) {
         var recursive = false
 
@@ -241,19 +251,9 @@ public class FilesController {
 
         let normalizedPath = normalizeVirtualPath(path)
 
-        // file privileges (dropbox inherited in path)
-        if let privilege = dropBoxPrivileges(forVirtualPath: normalizedPath) {
-            let managedType = File.FileType.type(path: resolvedVirtualPath(for: normalizedPath).resolvedRealPath)
-            if !canBrowseManagedDirectory(atVirtualPath: normalizedPath, user: user, privilege: privilege, type: managedType) {
-                App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
-                return
-            }
-        } else {
-            // user privileges
-            if !user.hasPrivilege(name: "wired.account.file.list_files") {
-                App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
-                return
-            }
+        guard canList(virtualPath: normalizedPath, user: user) else {
+            App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
+            return
         }
 
         if let r = message.bool(forField: "wired.file.recursive") {
@@ -1243,7 +1243,7 @@ public class FilesController {
                 return true
             }
 
-            if recursive && isDirectoryType(type) {
+            if recursive && isDirectoryType(type) && canList(virtualPath: childVirtualPath, user: user) {
                 if !self.replyListRecursive(
                     realPath: childRealPath,
                     virtualPath: childVirtualPath,

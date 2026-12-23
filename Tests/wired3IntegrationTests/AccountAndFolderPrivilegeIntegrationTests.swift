@@ -252,6 +252,42 @@ final class AccountAndFolderPrivilegeIntegrationTests: SerializedIntegrationTest
         XCTAssertTrue(App.filesController.syncModeAllowsUpload(forVirtualPath: "/a.txt", user: user), "outside a sync folder")
     }
 
+    /// A list with the folders below must not tell more than a list of each folder.
+    func testARecursiveListKeepsTheNamesOfAClosedDropBox() throws {
+        let runtime = try startRuntime()
+        defer { try? runtime.stop(cleanup: true) }
+        for (name, mode) in [("Closed", [.ownerRead, .ownerWrite, .everyoneWrite]), ("Open", [.everyoneRead])] as [(String, File.FilePermissions)] {
+            let box = makeFolder(runtime, name, type: .dropbox, mode: mode)
+            let inner = box + "/inner"
+            try FileManager.default.createDirectory(atPath: inner, withIntermediateDirectories: true)
+            XCTAssertTrue(FileManager.default.createFile(atPath: box + "/letter.txt", contents: Data("x".utf8)))
+            XCTAssertTrue(FileManager.default.createFile(atPath: inner + "/deep.txt", contents: Data("x".utf8)))
+        }
+        try addUser("reader", passwordHash: "pw".sha256())
+        try grant(["wired.account.file.list_files"], to: "reader")
+        let reader = try connectAndAuthenticate(runtime: runtime, username: "reader", password: "pw").socket
+        defer { reader.disconnect() }
+
+        func list(_ path: String) throws -> Set<String>? {
+            let message = P7Message(withName: "wired.file.list_directory", spec: reader.spec)
+            message.addParameter(field: "wired.file.path", value: path)
+            message.addParameter(field: "wired.file.recursive", value: true)
+            XCTAssertTrue(reader.write(message))
+            var paths: Set<String> = []
+            for _ in 0..<60 {
+                let reply = try readMessage(from: reader, expectedNames: ["wired.file.file_list", "wired.file.file_list.done", "wired.error"], maxReads: 20)
+                if reply.name == "wired.error" { return nil }
+                if reply.name == "wired.file.file_list.done" { return paths }
+                if let path = reply.string(forField: "wired.file.path") { paths.insert(path) }
+            }
+            return paths
+        }
+        XCTAssertNil(try list("/Closed"))
+        let all = try XCTUnwrap(try list("/"))
+        XCTAssertTrue(all.isSuperset(of: ["/Closed", "/Open", "/Open/letter.txt", "/Open/inner", "/Open/inner/deep.txt"]), "\(all)")
+        XCTAssertEqual(all.filter { $0.hasPrefix("/Closed/") }, [])
+    }
+
     // MARK: - Helpers
 
     private func startRuntime() throws -> IntegrationServerRuntime {
