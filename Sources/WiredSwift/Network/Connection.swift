@@ -139,6 +139,9 @@ open class Connection: NSObject {
     public var incomingMessageLimit: UInt32?
 
     private var lastPingDate: Date!
+    private let openingLock = NSLock()
+    private var openingSocket: P7Socket?
+    private var isAborted = false
     private var silenceWatch: DispatchSourceTimer?
     private let silenceWatchLock = NSLock()
 
@@ -272,6 +275,7 @@ open class Connection: NSObject {
         self.socket.postQuantumTrustHandler = self.postQuantumTrustHandler
         self.socket.requiresPostQuantumKeyExchange = self.requiresPostQuantumKeyExchange
         if let incomingMessageLimit { self.socket.incomingMessageLimit = incomingMessageLimit }
+        try willOpen(self.socket)
 
         do {
             try self.socket.connect()
@@ -325,6 +329,7 @@ open class Connection: NSObject {
         self.socket.postQuantumTrustHandler = self.postQuantumTrustHandler
         self.socket.requiresPostQuantumKeyExchange = self.requiresPostQuantumKeyExchange
         if let incomingMessageLimit { self.socket.incomingMessageLimit = incomingMessageLimit }
+        try willOpen(self.socket)
 
         try self.socket.connect()
         try self.identifyAndLogin()
@@ -414,6 +419,25 @@ open class Connection: NSObject {
                 d.connectionDisconnected(connection: self, error: nil)
             }
         }
+    }
+
+    /// Ends the connection from any thread, even while `connect(withUrl:)` is still at work on
+    /// another: what waits for the server returns with an error, and nothing is taken from under
+    /// it. The one who connected then calls `disconnect()`. A later `connect` fails at once.
+    public func abort() {
+        openingLock.lock()
+        isAborted = true
+        let opening = openingSocket
+        openingLock.unlock()
+        opening?.abort()
+    }
+
+    /// Makes `socket` the one `abort()` ends.
+    private func willOpen(_ socket: P7Socket) throws {
+        openingLock.lock()
+        defer { openingLock.unlock() }
+        guard !isAborted else { throw NetworkError.connectionAborted }
+        openingSocket = socket
     }
 
     /// Returns `true` when the underlying socket reports it is connected.

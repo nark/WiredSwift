@@ -92,12 +92,15 @@ public final class KnownServerIdentities {
     ///   - postQuantum: the post-quantum identity, `nil` when the session had none. Once a server
     ///     has shown one it is expected every time: without this, whoever can forge the older kind
     ///     of signature could pass for the server by pretending to be an older version of it.
-    public func decide(fingerprint: String, postQuantum: String?, host: String, port: Int) -> Outcome {
+    ///   - accepted: the identities the user just accepted for this server in this program, instead
+    ///     of those recorded. As with `acceptedElsewhere`, going without one is never taken from there.
+    public func decide(fingerprint: String, postQuantum: String?, host: String, port: Int,
+                       accepted: AcceptedIdentities? = nil) -> Outcome {
         lock.lock()
         defer { lock.unlock() }
 
         let shown: [(kind: Kind, fingerprint: String)] = [(.postQuantum, postQuantum ?? ""), (.classical, fingerprint)]
-        let judgements = shown.map { judge($0.fingerprint, kind: $0.kind, host: host, port: port) }
+        let judgements = shown.map { judge($0.fingerprint, kind: $0.kind, host: host, port: port, accepted: accepted) }
 
         let refusals = judgements.compactMap(\.refusal)
         guard refusals.isEmpty else {
@@ -197,9 +200,9 @@ public final class KnownServerIdentities {
     }
 
     /// Compares, and changes nothing. Called with the lock held.
-    private func judge(_ shown: String, kind: Kind, host: String, port: Int) -> Judgement {
+    private func judge(_ shown: String, kind: Kind, host: String, port: Int, accepted here: AcceptedIdentities? = nil) -> Judgement {
         var accepted: String? {
-            let identities = acceptedElsewhere(host, port)
+            let identities = here ?? acceptedElsewhere(host, port)
             return kind == .classical ? identities?.classical : identities?.postQuantum
         }
 

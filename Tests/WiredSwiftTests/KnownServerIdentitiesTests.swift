@@ -25,6 +25,21 @@ final class KnownServerIdentitiesTests: XCTestCase {
 
     private let silent = KnownServerIdentities.Outcome(isAccepted: true, events: [])
 
+    func testTheIdentityTheUserAcceptedReplacesTheRecordedOne() throws {
+        let store = KnownServerIdentities(fileURL: file)
+        _ = decide(store, "aa11", "bb22")
+        func accepts(_ classical: String, _ postQuantum: String?, accepting: (String, String?)) -> Bool {
+            store.decide(fingerprint: classical, postQuantum: postQuantum, host: "example.org", port: 4871,
+                         accepted: .init(classical: accepting.0, postQuantum: accepting.1)).isAccepted
+        }
+        XCTAssertFalse(accepts("cc33", "dd44", accepting: ("cc33", "bb22")))
+        XCTAssertFalse(accepts("ee55", "dd44", accepting: ("cc33", "dd44")))
+        XCTAssertFalse(accepts("cc33", nil, accepting: ("cc33", nil)), "a server that stops proving its post-quantum identity")
+        XCTAssertEqual(try content()["example.org:4871"], "aa11")
+        XCTAssertTrue(accepts("cc33", "dd44", accepting: ("cc33", "dd44")))
+        XCTAssertEqual(try content(), ["example.org:4871": "cc33", "example.org:4871#pq": "dd44"])
+    }
+
     func testForgettingAServerRecordsTheNextIdentityAndLeavesTheOthers() throws {
         let store = KnownServerIdentities(fileURL: file)
         _ = decide(store, "aa11", "bb22")
