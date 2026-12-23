@@ -575,7 +575,7 @@ public class ServerController: ServerDelegate {
         }
 
         if wasPresent,
-           let login = leftLogin, !login.isEmpty,
+           let login = leftLogin, OfflineDevices.canReceive(login),
            let nick = leftNick, !nick.isEmpty,
            app?.clientsController?.presentLogins().contains(login) == false {
             self.broadcastOfflineUserEntry(login: login, nick: nick)

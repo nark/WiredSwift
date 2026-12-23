@@ -328,6 +328,55 @@ final class OfflineMessageIntegrationTests: SerializedIntegrationTestCase {
         }
     }
 
+    /// A server upgraded from a version that accepted the key of a guest may still hold one.
+    func testNothingIsKeptForGuestEvenWithAnOldKey() throws {
+        try withServer { _, alice in
+            try App.databaseController.dbQueue.write { try OfflineDevices.register(secondKey, of: "guest", $0) }
+            try send("hello", to: "guest", from: alice, expecting: "wired.error")
+            try sendCopies([(secondKey, "hello")], to: "guest", from: alice, expecting: "wired.error")
+            XCTAssertEqual(pendingCount(), 0)
+        }
+    }
+
+    func testAccountRenamedToGuestKeepsNothing() throws {
+        try withServer { _, alice in
+            try send("hello", from: alice)
+            try App.databaseController.dbQueue.write { try OfflineDevices.rename("bob", to: "guest", $0) }
+            let keys = try App.databaseController.dbQueue.read {
+                try OfflineDevices.keys(of: "guest", $0) + OfflineDevices.keys(of: "bob", $0)
+            }
+            XCTAssertEqual(keys, [])
+            XCTAssertEqual(pendingCount(), 0)
+        }
+    }
+
+    func testUpgradeRemovesTheKeyAndTheMessagesOfGuestAlone() throws {
+        let queue = try DatabaseQueue()
+        var migrator = DatabaseMigrator()
+        WiredMigrations.register(into: &migrator)
+        try migrator.migrate(queue, upTo: "v17_offline_message_recipient_key")
+        try queue.write { db in
+            for (name, key) in [("guest", firstKey), ("bob", secondKey)] {
+                try db.execute(sql: "INSERT INTO users (username, password, offline_public_key, offline_key_id) VALUES (?, 'x', ?, 'x25519')",
+                               arguments: [name, key])
+                try db.execute(sql: """
+                    INSERT INTO offline_messages (sender_login, recipient_login, body, sent_at, is_encrypted, recipient_key)
+                    VALUES ('alice', ?, 'x', ?, 1, ?)
+                """, arguments: [name, Date(), key])
+            }
+        }
+        try migrator.migrate(queue, upTo: "v19_offline_device_kem_key")
+        XCTAssertEqual(try queue.read { try OfflineDevices.keys(of: "guest", $0) }, [firstKey])
+
+        try migrator.migrate(queue)
+        try queue.read { db in
+            XCTAssertEqual(try OfflineDevices.keys(of: "guest", db), [])
+            XCTAssertEqual(try OfflineDevices.keys(of: "bob", db), [secondKey])
+            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT recipient_login FROM offline_messages"), ["bob"])
+            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT username FROM users WHERE offline_public_key IS NOT NULL"), ["bob"])
+        }
+    }
+
     // MARK: - Helpers
 
     /// Starts a server where "bob" registered `firstKey` and left, and "alice" is connected.
@@ -363,18 +412,18 @@ final class OfflineMessageIntegrationTests: SerializedIntegrationTestCase {
         try readMessage(from: socket, expectedName: reply, maxReads: 20)
     }
 
-    private func send(_ body: String, from socket: P7Socket, expecting reply: String = "wired.okay") throws {
+    private func send(_ body: String, to login: String = "bob", from socket: P7Socket, expecting reply: String = "wired.okay") throws {
         let message = P7Message(withName: "wired.message.send_offline_message", spec: socket.spec)
-        message.addParameter(field: "wired.message.offline.recipient_login", value: "bob")
+        message.addParameter(field: "wired.message.offline.recipient_login", value: login)
         message.addParameter(field: "wired.message.message", value: body)
         message.addParameter(field: "wired.message.offline.encrypted", value: true)
         XCTAssertTrue(socket.write(message))
         try readMessage(from: socket, expectedName: reply, maxReads: 20)
     }
 
-    private func sendCopies(_ copies: [(Data, String)], from socket: P7Socket, expecting reply: String = "wired.okay") throws {
+    private func sendCopies(_ copies: [(Data, String)], to login: String = "bob", from socket: P7Socket, expecting reply: String = "wired.okay") throws {
         let message = P7Message(withName: "wired.message.send_offline_copies", spec: socket.spec)
-        message.addParameter(field: "wired.message.offline.recipient_login", value: "bob")
+        message.addParameter(field: "wired.message.offline.recipient_login", value: login)
         message.addParameter(field: "wired.message.offline.recipient_keys", value: copies.map { $0.0.base64EncodedString() })
         message.addParameter(field: "wired.message.offline.bodies", value: copies.map { $0.1 })
         XCTAssertTrue(socket.write(message))

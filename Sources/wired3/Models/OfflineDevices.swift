@@ -13,6 +13,12 @@ enum OfflineDevices {
     /// An unused device is forgotten after this delay, unless it is the last one of the account.
     static let unusedLifetime: TimeInterval = 90 * 24 * 3600
 
+    /// Whether messages may wait for `username`. Anyone can use the guest account: nothing
+    /// private may be kept for it, and who used it last says nothing about who comes next.
+    static func canReceive(_ username: String) -> Bool {
+        !username.isEmpty && username != "guest"
+    }
+
     /// Records that `username` uses the device owning `key`, then forgets its outdated devices.
     ///
     /// `kemKey` is the post-quantum key the device announces now, if any: a device that comes
@@ -70,6 +76,7 @@ enum OfflineDevices {
 
     static func rename(_ username: String, to newName: String, _ db: Database) throws {
         try deleteAll(of: newName, db)
+        guard canReceive(newName) else { return try deleteAll(of: username, db) }
         try db.execute(sql: "UPDATE offline_devices SET username = ? WHERE username = ?", arguments: [newName, username])
         try db.execute(sql: "UPDATE offline_messages SET recipient_login = ? WHERE recipient_login = ?",
                        arguments: [newName, username])

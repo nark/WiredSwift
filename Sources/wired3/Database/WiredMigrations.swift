@@ -66,6 +66,9 @@ enum WiredMigrations {
         migrator.registerMigration("v19_offline_device_kem_key") { db in
             try WiredMigrations.v19(db)
         }
+        migrator.registerMigration("v20_no_offline_messages_for_guest") { db in
+            try WiredMigrations.v20(db)
+        }
     }
 
     static func v2(_ db: Database) throws {
@@ -447,6 +450,13 @@ enum WiredMigrations {
                        WHERE recipient_identity = NEW.recipient_identity) >= 100;
             END;
         """)
+    }
+
+    // v20: Older servers accepted a key for the guest account, and v18 carried it over. Messages
+    //      were still stored for it, that no session can be sent any more.
+    static func v20(_ db: Database) throws {
+        try OfflineDevices.deleteAll(of: "guest", db)
+        try db.execute(sql: "UPDATE users SET offline_public_key = NULL, offline_key_id = NULL WHERE username = 'guest'")
     }
 
     // v19: A device may also have a post-quantum key (ML-KEM-768) for its offline messages.

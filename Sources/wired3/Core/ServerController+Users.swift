@@ -98,8 +98,7 @@ extension ServerController {
             return
         }
         let username = client.user?.username ?? ""
-        // Anyone can use the guest account: it must not receive private messages for later.
-        guard !username.isEmpty, username != "guest" else {
+        guard OfflineDevices.canReceive(username) else {
             replyError(client: client, error: "wired.error.permission_denied", message: message)
             return
         }

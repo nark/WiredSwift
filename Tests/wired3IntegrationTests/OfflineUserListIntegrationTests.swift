@@ -22,6 +22,11 @@ final class OfflineUserListIntegrationTests: SerializedIntegrationTestCase {
             }
         }
 
+        // Whoever used the guest account last is not a person one can write to.
+        try App.databaseController.dbQueue.write { db in
+            try db.execute(sql: "UPDATE users SET last_login_at = ?, last_nick = 'Visitor' WHERE username = 'guest'", arguments: [now])
+        }
+
         let socket = try runtime.connectClient(username: "reader", password: "pw")
         defer { socket.disconnect() }
         try sendClientInfoAndExpectServerInfo(socket: socket)
@@ -46,5 +51,6 @@ final class OfflineUserListIntegrationTests: SerializedIntegrationTestCase {
         XCTAssertTrue(finished, "the list never ended")
         XCTAssertTrue(listed.contains("recent"), "\(listed)")
         XCTAssertFalse(listed.contains("longgone"), "\(listed)")
+        XCTAssertFalse(listed.contains("guest"), "\(listed)")
     }
 }

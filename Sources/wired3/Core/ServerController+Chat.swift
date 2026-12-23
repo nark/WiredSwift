@@ -199,6 +199,7 @@ extension ServerController {
         }
         // An unknown recipient gets the same error, to avoid leaking which logins exist.
         guard sender.hasPrivilege(name: "wired.account.message.send_offline_messages"),
+              OfflineDevices.canReceive(recipient),
               App.usersController.userExists(withUsername: recipient) else {
             App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
             return nil
@@ -390,7 +391,7 @@ extension ServerController {
             return
         }
 
-        for entry in entries where !onlineLogins.contains(entry.login) {
+        for entry in entries where OfflineDevices.canReceive(entry.login) && !onlineLogins.contains(entry.login) {
             let msg = P7Message(withName: "wired.user.offline_list", spec: self.spec)
             msg.addParameter(field: "wired.message.offline.recipient_login", value: entry.login)
             msg.addParameter(field: "wired.user.nick", value: entry.nick)
