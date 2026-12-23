@@ -8,6 +8,9 @@
 
 import Foundation
 import Dispatch
+#if os(Windows)
+import CWiredWindows
+#endif
 
 extension Notification.Name {
     /// Posted on the main queue just before a link connection begins disconnecting.
@@ -689,6 +692,8 @@ open class Connection: NSObject {
         message.addParameter(field: "wired.info.os.name", value: "macOS")
         #elseif os(visionOS)
         message.addParameter(field: "wired.info.os.name", value: "visionOS")
+        #elseif os(Windows)
+        message.addParameter(field: "wired.info.os.name", value: "Windows")
         #else
         message.addParameter(field: "wired.info.os.name", value: "Linux")
         #endif
@@ -703,6 +708,13 @@ open class Connection: NSObject {
     // MARK: -
 
     private func machineArchitecture() -> String {
+        #if os(Windows)
+        switch wired_win_native_arm64() {
+        case 1: return "arm64"
+        case 0: return "x86_64"
+        default: return "unknown"
+        }
+        #else
         var systemInfo = utsname()
         uname(&systemInfo)
 
@@ -713,6 +725,7 @@ open class Connection: NSObject {
         }
 
         return machine
+        #endif
     }
 }
 

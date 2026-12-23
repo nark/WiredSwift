@@ -8,28 +8,51 @@ var products: [Product] = []
 var targetDependencies: [Target.Dependency] = []
 var targets: [Target] = []
 
-    
+// Which system the package is built on decides what it contains:
+// - Apple platforms: everything;
+// - Linux: no Wired Server application, and the compression libraries of the system;
+// - Windows: the library alone, see WINDOWS.md.
+#if os(Windows)
+let hasServer = false
+let hasAppleFrameworks = false
+#elseif os(Linux)
+let hasServer = true
+let hasAppleFrameworks = false
+#else
+let hasServer = true
+let hasAppleFrameworks = true
+#endif
 
 dependencies.append(.package(name: "AEXML", url: "https://github.com/tadija/AEXML.git", from: "4.5.0"))
 dependencies.append(.package(name: "CryptoSwift", url: "https://github.com/krzyzanowskim/CryptoSwift.git", from: "1.9.0")) // 1.3.0
 dependencies.append(.package(name: "Queuer", url: "https://github.com/FabrizioBrancati/Queuer.git", from: "2.0.0"))
-#if !os(Linux)
-dependencies.append(.package(name: "DataCompression", url: "https://github.com/mw99/DataCompression.git", from: "3.9.0"))
-#endif
-dependencies.append(.package(url: "https://github.com/apple/swift-argument-parser", from: "0.4.0"))
-dependencies.append(.package(url: "https://github.com/groue/GRDB.swift.git", from: "6.0.0"))
+if hasAppleFrameworks {
+    dependencies.append(.package(name: "DataCompression", url: "https://github.com/mw99/DataCompression.git", from: "3.9.0"))
+}
+if hasServer {
+    dependencies.append(.package(url: "https://github.com/apple/swift-argument-parser", from: "0.4.0"))
+    dependencies.append(.package(url: "https://github.com/groue/GRDB.swift.git", from: "6.0.0"))
+}
 dependencies.append(.package(url: "https://github.com/apple/swift-crypto.git", from: "3.0.0"))
+#if !os(Windows)
 dependencies.append(.package(url: "https://github.com/swiftlang/swift-docc-plugin", from: "1.1.0"))
+#endif
 
 targetDependencies.append(.byName(name: "AEXML"))
 targetDependencies.append(.byName(name: "CryptoSwift"))
 targetDependencies.append(.byName(name: "SocketSwift"))
 targetDependencies.append(.byName(name: "Queuer"))
-#if !os(Linux)
-targetDependencies.append(.byName(name: "DataCompression"))
-#else
+#if os(Windows)
+targetDependencies.append(.byName(name: "CWiredWindows"))
+targetDependencies.append(.byName(name: "CWiredZlib"))
+let socketDependencies: [Target.Dependency] = [.byName(name: "CWiredWindows")]
+#elseif os(Linux)
 targetDependencies.append(.byName(name: "CZlib"))
 targetDependencies.append(.byName(name: "CLZ4"))
+let socketDependencies: [Target.Dependency] = []
+#else
+targetDependencies.append(.byName(name: "DataCompression"))
+let socketDependencies: [Target.Dependency] = []
 #endif
 targetDependencies.append(.product(name: "Crypto", package: "swift-crypto"))
 targetDependencies.append(.byName(name: "CWiredPQ"))
@@ -38,6 +61,7 @@ targetDependencies.append(.byName(name: "CWiredPQ"))
 targets.append(
     .target(
         name: "SocketSwift",
+        dependencies: socketDependencies,
         path: "Vendor/SocketSwift/Sources"
     )
 )
@@ -48,9 +72,26 @@ targets.append(
         name: "CWiredPQ",
         path: "Sources/CWiredPQ",
         exclude: ["vendor"],
-        cSettings: [.headerSearchPath(".")]
+        cSettings: [.headerSearchPath(".")],
+        linkerSettings: [.linkedLibrary("bcrypt", .when(platforms: [.windows]))]
     )
 )
+#if os(Windows)
+targets.append(
+    .target(
+        name: "CWiredWindows",
+        linkerSettings: [.linkedLibrary("ws2_32"), .linkedLibrary("bcrypt"), .linkedLibrary("advapi32")]
+    )
+)
+targets.append(
+    .target(
+        name: "CWiredZlib",
+        path: "Vendor/Zlib",
+        exclude: ["README.md", "vendored-zlib.version"],
+        cSettings: [.define("_CRT_SECURE_NO_WARNINGS")]
+    )
+)
+#endif
 targets.append(
     .target(
         name: "WiredSwift",
@@ -71,60 +112,62 @@ let wired3SystemDependencies: [Target.Dependency] = [.byName(name: "CXattr")]
 #else
 let wired3SystemDependencies: [Target.Dependency] = []
 #endif
-targets.append(
-    .target(
-        name: "wired3Lib",
-        dependencies: [
-            .byName(name: "WiredSwift"),
-            .product(name: "ArgumentParser", package: "swift-argument-parser"),
-            .product(name: "GRDB", package: "GRDB.swift"),
-        ] + wired3SystemDependencies,
-        path: "Sources/wired3",
-        exclude: ["main.swift"]
+if hasServer {
+    targets.append(
+        .target(
+            name: "wired3Lib",
+            dependencies: [
+                .byName(name: "WiredSwift"),
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+                .product(name: "GRDB", package: "GRDB.swift"),
+            ] + wired3SystemDependencies,
+            path: "Sources/wired3",
+            exclude: ["main.swift"]
+        )
     )
-)
-targets.append(
-    .executableTarget(
-        name: "wired3",
-        dependencies: ["wired3Lib"],
-        path: "Sources/wired3",
-        sources: ["main.swift"]
+    targets.append(
+        .executableTarget(
+            name: "wired3",
+            dependencies: ["wired3Lib"],
+            path: "Sources/wired3",
+            sources: ["main.swift"]
+        )
     )
-)
-targets.append(
-    .testTarget(
-        name: "wired3Tests",
-        dependencies: [
-            "wired3Lib",
-            "WiredSwift",
-            .product(name: "GRDB", package: "GRDB.swift"),
-        ]
+    targets.append(
+        .testTarget(
+            name: "wired3Tests",
+            dependencies: [
+                "wired3Lib",
+                "WiredSwift",
+                .product(name: "GRDB", package: "GRDB.swift"),
+            ]
+        )
     )
-)
-targets.append(
-    .testTarget(
-        name: "wired3IntegrationTests",
-        dependencies: [
-            "wired3Lib",
-            "WiredSwift",
-        ]
+    targets.append(
+        .testTarget(
+            name: "wired3IntegrationTests",
+            dependencies: [
+                "wired3Lib",
+                "WiredSwift",
+            ]
+        )
     )
-)
+}
 
-#if !os(Linux)
-targets.append(
-    .executableTarget(
-        name: "WiredServerApp",
-        dependencies: [
-            .byName(name: "WiredSwift"),
-            .byName(name: "CryptoSwift")
-        ],
-        resources: [
-            .process("Resources")
-        ]
+if hasAppleFrameworks {
+    targets.append(
+        .executableTarget(
+            name: "WiredServerApp",
+            dependencies: [
+                .byName(name: "WiredSwift"),
+                .byName(name: "CryptoSwift")
+            ],
+            resources: [
+                .process("Resources")
+            ]
+        )
     )
-)
-#endif
+}
 products.append(
     .library(
         name: "WiredSwift",
@@ -135,18 +178,20 @@ products.append(
         name: "SocketSwift",
         targets: ["SocketSwift"])
 )
-products.append(
-    .executable(
-        name: "wired3",
-        targets: ["wired3"])
-)
-#if !os(Linux)
-products.append(
-    .executable(
-        name: "WiredServerApp",
-        targets: ["WiredServerApp"])
-)
-#endif
+if hasServer {
+    products.append(
+        .executable(
+            name: "wired3",
+            targets: ["wired3"])
+    )
+}
+if hasAppleFrameworks {
+    products.append(
+        .executable(
+            name: "WiredServerApp",
+            targets: ["WiredServerApp"])
+    )
+}
 #if os(Linux)
 targets.append(
     .systemLibrary(
