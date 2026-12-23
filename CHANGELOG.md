@@ -2,51 +2,216 @@
 
 All notable changes to WiredSwift are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+## [3.0-beta.25+51] — 2026-12-23
 
-## [Unreleased]
+### Bug Fixes
+- The RPM package sets up the server, and the packages install on systems with a newer libxml2 ([`3410229`](https://github.com/nark/WiredSwift/commit/3410229820ee66d7031d4a538f7e29e773b50f07))
 
-Work in progress for beta 25.
+- The log names the visitor's address, not the server's own ([`f5a0701`](https://github.com/nark/WiredSwift/commit/f5a0701811c0bc6abf4767a049540c78af4ec781))
 
-**Upgrade servers before clients:** servers up to beta 23 only accept clients of
-the same protocol version. Upgrade a server to beta 24 or later before its users
-move to beta 25 clients. See [COMPATIBILITY.md](COMPATIBILITY.md).
+- An identity that could not be saved is not announced as recorded ([`f4d1d66`](https://github.com/nark/WiredSwift/commit/f4d1d665b7671dd52c6b400d3999234eb50d18c5))
 
-### Protocol — P7 1.4 and 1.5, Wired 3.3 and 3.4
+- The two identities of a server are judged together, and a refused connection records nothing ([`a0b9f44`](https://github.com/nark/WiredSwift/commit/a0b9f44418b70d0a8cf5dddb25d14df7e961ab89))
 
-- P7 1.4: each direction of a session has its own keys.
-- P7 1.5: hybrid key exchange (ECDH on P-521 with ML-KEM-768) and a second,
-  post-quantum server identity (ML-DSA-65, stored in `wired-identity-pq.key`).
-- Both are negotiated: an older peer connects with what it knows.
-- Wired 3.3: offline messages are delivered to every device of an account.
-- Wired 3.4: a device may publish a post-quantum key for its offline messages.
+- An unreadable file of tracker identities accepts nobody ([`54a40f3`](https://github.com/nark/WiredSwift/commit/54a40f31c09a6a09781a5e70471e20bf4ef93eff))
 
-### Server
+- Clients up to beta 23 can connect to this server ([`6f1a783`](https://github.com/nark/WiredSwift/commit/6f1a783575272ff86d7628d7891703d2e1eca300))
 
-- New `[security]` settings: `allow_older_clients` (default `yes`) and
-  `require_post_quantum` (default `no`).
-- The log is rotated instead of erased.
-- Transfer, database, index and network robustness fixes; lower memory use on
-  Linux and faster transfers.
+- The server version is shown right after an install ([`3a87945`](https://github.com/nark/WiredSwift/commit/3a87945ec1ffd05e7cf1ab267ce2b73fcac083b0))
+
+- The file index starts afresh at each launch, and follows a linked folder ([`170dbe4`](https://github.com/nark/WiredSwift/commit/170dbe4c7ff42eda056e359309573e019bc5b467))
+
+- A sync folder refuses the uploads its mode does not allow ([`d6c1ba3`](https://github.com/nark/WiredSwift/commit/d6c1ba3cff4c68afff0dbc0559756498d55bf8ab))
+
+- The cipher setting ALL never admits a session without encryption ([`2b3ee76`](https://github.com/nark/WiredSwift/commit/2b3ee760d8120770a129a3a55c414e9cd60bcdd2))
+
+- The port check consent names the services that are contacted ([`4964c55`](https://github.com/nark/WiredSwift/commit/4964c557abace8927da48a6453475868cc970f65))
+
+- Comments and the default configuration name the real option, --debug-mode ([`549d35b`](https://github.com/nark/WiredSwift/commit/549d35bc4339d4b9c9db2b3bffbe7071a0b2aaec))
+
+- A port in use or a database that cannot be opened ends the process ([`aa3a3d1`](https://github.com/nark/WiredSwift/commit/aa3a3d165afed3207f42ba9d0c4ce1d9d1b8af41))
+
+- A cipher of None is no longer offered, and the log says why the server refuses it ([`8bd6a5e`](https://github.com/nark/WiredSwift/commit/8bd6a5eae493218c8a603689835e330bd2865724))
+
+- Uninstall asks first, and keeps the data unless told otherwise ([`b0d4b64`](https://github.com/nark/WiredSwift/commit/b0d4b64337e89e589a2d1de9699669279163a042))
+
+- Comment lines of config.ini are no longer read as settings, and the packaged configuration has a neutral name ([`33321cf`](https://github.com/nark/WiredSwift/commit/33321cfdc391d62372e3a063f1e00ca4b1f69724))
+
+- A denied privilege is no longer counted as granted by Connection.hasPrivilege ([`2892ad9`](https://github.com/nark/WiredSwift/commit/2892ad9301a2e387bb4bbbe4e0c08cf4f6f9be2b))
+
+- Broadcasts reach only sessions that have logged in ([`6979594`](https://github.com/nark/WiredSwift/commit/6979594e8ea9c458d980c73e05a01e33a9f69aae))
+
+- A peer of another protocol version no longer costs 1.4 MB per connection, for ever ([`6ccb6b2`](https://github.com/nark/WiredSwift/commit/6ccb6b2270728fc9a82f9c689fa2654dbda2d253))
+
+- One folder per name, whatever Unicode form the client sends ([`de2f2db`](https://github.com/nark/WiredSwift/commit/de2f2db12a269dcb4f2a2702599a89449bf8ef47))
+
+- A banner sent by an administrator is kept even without a banner line in the configuration ([`1a7f972`](https://github.com/nark/WiredSwift/commit/1a7f972f92cb22bdf2e576fc41e259844e6e74ce))
+
+- A refusal by the tracker is logged with its reason ([`c69c60c`](https://github.com/nark/WiredSwift/commit/c69c60ca6a5689a47367244776e49750a94e7240))
+
+- The server checks a tracker's post-quantum identity too ([`857442e`](https://github.com/nark/WiredSwift/commit/857442e4f055e5503a9835a38cd2afbc2ca28e7f))
+
+- A quiet server is pinged before it is taken for gone ([`18ef908`](https://github.com/nark/WiredSwift/commit/18ef908142a7477bf2f1aa9653e0ce9909c24e89))
+
+- A transfer no longer keeps all its blocks in memory on macOS ([`58e3152`](https://github.com/nark/WiredSwift/commit/58e31526e4e08b1ad60d59f9a5a1d7c8ea41bafc))
+
+- A connection that fails gives its descriptor back ([`2be502e`](https://github.com/nark/WiredSwift/commit/2be502e1f8a64ad3e19dabc477eea07d5901553f))
+
+- Forget rate-limit history when a session ends ([`6e38475`](https://github.com/nark/WiredSwift/commit/6e38475c376c0ca764def472efa7a3c6e9e9e384))
+
+- Look the glibc memory calls up by name ([`8209c95`](https://github.com/nark/WiredSwift/commit/8209c954c75bf33cfba61dc265e14244eff90b6a))
+
+- Stop waiting for a server that falls silent while connecting ([`444d318`](https://github.com/nark/WiredSwift/commit/444d318191b5a587b266c4b207da2a3919cacaea))
+
+- List absent users on systems with an older SQLite ([`080a0f2`](https://github.com/nark/WiredSwift/commit/080a0f2674dc31409530be83d01ce7a83e9135d9))
+
+- Remember the identity of each tracker ([`c9713b2`](https://github.com/nark/WiredSwift/commit/c9713b2588fc727f8c5b90ef4080f7e8f9142a5a))
+
+- Answer a refused upload once ([`1afb50e`](https://github.com/nark/WiredSwift/commit/1afb50ef5e049877a9b7345ee187889082278783))
+
+- Give up connecting after 15 seconds ([`7a63a0e`](https://github.com/nark/WiredSwift/commit/7a63a0ef243fd16e3b76a6a577a007208d9348c9))
+
+- Seal the password proofs during the key exchange (P7 1.4) ([`0129b32`](https://github.com/nark/WiredSwift/commit/0129b32dbc274490f028e899d63a68755160d903))
+
+- Announce an older client once an hour per address ([`244b4b4`](https://github.com/nark/WiredSwift/commit/244b4b45dc61d3eec248c45ae98cfa77281e5c68))
+
+- Bound nickname, status, icon and client information ([`7228cd2`](https://github.com/nark/WiredSwift/commit/7228cd25755fcc02859dd02394e0e3c04ce8d3ff))
+
+- Rotate the log instead of erasing it, one line per entry ([`986127f`](https://github.com/nark/WiredSwift/commit/986127f2fc54f99a3e61e72fd104b25bd529c16c))
+
+- Connect with an authenticated cipher by default ([`991d8ad`](https://github.com/nark/WiredSwift/commit/991d8ad76a1cbc8d12616b10df098a976dfaa09a))
+
+- Require proof of the server identity ([`5bf8d02`](https://github.com/nark/WiredSwift/commit/5bf8d025a45b9bb279c8e4e7bb3193b9ea44ea6a))
+
+- Keep password hashes on the server and protect stronger accounts ([`07eb721`](https://github.com/nark/WiredSwift/commit/07eb721a42cdd36a02be89c355332c3cd26e9203))
+
+- Bound what a peer can send before login ([`b4864c8`](https://github.com/nark/WiredSwift/commit/b4864c8b198989ab4361bd29379a4d10fc551bcb))
+
+- Survive writing to a closed connection on Linux too ([`95bcf91`](https://github.com/nark/WiredSwift/commit/95bcf917b1c9a367195fda55b438985714546401))
+
+- Build the upload size marker on Linux ([`3e4ab85`](https://github.com/nark/WiredSwift/commit/3e4ab855c8820df3d261748b0280408771fc4c39))
+
+- Fail pending requests when the connection closes ([`10630a4`](https://github.com/nark/WiredSwift/commit/10630a47f681c75df9e2a86ec3524e32e7268113))
+
+- Replace synchronised files atomically ([`d0b719b`](https://github.com/nark/WiredSwift/commit/d0b719bd18ffcb4d2b3caba2ca3740f9bb3eb3b2))
+
+- Wait for other connections instead of failing ([`62ed98b`](https://github.com/nark/WiredSwift/commit/62ed98b5229364cf42a089895f42240543bda0e5))
+
+- Do not mistake other users' activity for the login reply ([`c8df51b`](https://github.com/nark/WiredSwift/commit/c8df51bdbb71612b0df241ed7e832f02c7c07fdf))
+
+- Survive writing to a closed connection ([`1d6307c`](https://github.com/nark/WiredSwift/commit/1d6307c7451295e55d5aa3749b55afea92c55192))
+
+- Notice peers that vanished without closing ([`9cea60f`](https://github.com/nark/WiredSwift/commit/9cea60f3b5b750abcc0cb5e24008ba3edbbf9315))
+
+- Keep serving when a client is slow, silent or gone ([`717fe44`](https://github.com/nark/WiredSwift/commit/717fe44a6b4b7c91f108a9137d06617c185b45e0))
+
+- Validate transfer sizes and offsets sent by clients ([`824b5b7`](https://github.com/nark/WiredSwift/commit/824b5b7438ff5aa2a2aff062987ee555df849e24))
+
+- Remove the warning about files under /Users ([`d081b3b`](https://github.com/nark/WiredSwift/commit/d081b3b57a7dcf867a6a9e53e5ab748be6630a64))
+
+- Keep the order of received replies ([`445e741`](https://github.com/nark/WiredSwift/commit/445e741b61cdc5e9e6b7f7cbe1971b9816cfabbe))
+
+- Keep the previous snapshot until the new one is complete ([`78e674e`](https://github.com/nark/WiredSwift/commit/78e674e9ea47b2780dbe96238d456ebae1c379f3))
+
+- Space out retries after a failed rebuild ([`ef62254`](https://github.com/nark/WiredSwift/commit/ef62254fe96036d53ec192923b60749b0b88bb0c))
+
+- Allow 1000 queued messages per account ([`d1ca7cf`](https://github.com/nark/WiredSwift/commit/d1ca7cf3aa350d3e1db35baf7e467e6209a468c9))
+
+- Keep messages until a session can display them ([`3390112`](https://github.com/nark/WiredSwift/commit/339011218d7d7579d18931a278a1a4703629f8eb))
+
+- Prevent stack overflow via async pendingRebuild ([`9a341b3`](https://github.com/nark/WiredSwift/commit/9a341b3f2fbb2d1f1849852d8cdf1eeff3ee74e8))
+
+- Show binary update dialog when server is stopped ([`264e61f`](https://github.com/nark/WiredSwift/commit/264e61f9052707c99e27e4000d27091e9be666f6))
+
+- Require read access to move files out of a drop box ([`6ee80e4`](https://github.com/nark/WiredSwift/commit/6ee80e4a5ebb2a5288ebb8a3d39fe3f48bed9b7a))
+
+- Require the documented privileges to administer managed folders ([`82f2226`](https://github.com/nark/WiredSwift/commit/82f2226783c6b6661745837d0f621098936cd91a))
+
+- Keep credentials when an edit leaves the password unchanged ([`918b76e`](https://github.com/nark/WiredSwift/commit/918b76ebea0a3c03d78246f5f4bcc4dd22feebc0))
+
+- Reset isLegacy flag when admin edits account password ([`95bf1be`](https://github.com/nark/WiredSwift/commit/95bf1be7c6dd5c62b3603dfb1d4e45bb17475e21))
+
+- Parse .strings as UTF-8 and use safe bundle search ([`89049db`](https://github.com/nark/WiredSwift/commit/89049dbff929445f2617a98f89f9893c7537b6b4))
+
+- Use URLComponents.password to avoid percent-encoding corruption ([`a4b8273`](https://github.com/nark/WiredSwift/commit/a4b82733c934400e728e595296d48da7e9b1bac9))
+
+
+### Documentation
+- Upgrade notes of 3.0 beta 25 ([`8199792`](https://github.com/nark/WiredSwift/commit/8199792ea76e9134296422f236785406568255b4))
+
+- README and associated documents brought up to date with beta 25 ([`6d8dbb2`](https://github.com/nark/WiredSwift/commit/6d8dbb23013ab1d44625fe0f2504cef0b6e49332))
+
+
+### Features
+- The application carries its Help Book and opens it from the Help menu ([`e855d0b`](https://github.com/nark/WiredSwift/commit/e855d0b70608f073d3200ab51fd4eaa96df9571c))
+
+- An ML-KEM key keeps the seed it is stored as ([`4ec001a`](https://github.com/nark/WiredSwift/commit/4ec001ad1acaf5787adfd6f342c10eba9757309b))
+
+- A device may publish a post-quantum key for its offline messages ([`e27123a`](https://github.com/nark/WiredSwift/commit/e27123a68c1fe394a87034ca0e1cdae0bf4fa15f))
+
+- Hybrid key exchange and post-quantum server identity (P7 1.5) ([`f692fa5`](https://github.com/nark/WiredSwift/commit/f692fa551e9d1677973e4037e4ff9451e0e92af3))
+
+- ML-KEM-768 and ML-DSA-65, the same code on every platform ([`b08ee01`](https://github.com/nark/WiredSwift/commit/b08ee019dc13ef24bbdd15ac0fda6b8ea2553132))
+
+- Give each direction its own keys (P7 1.4) ([`d049966`](https://github.com/nark/WiredSwift/commit/d049966ffbc7ed73c97f960a94044a22517d66d7))
+
+- Deliver offline messages to every device ([`f7623fa`](https://github.com/nark/WiredSwift/commit/f7623fa92be47a8c48314661b42cd9a8ad1e17cf))
+
+
+### Other
+- Restore the message identifier lost in the merge ([`07a00d2`](https://github.com/nark/WiredSwift/commit/07a00d237cb865cbc105af2d0b77d71bee1a0426))
+
+
+### Performance
+- Reach large blocks within a second on a fast link ([`b7de988`](https://github.com/nark/WiredSwift/commit/b7de988b6c08a5a1a7662022c09dfdc48e9e6902))
+
+- Size download blocks from the speed reached ([`74704cc`](https://github.com/nark/WiredSwift/commit/74704ccd14248dbc90fd4eb1078ecce666327253))
+
+- Send downloads in 64 KB blocks ([`33f6849`](https://github.com/nark/WiredSwift/commit/33f68497e0af9d3123725dbc9b07b80a685a1591))
+
+- Receive data straight into its final buffer ([`8920266`](https://github.com/nark/WiredSwift/commit/892026667787f7bb187dbd8af78a6c906a22b5e3))
+
+- Write index entries in groups during a rebuild ([`6fe07cd`](https://github.com/nark/WiredSwift/commit/6fe07cd359be4350a52700543bdd80c253edc5c5))
+
+- Send a user's icon to everyone only when it changes ([`dcb1a34`](https://github.com/nark/WiredSwift/commit/dcb1a3430cbb1bbbb9c691980efa5c237022deef))
+
+- Open the session without waiting between requests ([`0731527`](https://github.com/nark/WiredSwift/commit/0731527c351e04fc9c702f8f534879b98b4919f6))
+
+- Send each message in one write, without waiting for a fuller packet ([`4e92b9e`](https://github.com/nark/WiredSwift/commit/4e92b9e9a4e688a8b000d14b6cfcb9037673c648))
+
+- Limit the allocator pools before any thread starts ([`e90adde`](https://github.com/nark/WiredSwift/commit/e90adde5db31731f6d28ea35f7cffc9ae0ed417b))
+
+- Hand free memory back to the system on Linux ([`07e139b`](https://github.com/nark/WiredSwift/commit/07e139b8914844d2adc3a900796018dd6c447c47))
+
+- Compile NSRegularExpression once as static let ([`c7efa88`](https://github.com/nark/WiredSwift/commit/c7efa88b2b6c906ba10a5028c997b6c83c0ba91a))
+
+
+### Testing
+- Published answers for the classical ciphers, independent peers, and twenty kinds of session ([`296635c`](https://github.com/nark/WiredSwift/commit/296635c7b924cdded6294172b9a5c7000fc145c1))
+
+- Rewrite the announced version in whichever packet carries it ([`471d3b6`](https://github.com/nark/WiredSwift/commit/471d3b6e3e3be014368c70764e0207043007a01f))
+
+- Find the connected client without a branch-specific accessor ([`79482ea`](https://github.com/nark/WiredSwift/commit/79482ea137632a50e7c02f26f48c00bcce534059))
+
+- Fail the snapshot without using a closed database ([`918c253`](https://github.com/nark/WiredSwift/commit/918c253c1adf2da1e735d2b281ad8de1d2b8e3fd))
+
+- Isolate client IDs between integration servers ([`70a2c88`](https://github.com/nark/WiredSwift/commit/70a2c8833f9aa4c70de5708e20bf13778971191f))
 
 ## [3.0-beta.24+50] — 2026-05-05
 
-### Protocol — Wired 3.2
+### Bug Fixes
+- Handle .idle case in PortStatus color switch ([`537fa73`](https://github.com/nark/WiredSwift/commit/537fa738703a558299e66b3e45f17f7a8513fa00))
 
-- Bumped `<p7:protocol version="3.2">`. The 3.2 spec is wire-compatible with 3.1
-  via the per-session compatibility diff introduced in #87 — a 3.2 server can
-  serve a 3.1 client and vice-versa with the new fields/messages filtered
-  transparently on the wire.
-- Public-chat broadcasts now carry a server-stamped `wired.chat.message.id`
-  (length-prefixed string, UUID rendered as text). 3.1 receivers silently skip
-  it via the receiver-tolerance machinery.
-- New chat reactions API mirroring `wired.board.reaction.*`:
-  `wired.chat.add_reaction`, `wired.chat.remove_reaction`,
-  `wired.chat.get_reactions`, `wired.chat.reaction_list`,
-  `wired.chat.reaction_added`, `wired.chat.reaction_removed`.
-- New permission `wired.account.chat.add_reactions`.
-- Reactions live in an in-memory ring buffer (default 500 messages per chat);
-  when a message scrolls off the buffer its reactions are dropped — consistent
-  with the "chat is a stream" model. No on-disk persistence in 3.2.
+- Restore wired.xml discovery for macOS and Linux SPM tests ([`6afaa5b`](https://github.com/nark/WiredSwift/commit/6afaa5b1fea0985c061241f2a4adcad46c0c675a))
+
+- Avoid Bundle.module crash when SPM resource bundle is missing ([`15bde0f`](https://github.com/nark/WiredSwift/commit/15bde0f30977b1501cfaee349bcf8a1f5c980479))
+
+- Align consent dialog keys with main, add idle port status ([`74edb99`](https://github.com/nark/WiredSwift/commit/74edb994582655f43616646b0dfa6644037d569a))
+
+- Assign unique chat reactions privilege id ([`27359d2`](https://github.com/nark/WiredSwift/commit/27359d2093f8a1cca59857aaece78d39f8ae2835))
+
+- Backfill chat reactions privilege ([`7745750`](https://github.com/nark/WiredSwift/commit/7745750f948ec3119f15c54d73e571ed69ddadf8))
+
 
 ### Features
 - Chat reactions and server-stamped message IDs (Wired 3.2) ([`786893c`](https://github.com/nark/WiredSwift/commit/786893c8261962331adf20f49ea5e2f856c611d2))
@@ -55,6 +220,10 @@ move to beta 25 clients. See [COMPATIBILITY.md](COMPATIBILITY.md).
 
 
 ### Other
+- Revert "fix(accounts): backfill chat reactions privilege" ([`e2d1343`](https://github.com/nark/WiredSwift/commit/e2d1343b4228b258cba09b9b05e7b347bd3aed17))
+
+- Reapply "Merge pull request #91 from nark/feature/issue-90-chat-reactions" ([`6f953fb`](https://github.com/nark/WiredSwift/commit/6f953fb72396d2c79440059ab29ea659c1354a28))
+
 - Revert "Merge pull request #91 from nark/feature/issue-90-chat-reactions" ([`2b0aeba`](https://github.com/nark/WiredSwift/commit/2b0aeba9a3ef91b7ffeb0da02822c478860ebbe9))
 
 
@@ -67,6 +236,26 @@ move to beta 25 clients. See [COMPATIBILITY.md](COMPATIBILITY.md).
 - Stop main-thread hang in appendLog during server startup ([`09a1acc`](https://github.com/nark/WiredSwift/commit/09a1accc2e680b8a3b96a1710bb66273491dd377))
 
 - Hide macOS Icon\r sidecar from directory listings ([`42ba97c`](https://github.com/nark/WiredSwift/commit/42ba97c8ff0b5cce101136df27fce9384b3a1c3b))
+
+- Clear newAdminPassword after use in all paths ([`bc04f0b`](https://github.com/nark/WiredSwift/commit/bc04f0b666e794443f120818186559f0d6c973ec))
+
+- Fix port TextField resetting to '4' while typing ([`2fb07cb`](https://github.com/nark/WiredSwift/commit/2fb07cb3074982baadc6c58bdaffdbaf401fa7dd))
+
+- Remove persistent consent — port check asks every time, no auto-check ([`e7f4f16`](https://github.com/nark/WiredSwift/commit/e7f4f16bcc3fbd0bb16ba76ade1d7696c5e48c8a))
+
+- Replace check-host.net with EU-hosted portchecker.co, add opt-in consent ([`6f54c88`](https://github.com/nark/WiredSwift/commit/6f54c889d0b902397e6430d7cb2eee05ed431ecb))
+
+- Strip LaunchDaemon/TouchID code from Tabs.swift not in upstream ([`b6fa1ae`](https://github.com/nark/WiredSwift/commit/b6fa1aea2bceb2149fa4abafc2a7d734ca7a7569))
+
+- Make admin password field visible with roundedBorder style ([`b44297d`](https://github.com/nark/WiredSwift/commit/b44297d83c015bf1c70422ec5a184764f62bbf65))
+
+- Use local @State buffer for admin password field ([`940902c`](https://github.com/nark/WiredSwift/commit/940902c1f0d67da3ed7141f963952d14e5052de0))
+
+- Use Locale.preferredLanguages only for language resolution ([`9726178`](https://github.com/nark/WiredSwift/commit/97261781c854ce43372ebaf9ffd8e666f3afc025))
+
+- Use Bundle.module to find localized strings ([`61e190f`](https://github.com/nark/WiredSwift/commit/61e190ffc9b4e1f4a97f234dad3c240599b510b3))
+
+- Use 3 probe nodes for external port check reliability ([`808ba62`](https://github.com/nark/WiredSwift/commit/808ba62064df5fbf4b289a0f2b11e45e0afb33fa))
 
 - Declare wired.account.user.list_offline_users field ([`5f2e4e4`](https://github.com/nark/WiredSwift/commit/5f2e4e42782a3196c972cfc66303b38602b33651))
 
@@ -110,34 +299,6 @@ move to beta 25 clients. See [COMPATIBILITY.md](COMPATIBILITY.md).
 
 - Report actual CPU architecture instead of hardcoded x86_64 ([`2cd615e`](https://github.com/nark/WiredSwift/commit/2cd615e68a7b0cd5ff4e6f8accf2a766aa426e90))
 
-- Handle .idle case in PortStatus color switch ([`537fa73`](https://github.com/nark/WiredSwift/commit/537fa738703a558299e66b3e45f17f7a8513fa00))
-
-- Restore wired.xml discovery for macOS and Linux SPM tests ([`6afaa5b`](https://github.com/nark/WiredSwift/commit/6afaa5b1fea0985c061241f2a4adcad46c0c675a))
-
-- Avoid Bundle.module crash when SPM resource bundle is missing ([`15bde0f`](https://github.com/nark/WiredSwift/commit/15bde0f30977b1501cfaee349bcf8a1f5c980479))
-
-- Align consent dialog keys with main, add idle port status ([`74edb99`](https://github.com/nark/WiredSwift/commit/74edb994582655f43616646b0dfa6644037d569a))
-
-- Clear newAdminPassword after use in all paths ([`bc04f0b`](https://github.com/nark/WiredSwift/commit/bc04f0b666e794443f120818186559f0d6c973ec))
-
-- Fix port TextField resetting to '4' while typing ([`2fb07cb`](https://github.com/nark/WiredSwift/commit/2fb07cb3074982baadc6c58bdaffdbaf401fa7dd))
-
-- Remove persistent consent — port check asks every time, no auto-check ([`e7f4f16`](https://github.com/nark/WiredSwift/commit/e7f4f16bcc3fbd0bb16ba76ade1d7696c5e48c8a))
-
-- Replace check-host.net with EU-hosted portchecker.co, add opt-in consent ([`6f54c88`](https://github.com/nark/WiredSwift/commit/6f54c889d0b902397e6430d7cb2eee05ed431ecb))
-
-- Strip LaunchDaemon/TouchID code from Tabs.swift not in upstream ([`b6fa1ae`](https://github.com/nark/WiredSwift/commit/b6fa1aea2bceb2149fa4abafc2a7d734ca7a7569))
-
-- Make admin password field visible with roundedBorder style ([`b44297d`](https://github.com/nark/WiredSwift/commit/b44297d83c015bf1c70422ec5a184764f62bbf65))
-
-- Use local @State buffer for admin password field ([`940902c`](https://github.com/nark/WiredSwift/commit/940902c1f0d67da3ed7141f963952d14e5052de0))
-
-- Use Locale.preferredLanguages only for language resolution ([`9726178`](https://github.com/nark/WiredSwift/commit/97261781c854ce43372ebaf9ffd8e666f3afc025))
-
-- Use Bundle.module to find localized strings ([`61e190f`](https://github.com/nark/WiredSwift/commit/61e190ffc9b4e1f4a97f234dad3c240599b510b3))
-
-- Use 3 probe nodes for external port check reliability ([`808ba62`](https://github.com/nark/WiredSwift/commit/808ba62064df5fbf4b289a0f2b11e45e0afb33fa))
-
 - Address review feedback on migration robustness ([`3af6210`](https://github.com/nark/WiredSwift/commit/3af62104a42fe13c7dbf5630952d5564b8c5a9cd))
 
 - Don't assign password salt during legacy login ([`b0bc197`](https://github.com/nark/WiredSwift/commit/b0bc197ece171383912f56ddcbe397ec1c7a1682))
@@ -152,6 +313,12 @@ move to beta 25 clients. See [COMPATIBILITY.md](COMPATIBILITY.md).
 
 
 ### Features
+- Warn when files directory is under /Users/ in daemon mode ([`1195dc6`](https://github.com/nark/WiredSwift/commit/1195dc64b0cc4214e017e8b83779cdee934b0781))
+
+- Add German localization support ([`6323528`](https://github.com/nark/WiredSwift/commit/632352832008550eaf323a79344d0055f341ee80))
+
+- External port reachability check + Network tab UI ([`a195460`](https://github.com/nark/WiredSwift/commit/a195460a9e86211d718b404f69d5a54d3645bf70))
+
 - Broadcast offline_list updates on disconnect and on privilege grant ([`84b06f0`](https://github.com/nark/WiredSwift/commit/84b06f081f6f5221075e96e1b0bad1bee18f0a9a))
 
 - End-to-end encrypted offline messages via X25519+ChaCha20-Poly1305 ([`8c0096b`](https://github.com/nark/WiredSwift/commit/8c0096b62bd711269913a68046c092016f9fc78e))
@@ -163,12 +330,6 @@ move to beta 25 clients. See [COMPATIBILITY.md](COMPATIBILITY.md).
 - Fix click handling, 30-day filter, full name, privilege backfill ([`5093249`](https://github.com/nark/WiredSwift/commit/50932495c9fd1147bd637f3267ffa851b732ea4c))
 
 - Implement server-side offline messaging and offline user list ([`0d8713a`](https://github.com/nark/WiredSwift/commit/0d8713afb153b5bf6380b422ebab24ee9067a2ca))
-
-- Warn when files directory is under /Users/ in daemon mode ([`1195dc6`](https://github.com/nark/WiredSwift/commit/1195dc64b0cc4214e017e8b83779cdee934b0781))
-
-- Add German localization support ([`6323528`](https://github.com/nark/WiredSwift/commit/632352832008550eaf323a79344d0055f341ee80))
-
-- External port reachability check + Network tab UI ([`a195460`](https://github.com/nark/WiredSwift/commit/a195460a9e86211d718b404f69d5a54d3645bf70))
 
 - Replace brittle SHA1-detection heuristic with is_legacy DB column ([`6106eeb`](https://github.com/nark/WiredSwift/commit/6106eebae49d26916e81ff5caf556b2cae71d0d1))
 
