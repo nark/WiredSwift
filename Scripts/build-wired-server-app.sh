@@ -505,7 +505,7 @@ if [[ "$SIGNING_MODE" == "developer-id" ]]; then
   while IFS= read -r code; do
     file -b "$code" | grep -q 'Mach-O' || continue
     CODE_INFO="$(codesign -dv "$code" 2>&1)"
-    if [[ "$CODE_INFO" != *"runtime"* || "$CODE_INFO" != *"TeamIdentifier=$APP_TEAM"* ]]; then
+    if ! [[ "$CODE_INFO" =~ flags=0x[0-9a-f]+\([^\)]*runtime ]] || [[ "$CODE_INFO" != *"TeamIdentifier=$APP_TEAM"* ]]; then
       echo "Not signed like the application: $code"
       exit 1
     fi
