@@ -23,6 +23,19 @@ int wired_pq_randombytes(uint8_t *out, size_t outlen)
   }
   return 0;
 }
+#elif defined(_WIN32)
+#include <windows.h>
+#include <bcrypt.h>
+int wired_pq_randombytes(uint8_t *out, size_t outlen)
+{
+  while (outlen > 0) {
+    ULONG chunk = outlen > 0x40000000 ? 0x40000000 : (ULONG)outlen;
+    if (BCryptGenRandom(NULL, out, chunk, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) return -1;
+    out += chunk;
+    outlen -= chunk;
+  }
+  return 0;
+}
 #else
 #error "No system random generator known for this platform"
 #endif
