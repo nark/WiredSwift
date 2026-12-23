@@ -613,7 +613,6 @@ public class P7Socket: NSObject {
                 .addresses(for: self.hostname, port: Port(self.port))
                 .first
             else {
-                print("throwing here")
                 throw P7SocketError.addressResolutionFailed(
                     host: hostname,
                     port: port

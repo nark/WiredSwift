@@ -232,6 +232,50 @@ final class NetworkLayerTests: XCTestCase {
         listener.close()
     }
 
+    private func withPool(_ body: () throws -> Void) rethrows {
+        #if canImport(ObjectiveC)
+        try autoreleasepool(invoking: body)
+        #else
+        try body()
+        #endif
+    }
+
+    /// A Windows application, or any program that loads the library, does not run the main queue.
+    func testDelegatesAreCalledAndConnectionFreedWhileTheMainQueueIsBlocked() throws {
+        let listener = try Socket.tcpListening(port: 0, address: "127.0.0.1")
+        defer { listener.close() }
+        let port = Int(try listener.port())
+        let serverSpec = try XCTUnwrap(P7Spec(withUrl: TestResources.specURL))
+        DispatchQueue.global().async {
+            guard let native = try? listener.accept() else { return }
+            let serverSocket = P7Socket(socket: native, spec: serverSpec)
+            guard (try? serverSocket.accept(compression: .NONE, cipher: .NONE, checksum: .NONE)) != nil else { return }
+            try? self.serveOneConnectionSession(socket: serverSocket, spec: serverSpec, userID: 123)
+        }
+
+        // Semaphores block the main thread, where `wait(for:)` would run its queue.
+        let loggedIn = DispatchSemaphore(value: 0), disconnected = DispatchSemaphore(value: 0)
+        let spy = DelegateSpy()
+        spy.onDidLogin = { _ in loggedIn.signal() }
+        spy.onDisconnected = { _ in disconnected.signal() }
+        weak var freed: Connection?
+        try withPool {
+            let connection = Connection(withSpec: spec, delegate: spy)
+            freed = connection
+            connection.deliveryQueue = DispatchQueue(label: "test.delivery")
+            connection.interactive = false
+            connection.incomingMessageLimit = 1024 * 1024
+            try connection.connect(withUrl: Url(withString: "wired://alice@127.0.0.1:\(port)"), cipher: .NONE, compression: .NONE, checksum: .NONE)
+            XCTAssertEqual(connection.socket.incomingMessageLimit, 1024 * 1024)
+            XCTAssertEqual(loggedIn.wait(timeout: .now() + 5), .success)
+            connection.disconnect()
+            XCTAssertEqual(disconnected.wait(timeout: .now() + 5), .success)
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while freed != nil, Date() < deadline { usleep(20_000) }
+        XCTAssertNil(freed)
+    }
+
     func testConnectionReconnectReestablishesSession() throws {
         let listener = try Socket.tcpListening(port: 0, address: "127.0.0.1")
         let port = Int(try listener.port())
