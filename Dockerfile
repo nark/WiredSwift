@@ -51,7 +51,7 @@ RUN swift build -c release --product wired3 -Xswiftc -DGRDBCUSTOMSQLITE
 RUN set -euo pipefail; \
   BIN_DIR="$(swift build -c release --show-bin-path)"; \
   BIN_PATH="$BIN_DIR/wired3"; \
-  mkdir -p /out/usr/local/bin /out/usr/lib/wired3 /out/usr/share/wired3; \
+  mkdir -p /out/usr/local/bin /out/usr/lib/wired3 /out/usr/share/wired3 /out/usr/share/doc/wired3; \
   cp "$BIN_PATH" /out/usr/lib/wired3/wired3-bin; \
   chmod 0755 /out/usr/lib/wired3/wired3-bin; \
   mapfile -t SWIFT_DEPS < <(ldd "$BIN_PATH" | awk '/=> \// {print $3}' | grep '/swift/' | sort -u); \
@@ -63,7 +63,8 @@ RUN set -euo pipefail; \
   cp "${SWIFT_DEPS[@]}" /out/usr/lib/wired3/; \
   cp /src/Sources/WiredSwift/Resources/wired.xml /out/usr/share/wired3/wired.xml; \
   cp /src/Sources/wired3/banner.png /out/usr/share/wired3/banner.png; \
-  cp /src/Sources/wired3/config.ini /out/usr/share/wired3/config.ini.example
+  cp /src/Sources/wired3/config.ini /out/usr/share/wired3/config.ini.example; \
+  cp /src/LICENSE /src/THIRD_PARTY_LICENSES.txt /out/usr/share/doc/wired3/
 
 FROM ubuntu:22.04 AS runtime
 
@@ -97,6 +98,7 @@ RUN groupadd --system wired3 \
 
 COPY --from=builder /out/usr/lib/wired3 /usr/lib/wired3
 COPY --from=builder /out/usr/share/wired3 /usr/share/wired3
+COPY --from=builder /out/usr/share/doc/wired3 /usr/share/doc/wired3
 
 RUN cat > /usr/local/bin/wired3 <<'EOF'
 #!/usr/bin/env bash

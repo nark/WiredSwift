@@ -182,6 +182,9 @@ chmod 755 "$RESOURCES_DIR/$SERVER_BINARY_NAME"
 cp "$ROOT_DIR/Sources/WiredSwift/Resources/wired.xml" "$RESOURCES_DIR/wired.xml"
 cp "$ROOT_DIR/Sources/wired3/banner.png" "$RESOURCES_DIR/banner.png"
 
+# The licences, opened by the Help menu.
+cp "$ROOT_DIR/LICENSE" "$ROOT_DIR/THIRD_PARTY_LICENSES.txt" "$RESOURCES_DIR/"
+
 echo "==> Copying SwiftPM resource bundles"
 BUNDLE_SOURCE_DIR="$ROOT_DIR/.build/$BUILD_CONFIG-${TARGET_ARCHS[0]}/$BUILD_CONFIG"
 shopt -s nullglob
@@ -472,7 +475,13 @@ esac
 echo "==> Creating distribution archives"
 rm -f "$APP_ZIP_PATH" "$SERVER_ZIP_PATH"
 ditto -c -k --norsrc --noextattr --noqtn --noacl --keepParent "$APP_DIR" "$APP_ZIP_PATH"
-ditto -c -k --norsrc --noextattr --noqtn --noacl --keepParent "$DIST_SERVER_BINARY" "$SERVER_ZIP_PATH"
+# The program alone at the root of its archive, with the licences beside it.
+SERVER_ZIP_DIR="$ROOT_DIR/dist/$SERVER_BINARY_NAME-archive"
+rm -rf "${SERVER_ZIP_DIR:?}"
+mkdir -p "$SERVER_ZIP_DIR"
+cp "$DIST_SERVER_BINARY" "$ROOT_DIR/LICENSE" "$ROOT_DIR/THIRD_PARTY_LICENSES.txt" "$SERVER_ZIP_DIR/"
+ditto -c -k --norsrc --noextattr --noqtn --noacl "$SERVER_ZIP_DIR" "$SERVER_ZIP_PATH"
+rm -rf "${SERVER_ZIP_DIR:?}"
 
 if [[ "$NOTARIZE" == "1" ]]; then
   if [[ -z "$SIGNING_IDENTITY" ]]; then
