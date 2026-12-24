@@ -1,5 +1,16 @@
 import SwiftUI
 
+/// The licences of the software made by others, placed in the bundle by
+/// Scripts/build-wired-server-app.sh. A build without it has nothing to open.
+enum Licences {
+    static var file: URL? { Bundle.main.url(forResource: "THIRD_PARTY_LICENSES", withExtension: "txt") }
+
+    static func open() {
+        guard let file else { return }
+        NSWorkspace.shared.open(file)
+    }
+}
+
 @available(macOS 14.0, *)
 public struct WiredServerApplication: App {
     @StateObject private var model = WiredServerViewModel()
@@ -34,6 +45,8 @@ public struct WiredServerApplication: App {
                 Button(L("menu.help")) { NSApplication.shared.showHelp(nil) }
                     .keyboardShortcut("?", modifiers: .command)
                     .disabled(Bundle.main.object(forInfoDictionaryKey: "CFBundleHelpBookName") == nil)
+                Button(L("menu.licences")) { Licences.open() }
+                    .disabled(Licences.file == nil)
             }
         }
     }

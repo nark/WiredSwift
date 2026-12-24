@@ -1,0 +1,165 @@
+{
+  "introduction": [
+    "Wired Server contains software made by others. Thank you to the people who wrote it.",
+    "Here are the licences it comes with.",
+    "",
+    "Wired Server itself is free software under the BSD licence: see LICENSE, beside this file.",
+    "",
+    "This product includes software developed by the \"Marcin Krzyzanowski\" (http://krzyzanowskim.com/)."
+  ],
+  "resolved": [
+    "Package.resolved"
+  ],
+  "sources": [
+    ".build/checkouts"
+  ],
+  "vendored": [
+    "Vendor",
+    "Sources/CWiredPQ/vendor"
+  ],
+  "components": [
+    {
+      "name": "AEXML",
+      "address": "https://github.com/tadija/AEXML",
+      "used": "on the Mac and on Linux",
+      "package": "aexml",
+      "texts": [
+        "AEXML/LICENSE"
+      ]
+    },
+    {
+      "name": "CryptoSwift",
+      "address": "https://github.com/krzyzanowskim/CryptoSwift",
+      "used": "on the Mac and on Linux",
+      "package": "cryptoswift",
+      "texts": [
+        "CryptoSwift/LICENSE"
+      ]
+    },
+    {
+      "name": "Swift Crypto",
+      "address": "https://github.com/apple/swift-crypto",
+      "used": "on the Mac and on Linux",
+      "package": "swift-crypto",
+      "texts": [
+        "swift-crypto/LICENSE.txt",
+        "swift-crypto/NOTICE.txt"
+      ]
+    },
+    {
+      "name": "BoringSSL (part of Swift Crypto)",
+      "address": "https://boringssl.googlesource.com/boringssl",
+      "used": "on Linux",
+      "texts": [
+        "boringssl.txt",
+        "swift-crypto/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "mlkem-native",
+      "address": "https://github.com/pq-code-package/mlkem-native",
+      "used": "on the Mac and on Linux",
+      "texts": [
+        "Sources/CWiredPQ/vendor/mlkem-native/LICENSE"
+      ]
+    },
+    {
+      "name": "mldsa-native",
+      "address": "https://github.com/pq-code-package/mldsa-native",
+      "used": "on the Mac and on Linux",
+      "texts": [
+        "Sources/CWiredPQ/vendor/mldsa-native/LICENSE"
+      ]
+    },
+    {
+      "name": "Queuer",
+      "address": "https://github.com/FabrizioBrancati/Queuer",
+      "used": "on the Mac and on Linux",
+      "package": "queuer",
+      "texts": [
+        "Queuer/LICENSE"
+      ]
+    },
+    {
+      "name": "Socket.swift",
+      "address": "https://github.com/BiAtoms/Socket.swift",
+      "used": "on the Mac and on Linux",
+      "texts": [
+        "Vendor/SocketSwift/LICENSE"
+      ]
+    },
+    {
+      "name": "DataCompression",
+      "address": "https://github.com/mw99/DataCompression",
+      "used": "on the Mac",
+      "package": "datacompression",
+      "texts": [
+        "DataCompression/LICENSE"
+      ]
+    },
+    {
+      "name": "GRDB",
+      "address": "https://github.com/groue/GRDB.swift",
+      "used": "on the Mac and on Linux",
+      "package": "grdb.swift",
+      "texts": [
+        "GRDB.swift/LICENSE"
+      ]
+    },
+    {
+      "name": "Swift Argument Parser",
+      "address": "https://github.com/apple/swift-argument-parser",
+      "used": "on the Mac and on Linux",
+      "package": "swift-argument-parser",
+      "texts": [
+        "swift-argument-parser/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "Sparkle",
+      "address": "https://github.com/sparkle-project/Sparkle",
+      "used": "in the Wired Server application for the Mac",
+      "package": "sparkle",
+      "texts": [
+        "Sparkle/LICENSE"
+      ]
+    },
+    {
+      "name": "Swift runtime and Foundation",
+      "address": "https://github.com/swiftlang",
+      "used": "on Linux",
+      "texts": [
+        "swift.txt"
+      ]
+    },
+    {
+      "name": "ICU",
+      "address": "https://github.com/unicode-org/icu",
+      "used": "on Linux",
+      "texts": [
+        "icu.txt"
+      ]
+    },
+    {
+      "name": "libxml2",
+      "address": "https://gitlab.gnome.org/GNOME/libxml2",
+      "used": "in the packages for Linux",
+      "texts": [
+        "libxml2.txt"
+      ]
+    },
+    {
+      "name": "liblzma (XZ Utils)",
+      "address": "https://tukaani.org/xz/",
+      "used": "in the packages for Linux",
+      "texts": [
+        "liblzma.txt"
+      ]
+    }
+  ],
+  "not_shipped": {
+    "swift-asn1": "Swift Crypto needs it for a part of itself that is not used here",
+    "swift-docc-plugin": "makes the documentation of the library",
+    "swift-docc-symbolkit": "makes the documentation of the library"
+  }
+}

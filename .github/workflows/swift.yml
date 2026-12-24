@@ -44,6 +44,9 @@ jobs:
       - name: Resolve Dependencies
         run: swift package resolve
 
+      - name: Check the third-party licences
+        run: python3 Scripts/third-party-licences.py check --all
+
       - name: Build wired3
         run: swift build -v --product wired3
 

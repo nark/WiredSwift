@@ -1,5 +1,6 @@
 "window.title" = "Wired Server";
 "menu.help" = "Wired Server-Hilfe";
+"menu.licences" = "Lizenzen";
 "alert.error.title" = "Fehler";
 "alert.privileged_update.title" = "Server-Update verfügbar";
 "alert.privileged_update.message" = "Eine neue Version der Server-Binary ist in dieser App enthalten. Jetzt installieren? Ihr Administrator-Passwort wird benötigt.";
