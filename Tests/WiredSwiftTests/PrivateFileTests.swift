@@ -61,12 +61,10 @@ final class PrivateFileTests: XCTestCase {
 
     #if os(Windows)
     /// The check used by the other tests must be able to fail: an ordinary file is not private.
+    /// One of Windows itself, which everyone reads: an ordinary account can write none for others to see.
     func testAnOrdinaryFileIsNotTakenForAPrivateOne() throws {
-        let shared = URL(fileURLWithPath: ProcessInfo.processInfo.environment["PUBLIC"] ?? "C:\\Users\\Public")
-            .appendingPathComponent("wired-\(UUID().uuidString).txt")
-        try Data("x".utf8).write(to: shared)
-        defer { try? FileManager.default.removeItem(at: shared) }
-        XCTAssertFalse(try PrivateFile.isPrivate(atPath: shared.path))
+        let windows = ProcessInfo.processInfo.environment["SystemRoot"] ?? "C:\\Windows"
+        XCTAssertFalse(try PrivateFile.isPrivate(atPath: windows + "\\System32\\kernel32.dll"))
     }
 
     func testAppendAddsAtTheEnd() throws {
