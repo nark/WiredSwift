@@ -33,6 +33,9 @@ final class WiredServerViewModel: ObservableObject {
     @Published var filesDirectory: String = ""
     @Published var filesReindexInterval: Int = 3600
     @Published var databaseSnapshotInterval: Int = 86400
+    /// Files of the chats: seconds, and megabytes.
+    @Published var chatFilesRetention: Int = 86400
+    @Published var chatFilesStorage: Int = 512
     @Published var eventRetentionPolicy: String = "never"
 
     @Published var serverName: String = "Wired Server"
@@ -655,6 +658,14 @@ final class WiredServerViewModel: ObservableObject {
         }
     }
 
+    func saveChatFilesSettings() {
+        withConfig { config in
+            config["attachments", "chat_retention"] = String(chatFilesRetention)
+            config["attachments", "chat_storage"] = String(chatFilesStorage)
+        }
+        statusMessage = reloadServerIfPossible() ? L("status.files_settings_saved_reloaded") : L("status.files_settings_saved")
+    }
+
     func saveDatabaseSettings() {
         databaseSnapshotInterval = max(0, databaseSnapshotInterval)
         if !eventRetentionOptions.contains(where: { $0.id == eventRetentionPolicy }) {
@@ -980,6 +991,8 @@ final class WiredServerViewModel: ObservableObject {
         filesDirectory = stringValue(config["server", "files"], default: runtimeFilesPath)
         filesReindexInterval = intValue(config["settings", "reindex_interval"], default: 3600)
         databaseSnapshotInterval = max(0, intValue(config["database", "snapshot_interval"], default: 86400))
+        chatFilesRetention = max(60, intValue(config["attachments", "chat_retention"], default: 86400))
+        chatFilesStorage = max(32, intValue(config["attachments", "chat_storage"], default: 512))
 
         let rawRetentionPolicy = stringValue(config["database", "event_retention"], default: "never")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1545,6 +1558,10 @@ register_with_trackers = no
 [database]
 snapshot_interval = 86400
 event_retention = never
+
+[attachments]
+chat_retention = 86400
+chat_storage = 512
 
 [advanced]
 compression = ALL

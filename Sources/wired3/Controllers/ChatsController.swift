@@ -668,8 +668,25 @@ public class ChatsController: TableController {
             if let c = chat.client(withID: client.userID) {
                 removeUser(chatID: chatID, client: c, broadcastLeave: broadcastLeaves)
             }
+            // An invitation holds the session, which is over.
+            if let privateChat = chat as? PrivateChat, privateChat.isInvited(client: client) {
+                privateChat.removeInvitation(client: client)
+                removeIfOver(privateChat)
+            }
         }
     }
+
+    /// A private chat ends when the last person leaves it: nobody can find it again. Kept, it would
+    /// stay in memory, with the sessions of those who were invited, as long as the server runs.
+    private func removeIfOver(_ chat: PrivateChat) {
+        var isEmpty = true
+        chat.withClients { _ in isEmpty = false }
+        guard isEmpty else { return }
+        remove(chat: chat)
+    }
+
+    /// Number of private chats in memory, for tests.
+    var privateChatCount: Int { chatsLock.concurrentlyRead { self.privateChats.count } }
 
     /// Number of sessions with a chat rate-limit history, for tests.
     var trackedChatRateSessions: Int {
@@ -715,6 +732,7 @@ public class ChatsController: TableController {
                     App.serverController.send(message: reply, client: chatClient)
                 }
             }
+            if let privateChat = chat as? PrivateChat { removeIfOver(privateChat) }
         }
     }
 

@@ -318,6 +318,18 @@ struct NetworkTabView: View {
 struct FilesTabView: View {
     @EnvironmentObject private var model: WiredServerViewModel
 
+    /// The usual values, and the one written by hand in the configuration when it is another.
+    static func choices(_ usual: [Int], with current: Int) -> [Int] {
+        usual.contains(current) ? usual : (usual + [current]).sorted()
+    }
+
+    private static func duration(_ seconds: Int) -> String {
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .full
+        formatter.allowedUnits = seconds % 86_400 == 0 ? [.day] : [.day, .hour, .minute, .second]
+        return formatter.string(from: TimeInterval(seconds)) ?? "\(seconds) s"
+    }
+
     var body: some View {
         SettingsScrollPane {
             Form {
@@ -367,6 +379,26 @@ struct FilesTabView: View {
                             Task { await model.reindexNow() }
                         }
                     }
+                }
+
+                Section(L("files.chats.section")) {
+                    Picker(L("files.chats.retention"), selection: $model.chatFilesRetention) {
+                        ForEach(Self.choices([600, 3_600, 86_400, 604_800, 2_592_000], with: model.chatFilesRetention), id: \.self) { seconds in
+                            Text(Self.duration(seconds)).tag(seconds)
+                        }
+                    }
+                    .onChange(of: model.chatFilesRetention) { _ in model.saveChatFilesSettings() }
+
+                    Picker(L("files.chats.storage"), selection: $model.chatFilesStorage) {
+                        ForEach(Self.choices([128, 512, 2_048, 10_240], with: model.chatFilesStorage), id: \.self) { megabytes in
+                            Text(ByteCountFormatter.string(fromByteCount: Int64(megabytes) * 1_048_576, countStyle: .memory)).tag(megabytes)
+                        }
+                    }
+                    .onChange(of: model.chatFilesStorage) { _ in model.saveChatFilesSettings() }
+
+                    Text(L("files.chats.help"))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
             .formStyle(.grouped)

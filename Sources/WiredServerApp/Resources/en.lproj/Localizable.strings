@@ -260,3 +260,7 @@
 "error.server_update.rolled_back.stopped" = "The new version of the server did not start. The previous one (%@) was put back, but it does not start either.";
 "error.server_update.rollback_failed" = "The new version of the server did not start, and the previous one could not be put back. The copy made before the update is in this folder:";
 "error.server_update.did_not_stop" = "The server did not stop.";
+"files.chats.section" = "Files Sent in Chats";
+"files.chats.retention" = "Keep for";
+"files.chats.storage" = "Use at most";
+"files.chats.help" = "Beyond this space, the oldest go first. Files of the boards stay with their post, those of private messages for 30 days.";

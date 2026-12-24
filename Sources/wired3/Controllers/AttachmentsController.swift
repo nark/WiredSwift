@@ -146,7 +146,9 @@ public final class AttachmentsController {
     static let maxPersistentBoardBytes: UInt64 = 512 * 1_024 * 1_024
     static let chunkSizeLimitBytes = 256 * 1_024
     static let stagingTTL: TimeInterval = 10 * 60
-    static let chatEphemeralTTL: TimeInterval = 10 * 60
+    /// How long the files of a chat are kept, and how much they may take together.
+    static let defaultChatRetention: TimeInterval = 24 * 60 * 60
+    static let defaultChatStorageBytes: UInt64 = 512 * 1_024 * 1_024
     static let directMessageEphemeralTTL: TimeInterval = 30 * 24 * 60 * 60
 
     private let workingDirectoryPath: String
@@ -161,6 +163,9 @@ public final class AttachmentsController {
     private var stagedAttachments: [String: StagedAttachment] = [:]
     private var ephemeralAttachments: [String: EphemeralAttachment] = [:]
 
+    private var chatRetention = AttachmentsController.defaultChatRetention
+    private var chatStorageBytes = AttachmentsController.defaultChatStorageBytes
+
     private var cleanupTimer: DispatchSourceTimer?
     private let cleanupQueue = DispatchQueue(label: "wired.attachments.cleanup")
 
@@ -174,7 +179,75 @@ public final class AttachmentsController {
         self.persistentDirectory = attachmentsBase.stringByAppendingPathComponent(path: "store")
         prepareStorageDirectories()
         createTablesIfNeeded()
+        removeForgottenFiles()
         startCleanupTimer()
+    }
+
+    /// Settings of the administrator. At least a minute, and room for one message full of files.
+    func setChatLimits(retention: TimeInterval, storageBytes: UInt64, atLeast floor: UInt64 = maxTotalAttachmentBytesPerMessage) {
+        stateLock.lock()
+        chatRetention = max(60, retention)
+        chatStorageBytes = max(floor, storageBytes)
+        // Shortened, it applies to what is already there.
+        for (id, ephemeral) in ephemeralAttachments where ephemeral.target.kind == .chat {
+            ephemeralAttachments[id]?.expiresAt = min(ephemeral.expiresAt, Date().addingTimeInterval(chatRetention))
+        }
+        stateLock.unlock()
+        makeRoomForChats()
+    }
+
+    /// What is known of the files of a chat is in memory: after a restart nobody can ask for them,
+    /// and they would stay on the disk for ever. Those of private messages are in the database.
+    private func removeForgottenFiles() {
+        for name in (try? fileManager.contentsOfDirectory(atPath: stagingDirectory)) ?? [] {
+            try? fileManager.removeItem(atPath: stagingDirectory.stringByAppendingPathComponent(path: name))
+        }
+        guard let known = storedMessageAttachmentIDs() else { return }
+        for name in (try? fileManager.contentsOfDirectory(atPath: ephemeralDirectory)) ?? [] where name.hasSuffix(".bin") {
+            guard !known.contains(String(name.dropLast(4)).lowercased()) else { continue }
+            try? fileManager.removeItem(atPath: ephemeralDirectory.stringByAppendingPathComponent(path: name))
+        }
+    }
+
+    /// Nil when the database cannot tell: nothing is removed then.
+    private func storedMessageAttachmentIDs() -> Set<String>? {
+        var db: OpaquePointer?
+        guard openSharedDatabase(databasePath, &db) == SQLITE_OK, let db else { return nil }
+        defer { sqlite3_close(db) }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT id FROM message_attachments;", -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
+        defer { sqlite3_finalize(statement) }
+        var ids: Set<String> = []
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW: if let text = sqlite3_column_text(statement, 0) { ids.insert(String(cString: text).lowercased()) }
+            case SQLITE_DONE: return ids
+            default: return nil
+            }
+        }
+    }
+
+    /// Beyond the space allowed, the oldest file of whoever takes the most goes first: one person
+    /// who sends a lot does not push out what the others have sent.
+    private func makeRoomForChats() {
+        var paths: [String] = []
+        stateLock.lock()
+        var files = ephemeralAttachments.filter { $0.value.target.kind == .chat }
+        var total = files.reduce(UInt64(0)) { $0 + $1.value.descriptor.size }
+        while total > chatStorageBytes {
+            let byOwner = Dictionary(grouping: files, by: { $0.value.ownerUserID })
+            let largest = byOwner.max { one, other in
+                let sizes = (one.value.reduce(UInt64(0)) { $0 + $1.value.descriptor.size }, other.value.reduce(UInt64(0)) { $0 + $1.value.descriptor.size })
+                return sizes.0 == sizes.1 ? one.key > other.key : sizes.0 < sizes.1
+            }
+            guard let oldest = largest?.value.min(by: { $0.value.createdAt < $1.value.createdAt }) else { break }
+            total -= oldest.value.descriptor.size
+            files.removeValue(forKey: oldest.key)
+            ephemeralAttachments.removeValue(forKey: oldest.key)
+            paths.append(oldest.value.filePath)
+        }
+        stateLock.unlock()
+        for path in paths { try? fileManager.removeItem(atPath: path) }
     }
 
     deinit {
@@ -572,7 +645,7 @@ public final class AttachmentsController {
         for rawID in ids {
             let id = rawID.lowercased()
             if var ephemeral = ephemeralAttachments[id] {
-                ephemeral.expiresAt = Date().addingTimeInterval(Self.ephemeralTTL(for: ephemeral.target))
+                ephemeral.expiresAt = Date().addingTimeInterval(ephemeralTTL(for: ephemeral.target))
                 ephemeralAttachments[id] = ephemeral
             }
             _ = refreshMessageAttachmentLifetime(id: id)
@@ -596,19 +669,23 @@ public final class AttachmentsController {
         timer.resume()
     }
 
-    private func cleanupExpiredAttachments() {
-        let now = Date()
+    func cleanupExpiredAttachments(now: Date = Date()) {
         var stagedToDelete: [String] = []
         var ephemeralToDelete: [String] = []
         var stagedIDsToRemove: [String] = []
         var ephemeralIDsToRemove: [String] = []
+
+        // Nobody can read any more what was sent in a private chat that has ended.
+        let chatIDs = stateLock.withLock { Set(ephemeralAttachments.values.compactMap { $0.target.kind == .chat ? $0.target.chatID : nil }) }
+        let endedChatIDs = chatIDs.filter { App?.chatsController != nil && App.chatsController.chat(withID: $0) == nil }
 
         stateLock.lock()
         for (id, staged) in stagedAttachments where staged.expiresAt <= now {
             stagedToDelete.append(staged.filePath)
             stagedIDsToRemove.append(id)
         }
-        for (id, ephemeral) in ephemeralAttachments where ephemeral.expiresAt <= now {
+        for (id, ephemeral) in ephemeralAttachments
+        where ephemeral.expiresAt <= now || (ephemeral.target.kind == .chat && ephemeral.target.chatID.map(endedChatIDs.contains) == true) {
             ephemeralToDelete.append(ephemeral.filePath)
             ephemeralIDsToRemove.append(id)
         }
@@ -778,14 +855,15 @@ public final class AttachmentsController {
         }
     }
 
-    private static func ephemeralTTL(for target: AttachmentTarget) -> TimeInterval {
+    /// With `stateLock` held.
+    private func ephemeralTTL(for target: AttachmentTarget) -> TimeInterval {
         switch target.kind {
         case .chat:
-            return Self.chatEphemeralTTL
+            return chatRetention
         case .directMessage:
             return Self.directMessageEphemeralTTL
         case .board, .thread, .post:
-            return Self.chatEphemeralTTL
+            return Self.stagingTTL
         }
     }
 
@@ -1381,13 +1459,14 @@ public final class AttachmentsController {
                 target: staged.target,
                 filePath: finalPath,
                 createdAt: staged.createdAt,
-                expiresAt: Date().addingTimeInterval(Self.ephemeralTTL(for: staged.target))
+                expiresAt: Date().addingTimeInterval(stateLock.withLock { ephemeralTTL(for: staged.target) })
             )
 
             stateLock.lock()
             stagedAttachments.removeValue(forKey: id)
             ephemeralAttachments[id] = ephemeral
             stateLock.unlock()
+            makeRoomForChats()
             return true
 
         case .directMessage:
@@ -1405,7 +1484,7 @@ public final class AttachmentsController {
                 ownerLogin: staged.ownerLogin,
                 recipientLogin: recipientLogin,
                 createdAt: staged.createdAt,
-                expiresAt: Date().addingTimeInterval(Self.ephemeralTTL(for: staged.target))
+                expiresAt: Date().addingTimeInterval(stateLock.withLock { ephemeralTTL(for: staged.target) })
             )
             guard upsertMessageAttachmentRow(row) else {
                 return false

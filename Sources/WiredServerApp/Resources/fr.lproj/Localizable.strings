@@ -260,3 +260,7 @@
 "error.server_update.rolled_back.stopped" = "La nouvelle version du serveur n’a pas démarré. La précédente (%@) a été remise en place, mais elle ne démarre pas non plus.";
 "error.server_update.rollback_failed" = "La nouvelle version du serveur n’a pas démarré, et la précédente n’a pas pu être remise en place. La copie faite avant la mise à jour est dans ce dossier :";
 "error.server_update.did_not_stop" = "Le serveur ne s’est pas arrêté.";
+"files.chats.section" = "Fichiers envoyés dans les discussions";
+"files.chats.retention" = "Garder pendant";
+"files.chats.storage" = "Utiliser au plus";
+"files.chats.help" = "Au-delà de cet espace, les plus anciens sont effacés d’abord. Les fichiers des forums restent avec leur message, ceux des messages privés 30 jours.";

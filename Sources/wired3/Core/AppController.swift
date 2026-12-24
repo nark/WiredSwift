@@ -127,6 +127,7 @@ public class AppController {
         self.boardsController = BoardsController(databasePath: self.databaseURL.path)
         self.attachmentsController = AttachmentsController(workingDirectoryPath: self.workingDirectoryPath,
                                                            databasePath: self.databaseURL.path)
+        self.applyAttachmentSettings()
         self.indexController = IndexController(databaseController: self.databaseController,
                                                filesController: self.filesController)
 
@@ -242,6 +243,7 @@ public class AppController {
         }
 
         reloadLogLevel()
+        applyAttachmentSettings()
 
         if let raw = self.config["server", "files"] as? String {
             let newPath = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -316,6 +318,23 @@ public class AppController {
             }
         }
         return defaultInterval
+    }
+
+    /// The files of the chats: how long, and how much. A value that is no number is the default.
+    func applyAttachmentSettings() {
+        func number(_ key: String) -> Int? {
+            if let value = self.config["attachments", key] as? Int { return value }
+            guard let raw = self.config["attachments", key] as? String else { return nil }
+            if let value = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)), value > 0 { return value }
+            Logger.warning("Invalid attachments.\(key) value '\(raw)'. Falling back to default.")
+            return nil
+        }
+        let retention = number("chat_retention").map { TimeInterval($0) } ?? AttachmentsController.defaultChatRetention
+        let storage = number("chat_storage").map { UInt64(clamping: $0).multipliedReportingOverflow(by: 1_024 * 1_024) }
+        attachmentsController?.setChatLimits(
+            retention: retention,
+            storageBytes: storage.map { $0.overflow ? .max : $0.partialValue } ?? AttachmentsController.defaultChatStorageBytes
+        )
     }
 
     private func resolvedSnapshotInterval() -> TimeInterval {

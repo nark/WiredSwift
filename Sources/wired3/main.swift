@@ -354,6 +354,10 @@ reindex_interval = 3600
 snapshot_interval = 86400
 event_retention = never
 
+[attachments]
+chat_retention = 86400
+chat_storage = 512
+
 [advanced]
 compression = ALL
 cipher = SECURE_ONLY

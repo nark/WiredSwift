@@ -260,3 +260,7 @@
 "error.server_update.rolled_back.stopped" = "Die neue Version des Servers ist nicht gestartet. Die bisherige (%@) wurde wiederhergestellt, startet aber ebenfalls nicht.";
 "error.server_update.rollback_failed" = "Die neue Version des Servers ist nicht gestartet, und die bisherige konnte nicht wiederhergestellt werden. Die Kopie von vor dem Update liegt in diesem Ordner:";
 "error.server_update.did_not_stop" = "Der Server hat nicht angehalten.";
+"files.chats.section" = "In Chats gesendete Dateien";
+"files.chats.retention" = "Aufbewahren für";
+"files.chats.storage" = "Höchstens verwenden";
+"files.chats.help" = "Darüber hinaus werden die ältesten zuerst gelöscht. Dateien der Boards bleiben bei ihrem Beitrag, die privater Nachrichten 30 Tage.";
