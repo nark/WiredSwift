@@ -149,4 +149,39 @@ final class ChatFilesIntegrationTests: SerializedIntegrationTestCase {
         _ = AttachmentsController(workingDirectoryPath: runtime.rootURL.path, databasePath: runtime.dbPath)
         XCTAssertEqual(files.map { $0.lowercased() }, ["\(direct.lowercased()).bin"])
     }
+
+    /// The rights are those of the board a thread is in now, not of the one its files were sent to.
+    func testTheFilesOfAMovedThreadObeyItsNewBoard() throws {
+        let admin = try enter()
+        defer { admin.socket.disconnect() }
+        let reader = User(username: "it_reader", password: "secret".sha256())
+        reader.passwordSalt = UUID().uuidString
+        reader.group = "readers"
+        XCTAssertTrue(App.usersController.save(user: reader))
+        let one = try connectAndAuthenticate(runtime: runtime, username: "it_reader", password: "secret")
+        defer { one.socket.disconnect() }
+
+        func ask(_ name: String, _ fields: [String: Any]) throws {
+            let message = P7Message(withName: name, spec: admin.socket.spec)
+            for (field, value) in fields { message.addParameter(field: field, value: value) }
+            XCTAssertTrue(admin.socket.write(message))
+            _ = try readMessage(from: admin.socket, expectedName: "wired.okay", maxReads: 40)
+        }
+        for (path, isOpen) in [("Open", true), ("Closed", false)] {
+            try ask("wired.board.add_board", [
+                "wired.board.board": path, "wired.board.owner": "it_admin", "wired.board.owner.read": true, "wired.board.owner.write": true,
+                "wired.board.group": "admin", "wired.board.group.read": true, "wired.board.group.write": true,
+                "wired.board.everyone.read": isOpen, "wired.board.everyone.write": false
+            ])
+        }
+        let file = try uploadAttachment(socket: admin.socket, name: "a.bin", mediaType: "application/octet-stream", data: Data(repeating: 1, count: 100)) {
+            $0.addParameter(field: "wired.board.board", value: "Open")
+        }
+        try ask("wired.board.add_thread", ["wired.board.board": "Open", "wired.board.subject": "S", "wired.board.text": "T", "wired.attachment.ids": [file]])
+        XCTAssertTrue(try isThere(file, for: one))
+        let thread = try XCTUnwrap(App.boardsController.getThreads(forBoard: "Open").first)
+        try ask("wired.board.move_thread", ["wired.board.thread": thread.uuid, "wired.board.new_board": "Closed"])
+        XCTAssertFalse(try isThere(file, for: one))
+        XCTAssertTrue(try isThere(file, for: admin))
+    }
 }
