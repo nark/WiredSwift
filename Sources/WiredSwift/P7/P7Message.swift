@@ -349,6 +349,7 @@ public class P7Message: NSObject {
                         // append field ID
                         if let fieldID = UInt32(fieldIDStr) {
                             if omittingFieldIDs.contains(fieldID) { continue }
+                            let start = data.count
                             data.append(uint32: fieldID, bigEndian: true)
 
                             // append value
@@ -431,6 +432,13 @@ public class P7Message: NSObject {
                                 } else {
                                     data.append(uint32: 0, bigEndian: true)
                                 }
+                            }
+
+                            // A number without its value would be read with what follows it: every
+                            // field after that one was lost.
+                            if data.count == start + 4 {
+                                data.removeSubrange(start..<data.count)
+                                Logger.error("WARNING: No usable value for field '\(field)', left out")
                             }
                         }
                     }

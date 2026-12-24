@@ -382,4 +382,24 @@ final class P7MessageTests: XCTestCase {
         XCTAssertEqual(msg.name, "wired.send_login")
         XCTAssertEqual(msg.stringList(forField: "wired.account.groups"), [])
     }
+
+    /// A picture given as text wrote its number and no value: what followed was lost, more or less
+    /// often since the fields are written in no fixed order.
+    func testAFieldWithoutAUsableValueLosesNoOther() {
+        for _ in 0..<40 {
+            let sent = P7Message(withName: "wired.user.info", spec: spec)
+            sent.addParameter(field: "wired.user.icon", value: "")
+            sent.addParameter(field: "wired.user.login_time", value: "hier")
+            sent.addParameter(field: "wired.user.id", value: UInt32(7))
+            sent.addParameter(field: "wired.user.nick", value: "Léa")
+            sent.addParameter(field: "wired.user.status", value: "")
+            sent.addParameter(field: "wired.user.login", value: "lea")
+            let read = P7Message(withData: sent.bin(), spec: spec)
+            XCTAssertEqual(read.uint32(forField: "wired.user.id"), 7)
+            XCTAssertEqual(read.string(forField: "wired.user.nick"), "Léa")
+            XCTAssertEqual(read.string(forField: "wired.user.status"), "")
+            XCTAssertEqual(read.string(forField: "wired.user.login"), "lea")
+            XCTAssertNil(read.data(forField: "wired.user.icon"))
+        }
+    }
 }
