@@ -31,6 +31,8 @@ public class Chat: FetchableRecord, PersistableRecord {
 
     // ── État in-memory (non persisté) ──────────────────────────────────────
     private var clients: [UInt32: Client] = [:]
+    /// Who is there, in the order they arrived: that is how people are listed.
+    private var arrivals: [UInt32] = []
     private var clientsLock: Lock = Lock()
 
     // MARK: - FetchableRecord
@@ -116,7 +118,7 @@ public class Chat: FetchableRecord, PersistableRecord {
     /// - Parameter body: A closure called once per connected `Client`.
     public func withClients(_ body: (Client) -> Void) {
         clientsLock.concurrentlyRead {
-            for (_, client) in clients { body(client) }
+            for userID in arrivals { if let client = clients[userID] { body(client) } }
         }
     }
 
@@ -124,14 +126,19 @@ public class Chat: FetchableRecord, PersistableRecord {
     ///
     /// - Parameter client: The `Client` joining the room.
     public func addClient(_ client: Client) {
-        clientsLock.exclusivelyWrite { self.clients[client.userID] = client }
+        clientsLock.exclusivelyWrite {
+            if self.clients.updateValue(client, forKey: client.userID) == nil { self.arrivals.append(client.userID) }
+        }
     }
 
     /// Removes the client with the given user ID from this chat room.
     ///
     /// - Parameter userID: The server-assigned numeric identifier of the client to remove.
     public func removeClient(_ userID: UInt32) {
-        clientsLock.exclusivelyWrite { self.clients[userID] = nil }
+        clientsLock.exclusivelyWrite {
+            self.clients[userID] = nil
+            self.arrivals.removeAll { $0 == userID }
+        }
     }
 }
 

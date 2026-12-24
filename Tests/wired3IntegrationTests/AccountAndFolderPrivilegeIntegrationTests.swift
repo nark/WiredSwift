@@ -326,6 +326,33 @@ final class AccountAndFolderPrivilegeIntegrationTests: SerializedIntegrationTest
         XCTAssertEqual(try readMessage(from: visitor, expectedName: "wired.user.info", maxReads: 40).string(forField: "wired.file.path"), "")
     }
 
+    func testPeopleAreListedInTheOrderTheyArrived() throws {
+        let runtime = try startRuntime()
+        defer { try? runtime.stop(cleanup: true) }
+        var people: [SyncUserClient] = []
+        defer { for one in people { one.socket.disconnect() } }
+
+        func join(_ socket: P7Socket) throws -> [UInt32] {
+            let join = P7Message(withName: "wired.chat.join_chat", spec: socket.spec)
+            join.addParameter(field: "wired.chat.id", value: UInt32(1))
+            XCTAssertTrue(socket.write(join))
+            var listed: [UInt32] = []
+            for _ in 0..<60 {
+                let reply = try readMessage(from: socket, expectedNames: ["wired.chat.user_list", "wired.chat.user_list.done"], maxReads: 40)
+                if reply.name == "wired.chat.user_list.done" { break }
+                if let id = reply.uint32(forField: "wired.user.id") { listed.append(id) }
+            }
+            return listed
+        }
+        for _ in 0..<9 { people.append(try connectAndAuthenticate(runtime: runtime, username: "it_admin", password: "secret")) }
+        // Not in the order they logged in: joining is arriving.
+        let order = [4, 0, 7, 2, 8, 1, 6, 3, 5].map { people[$0] }
+        for (index, one) in order.enumerated() {
+            let listed = try join(one.socket)
+            XCTAssertEqual(listed.filter { $0 != one.userID }, order.prefix(index).map(\.userID))
+        }
+    }
+
     private func startRuntime() throws -> IntegrationServerRuntime {
         let runtime = try IntegrationServerRuntime()
         try runtime.start()

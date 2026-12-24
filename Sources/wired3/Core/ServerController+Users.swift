@@ -237,7 +237,7 @@ extension ServerController {
         response.addParameter(field: "wired.user.nick", value: client.nick ?? "")
         response.addParameter(field: "wired.user.status", value: client.status ?? "")
         response.addParameter(field: "wired.user.idle", value: client.idle)
-        response.addParameter(field: "wired.user.icon", value: client.icon ?? "")
+        response.addParameter(field: "wired.user.icon", value: client.icon ?? Data())
         addTransferStatus(to: response, for: client, showsPath: maySeeTransferPaths(user))
 
         response.addParameter(field: "wired.user.login", value: client.user?.username ?? "")
@@ -279,7 +279,9 @@ extension ServerController {
             return
         }
 
-        for listedClient in App.clientsController.connectedClientsSnapshot() where listedClient.state == .LOGGED_IN {
+        // Numbers are given in the order people arrive.
+        let listed = App.clientsController.connectedClientsSnapshot().filter { $0.state == .LOGGED_IN }.sorted { $0.userID < $1.userID }
+        for listedClient in listed {
             let response = P7Message(withName: "wired.user.user_list", spec: self.spec)
 
             response.addParameter(field: "wired.user.id", value: listedClient.userID ?? 0)
