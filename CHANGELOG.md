@@ -2,6 +2,21 @@
 
 All notable changes to WiredSwift are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+## [3.0-beta.27+54] — 2026-12-24
+
+### Bug Fixes
+- The rights that come from a group are announced, and a new colour is seen at once ([`07c1c12`](https://github.com/nark/WiredSwift/commit/07c1c1250ea8fe68030201f97ebe7918b9f39c98))
+
+- People are listed in the order they arrived; the information about a person without a picture is whole ([`4e62f1c`](https://github.com/nark/WiredSwift/commit/4e62f1c6d03ebc816d548a694f7f2b8c7238b77c))
+
+- A field without a usable value is left out instead of losing those that follow ([`1c4907b`](https://github.com/nark/WiredSwift/commit/1c4907b4136855ce963919e57e90226c9954d68e))
+
+- The path of a transfer only goes to those who watch the users ([`ff7fcb0`](https://github.com/nark/WiredSwift/commit/ff7fcb0ae6a3bfc2d4eaef61b6554f8503e0a3d5))
+
+
+### Documentation
+- What to know before installing 3.0 beta 27 ([`b48b5ba`](https://github.com/nark/WiredSwift/commit/b48b5baf47db9e7e8c4f8da1d2ee5633136acefa))
+
 ## [3.0-beta.26+53] — 2026-12-24
 
 ### Bug Fixes
