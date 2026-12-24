@@ -272,7 +272,7 @@ final class NetworkLayerTests: XCTestCase {
             XCTAssertEqual(disconnected.wait(timeout: .now() + 5), .success)
         }
         let deadline = Date().addingTimeInterval(5)
-        while freed != nil, Date() < deadline { usleep(20_000) }
+        while freed != nil, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
         XCTAssertNil(freed)
     }
 
