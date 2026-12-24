@@ -89,6 +89,14 @@
       ]
     },
     {
+      "name": "zlib",
+      "address": "https://zlib.net",
+      "used": "by the library on Windows, not in Wired Server",
+      "texts": [
+        "Vendor/Zlib/LICENSE"
+      ]
+    },
+    {
       "name": "DataCompression",
       "address": "https://github.com/mw99/DataCompression",
       "used": "on the Mac",

@@ -93,7 +93,7 @@ targets.append(
     .target(
         name: "CWiredZlib",
         path: "Vendor/Zlib",
-        exclude: ["README.md", "vendored-zlib.version"],
+        exclude: ["LICENSE", "README.md", "vendored-zlib.version"],
         cSettings: [.define("_CRT_SECURE_NO_WARNINGS")]
     )
 )
