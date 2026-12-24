@@ -290,6 +290,42 @@ final class AccountAndFolderPrivilegeIntegrationTests: SerializedIntegrationTest
 
     // MARK: - Helpers
 
+    /// The path names a folder the account may not read: only those who watch the users have it.
+    func testThePathOfATransferOnlyGoesToThoseWhoWatchTheUsers() throws {
+        let runtime = try startRuntime()
+        defer { try? runtime.stop(cleanup: true) }
+        for (name, rights) in [("visitor", ["wired.account.user.get_info"]), ("watcher", ["wired.account.user.get_users"])] {
+            try addUser(name, passwordHash: "pw".sha256())
+            try grant(rights, to: name)
+        }
+        let admin = try connectAndAuthenticate(runtime: runtime, username: "it_admin", password: "secret")
+        let visitor = try connectAndAuthenticate(runtime: runtime, username: "visitor", password: "pw").socket
+        let watcher = try connectAndAuthenticate(runtime: runtime, username: "watcher", password: "pw").socket
+        defer { for socket in [admin.socket, visitor, watcher] { socket.disconnect() } }
+
+        let client = try XCTUnwrap(App.clientsController.user(withID: admin.userID))
+        client.setTransfer(Transfer(path: "/Reserve/secret.txt", client: client, message: P7Message(withName: "wired.okay", spec: visitor.spec), type: .download))
+        App.serverController.sendUserStatus(forClient: client)
+
+        func path(on socket: P7Socket) throws -> String? {
+            for _ in 0..<20 {
+                let status = try readMessage(from: socket, expectedName: "wired.chat.user_status", maxReads: 20)
+                guard status.uint32(forField: "wired.user.id") == admin.userID else { continue }
+                // That a transfer is on is no secret: the lists of users show it.
+                XCTAssertNotNil(status.enumeration(forField: "wired.transfer.type") ?? status.uint32(forField: "wired.transfer.type"))
+                return status.string(forField: "wired.file.path")
+            }
+            return nil
+        }
+        XCTAssertEqual(try path(on: visitor), "")
+        XCTAssertEqual(try path(on: watcher), "/Reserve/secret.txt")
+
+        let ask = P7Message(withName: "wired.user.get_info", spec: visitor.spec)
+        ask.addParameter(field: "wired.user.id", value: admin.userID)
+        XCTAssertTrue(visitor.write(ask))
+        XCTAssertEqual(try readMessage(from: visitor, expectedName: "wired.user.info", maxReads: 40).string(forField: "wired.file.path"), "")
+    }
+
     private func startRuntime() throws -> IntegrationServerRuntime {
         let runtime = try IntegrationServerRuntime()
         try runtime.start()

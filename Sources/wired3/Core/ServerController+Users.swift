@@ -33,12 +33,19 @@ extension ServerController {
         }
     }
 
-    private func addTransferStatus(to message: P7Message, for client: Client) {
+    /// Whether `user` may know which file somebody else is transferring: those who watch the users.
+    /// A path names folders the account may not be allowed to read.
+    private func maySeeTransferPaths(_ user: User?) -> Bool {
+        user?.hasPrivilege(name: "wired.account.user.get_users") == true
+    }
+
+    /// Without the path, the field stays, empty: clients need it to show that a transfer is on.
+    private func addTransferStatus(to message: P7Message, for client: Client, showsPath: Bool) {
         if let transfer = activeTransfer(for: client) {
             let snapshot = transfer.statusSnapshot()
             message.addParameter(field: "wired.user.state", value: WiredUserState.transferring.rawValue)
             message.addParameter(field: "wired.transfer.type", value: snapshot.type.rawValue)
-            message.addParameter(field: "wired.file.path", value: snapshot.path)
+            message.addParameter(field: "wired.file.path", value: showsPath ? snapshot.path : "")
             message.addParameter(field: "wired.transfer.data_size", value: snapshot.dataSize)
             message.addParameter(field: "wired.transfer.rsrc_size", value: snapshot.rsrcSize)
             message.addParameter(field: "wired.transfer.transferred", value: snapshot.transferred)
@@ -231,7 +238,7 @@ extension ServerController {
         response.addParameter(field: "wired.user.status", value: client.status ?? "")
         response.addParameter(field: "wired.user.idle", value: client.idle)
         response.addParameter(field: "wired.user.icon", value: client.icon ?? "")
-        addTransferStatus(to: response, for: client)
+        addTransferStatus(to: response, for: client, showsPath: maySeeTransferPaths(user))
 
         response.addParameter(field: "wired.user.login", value: client.user?.username ?? "")
         response.addParameter(field: "wired.user.ip", value: client.socket.getClientIP() ?? "")
@@ -282,7 +289,7 @@ extension ServerController {
             response.addParameter(field: "wired.user.icon", value: listedClient.icon ?? Data())
             response.addParameter(field: "wired.user.idle_time", value: listedClient.idleTime ?? listedClient.loginTime ?? Date())
             response.addParameter(field: "wired.account.color", value: listedClient.accountColor)
-            addTransferStatus(to: response, for: listedClient)
+            addTransferStatus(to: response, for: listedClient, showsPath: true)
 
             self.reply(client: client, reply: response, message: message)
         }
@@ -403,24 +410,31 @@ extension ServerController {
     /// The icon is by far the largest part and rarely changes: it is sent only when it did.
     /// Clients keep the icon they already have, received when the user or they joined.
     func sendUserStatus(forClient client: Client, includingIcon: Bool = false) {
+        let recipients = App.clientsController.broadcastRecipients()
         for chat in App.chatsController.publicChats {
-            let broadcast = P7Message(withName: "wired.chat.user_status", spec: self.spec)
-
-            broadcast.addParameter(field: "wired.chat.id", value: chat.chatID)
-            broadcast.addParameter(field: "wired.user.id", value: client.userID)
-            broadcast.addParameter(field: "wired.user.idle", value: client.idle)
-            broadcast.addParameter(field: "wired.user.nick", value: client.nick)
-            broadcast.addParameter(field: "wired.user.status", value: client.status)
-            if includingIcon {
-                broadcast.addParameter(field: "wired.user.icon", value: client.icon)
+            let full = userStatus(of: client, in: chat, includingIcon: includingIcon, showsPath: true)
+            let reduced = userStatus(of: client, in: chat, includingIcon: includingIcon, showsPath: false)
+            for recipient in recipients {
+                send(message: maySeeTransferPaths(recipient.user) ? full : reduced, client: recipient)
             }
-            broadcast.addParameter(field: "wired.account.color", value: client.accountColor)
-            addTransferStatus(to: broadcast, for: client)
-            if let idleTime = client.idleTime {
-                broadcast.addParameter(field: "wired.user.idle_time", value: idleTime)
-            }
-
-            App.clientsController.broadcast(message: broadcast)
         }
+    }
+
+    private func userStatus(of client: Client, in chat: Chat, includingIcon: Bool, showsPath: Bool) -> P7Message {
+        let status = P7Message(withName: "wired.chat.user_status", spec: self.spec)
+        status.addParameter(field: "wired.chat.id", value: chat.chatID)
+        status.addParameter(field: "wired.user.id", value: client.userID)
+        status.addParameter(field: "wired.user.idle", value: client.idle)
+        status.addParameter(field: "wired.user.nick", value: client.nick)
+        status.addParameter(field: "wired.user.status", value: client.status)
+        if includingIcon {
+            status.addParameter(field: "wired.user.icon", value: client.icon)
+        }
+        status.addParameter(field: "wired.account.color", value: client.accountColor)
+        addTransferStatus(to: status, for: client, showsPath: showsPath)
+        if let idleTime = client.idleTime {
+            status.addParameter(field: "wired.user.idle_time", value: idleTime)
+        }
+        return status
     }
 }
