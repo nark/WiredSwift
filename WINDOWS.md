@@ -95,7 +95,8 @@ Neither replaces the workflow.
 
 - Sessions through a real network: those of the workflow of `wire` stay inside one machine, between
   Windows and a Linux in WSL.
-- An ordinary user account: the machines of GitHub run as an administrator.
+- An ordinary user account, by the workflow: the machines of GitHub run as an administrator. The tests pass by hand
+  from one, on Windows 11 arm64 (24 December 2026).
 - Windows 10, network folders, FAT and exFAT volumes, paths longer than 260 characters from Swift.
 - Transfers of several gigabytes, sleep and loss of network, several days of running.
 
