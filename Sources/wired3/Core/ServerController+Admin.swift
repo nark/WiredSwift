@@ -1214,6 +1214,8 @@ extension ServerController {
         let reply = P7Message(withName: "wired.account.privileges", spec: self.spec)
         let privilegesByName = Dictionary(uniqueKeysWithValues:
             account.privileges.map { (($0.name ?? ""), $0.value ?? false) })
+        // What the account may do, wherever the right comes from: clients hide the rest.
+        let inherited = account.inheritedGroupPrivileges()
 
         reply.addParameter(field: "wired.account.name", value: account.username ?? "")
         reply.addParameter(field: "wired.account.group", value: account.group ?? "")
@@ -1227,7 +1229,7 @@ extension ServerController {
             guard let field = spec?.fieldsByName[privilege] else { continue }
             switch field.type {
             case .bool:
-                reply.addParameter(field: privilege, value: privilegesByName[privilege] ?? false)
+                reply.addParameter(field: privilege, value: privilegesByName[privilege] == true || inherited.contains(privilege))
             case .enum32, .uint32:
                 if privilege == "wired.account.color" {
                     reply.addParameter(field: privilege, value: UInt32(account.color ?? "") ?? 0)
@@ -1305,7 +1307,10 @@ extension ServerController {
             guard let refreshedUser = userWithPrivileges(matchingUsername: currentName) else { continue }
 
             let hadOfflineList = connectedClient.user?.hasPrivilege(name: "wired.account.user.list_offline_users") ?? false
+            let previousColor = connectedClient.accountColor
             connectedClient.user = refreshedUser
+            // The others see the new colour at once, not at the next change of status.
+            if connectedClient.accountColor != previousColor { sendUserStatus(forClient: connectedClient) }
 
             if !refreshedUser.hasPrivilege(name: "wired.account.account.list_accounts") {
                 connectedClient.isSubscribedToAccounts = false

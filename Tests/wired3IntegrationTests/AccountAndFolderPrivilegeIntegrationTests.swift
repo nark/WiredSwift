@@ -353,6 +353,52 @@ final class AccountAndFolderPrivilegeIntegrationTests: SerializedIntegrationTest
         }
     }
 
+    func testRightsOfAGroupAreAnnouncedToTheAccount() throws {
+        let runtime = try startRuntime()
+        defer { try? runtime.stop(cleanup: true) }
+        let group = Group(name: "readers")
+        XCTAssertTrue(App.usersController.save(group: group))
+        let saved = try XCTUnwrap(App.usersController.group(withName: "readers"))
+        XCTAssertTrue(App.usersController.setGroupPrivilege("wired.account.board.read_boards", value: true, for: saved))
+        try addUser("reader", passwordHash: "pw".sha256())
+        let user = try XCTUnwrap(App.usersController.userWithPrivileges(withUsername: "reader"))
+        user.group = "readers"
+        XCTAssertTrue(App.usersController.save(user: user))
+        try grant(["wired.account.chat.create_chats"], to: "reader")
+
+        let member = try XCTUnwrap(App.usersController.userWithPrivileges(withUsername: "reader"))
+        let told = App.serverController.accountPrivilegesMessage(for: member)
+        XCTAssertEqual(told.bool(forField: "wired.account.board.read_boards"), true, "from the group")
+        XCTAssertEqual(told.bool(forField: "wired.account.chat.create_chats"), true, "its own")
+        // What is announced is what is allowed, for every right.
+        for name in spec(of: told).accountPrivileges ?? [] where told.bool(forField: name) != nil {
+            XCTAssertEqual(told.bool(forField: name), member.hasPrivilege(name: name), name)
+        }
+    }
+
+    private func spec(of message: P7Message) -> P7Spec { message.spec }
+
+    func testANewColourIsSeenAtOnce() throws {
+        let runtime = try startRuntime()
+        defer { try? runtime.stop(cleanup: true) }
+        try addUser("lea", passwordHash: "pw".sha256())
+        let admin = try connectAndAuthenticate(runtime: runtime, username: "it_admin", password: "secret").socket
+        let lea = try connectAndAuthenticate(runtime: runtime, username: "lea", password: "pw")
+        defer { admin.disconnect(); lea.socket.disconnect() }
+
+        let edit = P7Message(withName: "wired.account.edit_user", spec: admin.spec)
+        edit.addParameter(field: "wired.account.name", value: "lea")
+        edit.addParameter(field: "wired.account.color", value: UInt32(3))
+        XCTAssertTrue(admin.write(edit))
+        for _ in 0..<10 {
+            let status = try readMessage(from: admin, expectedName: "wired.chat.user_status", maxReads: 40)
+            guard status.uint32(forField: "wired.user.id") == lea.userID else { continue }
+            XCTAssertEqual(status.enumeration(forField: "wired.account.color") ?? status.uint32(forField: "wired.account.color"), 3)
+            return
+        }
+        XCTFail("nobody was told")
+    }
+
     private func startRuntime() throws -> IntegrationServerRuntime {
         let runtime = try IntegrationServerRuntime()
         try runtime.start()

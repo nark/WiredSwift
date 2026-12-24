@@ -192,6 +192,20 @@ public class User: Codable, FetchableRecord, PersistableRecord {
         }) ?? false
     }
 
+    /// Every right that comes from a group, in one request: for what lists them all.
+    func inheritedGroupPrivileges() -> Set<String> {
+        let groupNames = effectiveGroupNames()
+        guard !groupNames.isEmpty else { return [] }
+
+        return (try? App.databaseController.dbQueue.read { db in
+            let groupIDs = try Group.filter(groupNames.contains(Column("name"))).fetchAll(db).compactMap(\.id)
+            guard !groupIDs.isEmpty else { return [] }
+            return Set(try GroupPrivilege
+                .filter(groupIDs.contains(Column("group_id")) && Column("value") == true)
+                .fetchAll(db).compactMap(\.name))
+        }) ?? []
+    }
+
     private func effectiveGroupNames() -> [String] {
         var names: [String] = []
         if let primaryGroup = group?.trimmingCharacters(in: .whitespacesAndNewlines),
