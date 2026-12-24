@@ -320,13 +320,14 @@ final class P7SocketIOTests: XCTestCase {
     func testDescriptorStaysOpenUntilItsLastUserIsDone() throws {
         let server = try makeConnectedPair().server
         let descriptor = try XCTUnwrap(server.getNativeSocket()).fileDescriptor
+        func isOpen() -> Bool { (try? Socket(with: descriptor).port()) != nil }
 
         _ = server.withOpenSocket { _ in
             server.disconnect()
             XCTAssertFalse(server.connected)
-            XCTAssertNotEqual(fcntl(descriptor, F_GETFD), -1)
+            XCTAssertTrue(isOpen())
         }
-        XCTAssertEqual(fcntl(descriptor, F_GETFD), -1)
+        XCTAssertFalse(isOpen())
         XCTAssertFalse(server.write(P7Message(withName: "wired.send_ping", spec: spec)))
     }
 

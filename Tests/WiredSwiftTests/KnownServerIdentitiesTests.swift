@@ -25,6 +25,35 @@ final class KnownServerIdentitiesTests: XCTestCase {
 
     private let silent = KnownServerIdentities.Outcome(isAccepted: true, events: [])
 
+    func testTheIdentityTheUserAcceptedReplacesTheRecordedOne() throws {
+        let store = KnownServerIdentities(fileURL: file)
+        _ = decide(store, "aa11", "bb22")
+        func accepts(_ classical: String, _ postQuantum: String?, accepting: (String, String?)) -> Bool {
+            store.decide(fingerprint: classical, postQuantum: postQuantum, host: "example.org", port: 4871,
+                         accepted: .init(classical: accepting.0, postQuantum: accepting.1)).isAccepted
+        }
+        XCTAssertFalse(accepts("cc33", "dd44", accepting: ("cc33", "bb22")))
+        XCTAssertFalse(accepts("ee55", "dd44", accepting: ("cc33", "dd44")))
+        XCTAssertFalse(accepts("cc33", nil, accepting: ("cc33", nil)), "a server that stops proving its post-quantum identity")
+        XCTAssertEqual(try content()["example.org:4871"], "aa11")
+        XCTAssertTrue(accepts("cc33", "dd44", accepting: ("cc33", "dd44")))
+        XCTAssertEqual(try content(), ["example.org:4871": "cc33", "example.org:4871#pq": "dd44"])
+    }
+
+    func testForgettingAServerRecordsTheNextIdentityAndLeavesTheOthers() throws {
+        let store = KnownServerIdentities(fileURL: file)
+        _ = decide(store, "aa11", "bb22")
+        _ = decide(store, "cc33", host: "other.example.org")
+        XCTAssertTrue(store.forget(host: "EXAMPLE.org", port: 4871))
+        XCTAssertEqual(try content(), ["other.example.org:4871": "cc33"])
+        XCTAssertTrue(decide(store, "dd44").isAccepted)
+
+        try Data("not json".utf8).write(to: file)
+        let unreadable = KnownServerIdentities(fileURL: file)
+        XCTAssertFalse(unreadable.forget(host: "example.org", port: 4871))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "not json")
+    }
+
     func testFirstIdentityIsRecordedAndAnyOtherRefused() throws {
         let store = KnownServerIdentities(fileURL: file)
         XCTAssertEqual(decide(store, "", host: "old.example.org"), .init(isAccepted: true, events: [.withoutIdentity]))
@@ -41,8 +70,7 @@ final class KnownServerIdentitiesTests: XCTestCase {
         XCTAssertEqual(decide(restarted, ""),
                        .init(isAccepted: false, events: [.refused(.classical, shown: "", recorded: "aa11")]))
         XCTAssertTrue(decide(restarted, "bb22", port: 4872).isAccepted)
-        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
-        XCTAssertEqual(mode, 0o600)
+        try assertOnlyTheUserMayOpen(file.path)
     }
 
     /// The post-quantum identity of a server is expected once it has been seen: a server known by

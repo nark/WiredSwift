@@ -58,12 +58,16 @@ public  extension Collection
     return rawValue.nonzeroBitCount
   }
 
+  // `_read` and not a plain getter: `Collection` asks for that accessor, and when a type of another
+  // module relies on this one, the compiler for Windows (6.2.4) stops on the one it makes up itself.
   subscript(i: Index) -> Self {
-    switch i {
-    case .element(let e):
-      return Self(rawValue: e)
-    case .end:
-      fatalError("Can't subscript with endIndex")
+    _read {
+      switch i {
+      case .element(let e):
+        yield Self(rawValue: e)
+      case .end:
+        fatalError("Can't subscript with endIndex")
+      }
     }
   }
 

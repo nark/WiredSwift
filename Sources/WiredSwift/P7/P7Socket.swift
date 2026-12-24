@@ -12,7 +12,7 @@ import Foundation
 import SocketSwift
 import CryptoSwift
 import Crypto
-#if !os(Linux)
+#if canImport(Compression)
 import DataCompression
 #endif
 
@@ -455,7 +455,7 @@ public class P7Socket: NSObject {
     }
 
     private func normalizedCompression(_ value: Compression) -> Compression {
-        #if os(Linux)
+        #if os(Linux) || os(Windows)
         var normalized = value
         if !LinuxCompressionSupport.isLZFSEAvailable {
             normalized.remove(.LZFSE)
@@ -548,26 +548,13 @@ public class P7Socket: NSObject {
     /// Also lets the system notice, within about two minutes, a peer that vanished without closing the
     /// connection (network loss, sleep). Waiting for its next message would otherwise never end.
     private func configureDescriptor() {
-        guard let descriptor = socket?.fileDescriptor else { return }
-        func set(_ level: Int32, _ option: Int32, _ value: Int32) {
-            var value = value
-            _ = setsockopt(descriptor, level, option, &value, socklen_t(MemoryLayout<Int32>.size))
-        }
-        #if !os(Linux)
+        guard let socket else { return }
         // Writing to a connection the peer just closed must fail, not terminate the process.
-        set(SOL_SOCKET, SO_NOSIGPIPE, 1)
-        #endif
-        set(SOL_SOCKET, SO_KEEPALIVE, 1)
-        #if os(Linux)
-        set(Int32(IPPROTO_TCP), TCP_KEEPIDLE, 60)
-        #else
-        set(Int32(IPPROTO_TCP), TCP_KEEPALIVE, 60)
-        #endif
-        set(Int32(IPPROTO_TCP), TCP_KEEPINTVL, 10)
-        set(Int32(IPPROTO_TCP), TCP_KEEPCNT, 6)
+        socket.ignorePipeSignal()
+        socket.enableKeepAlive(idleSeconds: 60, intervalSeconds: 10, count: 6)
         // Messages are small and each one expects an answer: none must wait for a fuller packet.
         // Matches the initial value of `interactive`.
-        set(Int32(IPPROTO_TCP), TCP_NODELAY, 1)
+        try? socket.set(noDelay: true)
     }
 
     /// Returns the underlying `SocketSwift` socket, if connected.
@@ -591,10 +578,10 @@ public class P7Socket: NSObject {
     public func set(interactive: Bool) throws {
         // Keep the flag right even if the peer is already gone: the option below then fails.
         self.interactive = interactive
-        var option = interactive ? 1 : 0
-
         try withOpenSocket { socket in
-            if setsockopt(socket.fileDescriptor, Int32(IPPROTO_TCP), TCP_NODELAY, &option, socklen_t(MemoryLayout.size(ofValue: option))) < 0 {
+            do {
+                try socket.set(noDelay: interactive)
+            } catch {
                 Logger.error("Cannot setsockopt TCP_NODELAY (interactive socket)")
                 throw P7SocketError.interactiveSocketFailed
             }
@@ -614,7 +601,11 @@ public class P7Socket: NSObject {
         self.compressionFallback = normalizedCompression(self.compressionFallback)
 
         do {
-            self.socket = try Socket(.inet, type: .stream, protocol: .tcp)
+            let opened = try Socket(.inet, type: .stream, protocol: .tcp)
+            // `abort()` may look at it from another thread.
+            connectionStateLock.lock()
+            self.socket = opened
+            connectionStateLock.unlock()
 
             try socket?.set(option: .receiveTimeout, TimeValue(seconds: 10, milliseconds: 0, microseconds: 0))
             try socket?.set(option: .sendTimeout, TimeValue(seconds: 10, milliseconds: 0, microseconds: 0))
@@ -626,7 +617,6 @@ public class P7Socket: NSObject {
                 .addresses(for: self.hostname, port: Port(self.port))
                 .first
             else {
-                print("throwing here")
                 throw P7SocketError.addressResolutionFailed(
                     host: hostname,
                     port: port
@@ -742,7 +732,7 @@ public class P7Socket: NSObject {
             } else {
                 // The system gives the number of a closed descriptor to the next file or connection
                 // opened. Wake up the threads using it and let the last one close it.
-                _ = shutdown(socketToClose.fileDescriptor, Int32(SHUT_RDWR))
+                socketToClose.shutdown()
                 socketAwaitingClose = socketToClose
             }
         }
@@ -788,7 +778,7 @@ public class P7Socket: NSObject {
         connectionStateLock.lock()
         defer { connectionStateLock.unlock() }
         if let socket = self.socket {
-            _ = shutdown(socket.fileDescriptor, Int32(SHUT_RDWR))
+            socket.shutdown()
         }
     }
 
@@ -800,7 +790,7 @@ public class P7Socket: NSObject {
             while Date() < end, connected {
                 guard let readable = try? socket.wait(for: .read, timeout: 1.0) else { return }
                 guard readable else { continue }
-                guard recv(socket.fileDescriptor, &buffer, buffer.count, 0) > 0 else { return }
+                guard let count = try? socket.read(&buffer, size: buffer.count), count > 0 else { return }
             }
         }
     }
@@ -1088,25 +1078,18 @@ public class P7Socket: NSObject {
             guard available else { continue }
 
             let remaining = size - received
-            var failure: Int32 = 0
-            let bytesRead: Int = buffer.withUnsafeMutableBytes { rawBuffer in
-                guard let base = rawBuffer.baseAddress else { return -1 }
-                let count = recv(socket.fileDescriptor, base + received, remaining, 0)
-                if count < 0 { failure = errno }
-                return count
+            let bytesRead: Int
+            do {
+                bytesRead = try buffer.withUnsafeMutableBytes { rawBuffer in
+                    guard let base = rawBuffer.baseAddress else { throw Socket.Error(errno: EFAULT) }
+                    return try socket.read(base + received, size: remaining)
+                }
+            } catch let error as Socket.Error where [EINTR, EAGAIN, EWOULDBLOCK].contains(error.errno) {
+                continue // interruption : réessaye
             }
 
-            if bytesRead == 0 {
-                // Socket fermé proprement
-                throw Socket.Error(errno: ECONNRESET)
-            } else if bytesRead < 0 {
-                // Vérifie si c’est une interruption ou un EAGAIN
-                if failure == EINTR || failure == EAGAIN || failure == EWOULDBLOCK {
-                    continue // réessaye
-                } else {
-                    throw Socket.Error(errno: failure)
-                }
-            }
+            // Socket fermé proprement
+            guard bytesRead > 0 else { throw Socket.Error(errno: ECONNRESET) }
 
             received += bytesRead
         }
@@ -2405,115 +2388,20 @@ public class P7Socket: NSObject {
     ///
     /// - Returns: Dotted-decimal IPv4 or colon-separated IPv6 string, or `nil` on failure.
     public func getClientIP() -> String? {
-        return withOpenSocket { peerIPAddress(socketFD: $0.fileDescriptor) } ?? nil
+        return withOpenSocket { $0.peerIPAddress() } ?? nil
     }
 
     /// Returns the remote peer's hostname via reverse DNS, falling back to the IP address.
     ///
     /// - Returns: Hostname string, or `nil` on failure.
     public func getClientHostname() -> String? {
-        return withOpenSocket { peerIPAddress(socketFD: $0.fileDescriptor) } ?? nil
+        return withOpenSocket { $0.peerIPAddress() } ?? nil
     }
 
     /// Returns the local socket address as a numeric IP string.
     ///
     /// - Returns: Numeric IP of the local end of the connection, or `nil` on failure.
     public func clientAddress() -> String? {
-        var addresString: String?
-        var address = sockaddr_in()
-        var len = socklen_t(MemoryLayout.size(ofValue: address))
-        // let ptr = UnsafeMutableRawPointer(&address).assumingMemoryBound(to: sockaddr.self)
-
-         withUnsafeMutablePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { ptr in
-                if let socket {
-                    if getsockname(socket.fileDescriptor, ptr, &len) == 0 {
-                        var hostBuffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-
-                        if getnameinfo(ptr, len, &hostBuffer, socklen_t(hostBuffer.count), nil, 0, NI_NUMERICHOST) == 0 {
-                            addresString = String(cString: hostBuffer)
-                        }
-                    }
-                }
-            }
-        }
-
-        return addresString
-    }
-
-    private func peerIPAddress(socketFD: Int32) -> String? {
-        var addr = sockaddr_storage()
-        var len = socklen_t(MemoryLayout<sockaddr_storage>.size)
-
-        let result = withUnsafeMutablePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                getpeername(socketFD, $0, &len)
-            }
-        }
-
-        guard result == 0 else {
-            return nil
-        }
-
-        if addr.ss_family == sa_family_t(AF_INET) {
-            var addr4 = withUnsafePointer(to: &addr) {
-                $0.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
-            }
-
-            var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-            inet_ntop(AF_INET, &addr4.sin_addr, &buffer, socklen_t(INET_ADDRSTRLEN))
-            return String(cString: buffer)
-        }
-
-        if addr.ss_family == sa_family_t(AF_INET6) {
-            var addr6 = withUnsafePointer(to: &addr) {
-                $0.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee }
-            }
-
-            var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
-            inet_ntop(AF_INET6, &addr6.sin6_addr, &buffer, socklen_t(INET6_ADDRSTRLEN))
-            return String(cString: buffer)
-        }
-
-        return nil
-    }
-
-    private func peerHostInfo(socketFD: Int32) -> String? {
-        var addr = sockaddr_storage()
-        var len = socklen_t(MemoryLayout<sockaddr_storage>.size)
-
-        let result = withUnsafeMutablePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                getpeername(socketFD, $0, &len)
-            }
-        }
-
-        guard result == 0 else {
-            return nil
-        }
-
-        // Buffer hostname / service
-        var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-        var serv = [CChar](repeating: 0, count: Int(NI_MAXSERV))
-
-        let flags = NI_NAMEREQD // force le reverse DNS
-
-        let nameResult = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                getnameinfo(
-                    $0,
-                    len,
-                    &host,
-                    socklen_t(host.count),
-                    &serv,
-                    socklen_t(serv.count),
-                    flags
-                )
-            }
-        }
-
-        let hostname = (nameResult == 0) ? String(cString: host) : nil
-
-        return hostname
+        return socket?.localIPAddress()
     }
 }

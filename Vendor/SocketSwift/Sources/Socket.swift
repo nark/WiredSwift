@@ -8,29 +8,39 @@
 
 import Foundation
 
-public typealias FileDescriptor = Int32
 public typealias Byte = UInt8
-public typealias Port = in_port_t
-public typealias SocketAddress = sockaddr
-public typealias TimeValue = timeval
 
 open class Socket {
+    /// The longest queue of connections not accepted yet that the system allows.
+    public static let maxPendingConnections: Int32 = OS.maxPendingConnections
+
     public let fileDescriptor: FileDescriptor
     open var tls: TLS?
+    private let stateLock = NSLock()
+    private var isShutDown = false
     
     required public init(with fileDescriptor: FileDescriptor) {
         self.fileDescriptor = fileDescriptor
     }
     
     required public init(_ family: Family, type: Type = .stream, protocol: Protocol = .tcp) throws {
-        self.fileDescriptor = try ing { socket(family.rawValue, type.rawValue, `protocol`.rawValue) }
+        self.fileDescriptor = try OS.open(family.rawValue, type.rawValue, `protocol`.rawValue)
     }
     
     open func close() {
         //Dont close after an error. see http://man7.org/linux/man-pages/man2/close.2.html#NOTES
         //TODO: Handle error on close
         tls?.close()
-        _ = OS.close(fileDescriptor)
+        OS.close(fileDescriptor)
+    }
+
+    /// Ends the connection in both directions without releasing the socket, which must still be
+    /// closed. Threads that wait for it or read from it return.
+    open func shutdown() {
+        stateLock.lock()
+        isShutDown = true
+        stateLock.unlock()
+        OS.shutdown(fileDescriptor)
     }
     
     open func read() throws -> Byte {
@@ -43,8 +53,7 @@ open class Socket {
         if let tls = tls {
             return try tls.read(buffer, size: size)
         }
-        let received = try ing { recv(fileDescriptor, buffer, size, 0) }
-        return received
+        return try OS.receive(fileDescriptor, buffer, size)
     }
     
     /// Writes all `length` of the `buffer` into the socket by calling
@@ -74,32 +83,27 @@ open class Socket {
             return try ssl.write(buffer, size: size)
         }
         
-        #if os(Linux)
-        // Linux has no per-socket option against SIGPIPE: it is asked for on each write.
-        let written = Glibc.send(fileDescriptor, buffer, size, Int32(MSG_NOSIGNAL))
-        #else
-        let written = OS.write(fileDescriptor, buffer, size)
-        #endif
-        if written <= 0 { //see http://man7.org/linux/man-pages/man2/write.2.html#RETURN_VALUE
-            throw Error(errno: errno)
-        }
-        
-        return written
+        return try OS.send(fileDescriptor, buffer, size)
     }
     
     open func set<T>(option: Option<T>, _ value: T) throws {
-        // setsockopt expects at least Int32 structure, meaning 4 bytes at least.
-        // When the `value` variable is Bool, MemoryLayout<Bool>.size returns 1 and
-        // bytes in memory are garbage except one of them. (eg. [0, 241, 49, 19], first indicates false)
-        // Passing a pointer to `value` variable and size of Int32 (which is 4) into setsockopt
-        // would be equal to always passing true since although the byte sequance [0, 241, 49, 19] of `value`
-        // variable is false as Bool, it is non-zero as an Int32.
-        // We avoid it by explicitly checking whether T is Bool and passing Int32 0 or 1.
-        
-        let size = value is Bool ? MemoryLayout<Int32>.size : MemoryLayout<T>.size
-        var state: Any = value is Bool ? (value as! Bool == true ? 1 : 0) : value
-        
-        try ing { setsockopt(fileDescriptor, SOL_SOCKET, option.rawValue, &state, socklen_t(size)) }
+        try OS.set(fileDescriptor, option: option.rawValue, value)
+    }
+
+    /// Sends small messages at once instead of waiting for a fuller packet (TCP_NODELAY).
+    open func set(noDelay: Bool) throws {
+        try OS.setNoDelay(fileDescriptor, noDelay)
+    }
+
+    /// Asks the system to probe a silent peer, and to end the connection when it does not answer.
+    /// Applied as far as the system can.
+    open func enableKeepAlive(idleSeconds: Int32, intervalSeconds: Int32, count: Int32) {
+        OS.setKeepAlive(fileDescriptor, idle: idleSeconds, interval: intervalSeconds, count: count)
+    }
+
+    /// Makes a write to a connection the peer just closed fail instead of ending the process.
+    open func ignorePipeSignal() {
+        OS.ignorePipeSignal(fileDescriptor)
     }
     
     open func bind(port: Port, address: String? = nil) throws {
@@ -107,8 +111,7 @@ open class Socket {
     }
     
     open func bind(address: SocketAddress) throws {
-        var addr = address
-        try ing { OS.bind(fileDescriptor, &addr, socklen_t(MemoryLayout<SocketAddress>.size)) }
+        try OS.bind(fileDescriptor, address)
     }
     
     open func connect(port: Port, address: String? = nil) throws {
@@ -116,17 +119,15 @@ open class Socket {
     }
     
     open func connect(address: SocketAddress) throws {
-        var addr = address
-        try ing { OS.connect(fileDescriptor, &addr, socklen_t(MemoryLayout<SocketAddress>.size)) }
+        try OS.connect(fileDescriptor, address)
     }
     
-    open func listen(backlog: Int32 = SOMAXCONN) throws {
-        try ing { OS.listen(fileDescriptor, backlog) }
+    open func listen(backlog: Int32 = Socket.maxPendingConnections) throws {
+        try OS.listen(fileDescriptor, backlog)
     }
     
     open func accept() throws -> Self {
-        var addrlen: socklen_t = 0, addr = sockaddr()
-        let client = try ing { OS.accept(fileDescriptor, &addr, &addrlen) }
+        let client = try OS.accept(fileDescriptor)
         return type(of: self).init(with: client)
     }
     
@@ -134,53 +135,31 @@ open class Socket {
         public let rawValue: Int32
         public init(rawValue: Int32) { self.rawValue = rawValue }
         
-        public static let read = WaitOption(rawValue: POLLIN)
-        public static let write = WaitOption(rawValue: POLLOUT)
+        public static let read = WaitOption(rawValue: OS.readEvent)
+        public static let write = WaitOption(rawValue: OS.writeEvent)
     }
     		
     
+    /// Connects, giving up after `timeout` seconds instead of the minute or more the system waits
+    /// for a host that does not answer.
+    open func connect(address: SocketAddress, timeout: TimeInterval) throws {
+        try OS.connect(fileDescriptor, address, timeout: timeout)
+    }
+
     /// Wating for socket to become ready to perform I/O.
     ///
     /// - Parameters:
     ///   - option: `option` to wait for. The option can be masked.
     ///   - timeout: Number of seconds to wait at most.
     ///   - retryOnInterrupt: If enabled, will retry polling when EINTR error happens.
-    /// Connects, giving up after `timeout` seconds instead of the minute or more the system waits
-    /// for a host that does not answer.
-    open func connect(address: SocketAddress, timeout: TimeInterval) throws {
-        let flags = fcntl(fileDescriptor, F_GETFL, 0)
-        guard flags != -1, fcntl(fileDescriptor, F_SETFL, flags | O_NONBLOCK) != -1 else {
-            throw Error(errno: errno)
-        }
-        defer { _ = fcntl(fileDescriptor, F_SETFL, flags) }
-
-        var addr = address
-        if OS.connect(fileDescriptor, &addr, socklen_t(MemoryLayout<SocketAddress>.size)) == 0 { return }
-        guard errno == EINPROGRESS else { throw Error(errno: errno) }
-        guard try wait(for: .write, timeout: timeout) else { throw Error(errno: ETIMEDOUT) }
-
-        var pending: Int32 = 0
-        var length = socklen_t(MemoryLayout<Int32>.size)
-        guard getsockopt(fileDescriptor, SOL_SOCKET, SO_ERROR, &pending, &length) == 0 else {
-            throw Error(errno: errno)
-        }
-        if pending != 0 { throw Error(errno: pending) }
-    }
-
     /// - Returns: Boolean indicating availability of `option`, false means timeout.
     /// - Throws: Socket.Error holding `errno`
     open func wait(for option: WaitOption, timeout: TimeInterval, retryOnInterrupt: Bool = true) throws -> Bool {
-        var fd = pollfd() //swift zeroes out memory of any struct. no need to memset 0
-        fd.fd = fileDescriptor
-        fd.events = Int16(option.rawValue)
-        
-        var rc: Int32 = 0
-        repeat {
-            rc = poll(&fd, 1, Int32(timeout * 1000))
-        } while retryOnInterrupt && rc == -1 && errno == EINTR //retry on interrupt
-        
-        //-1 will throw error, 0 means timeout, otherwise success
-        return try ing { rc } != 0
+        return try OS.wait(fileDescriptor, for: option.rawValue, timeout: timeout, retryOnInterrupt: retryOnInterrupt) {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return isShutDown
+        }
     }
     
     
@@ -192,26 +171,21 @@ open class Socket {
     /// - Returns: An array of connectable addresses
     /// - Throws: Domain name not resolved
     open func addresses(for host: String, port: Port) throws -> [SocketAddress] {
-        var hints = addrinfo()
-        
         //TODO: set correct values of current socket
-        hints.ai_family = Family.inet.rawValue
-        hints.ai_socktype = Type.stream.rawValue
-        hints.ai_protocol = Protocol.tcp.rawValue
-        
-        var addrs: UnsafeMutablePointer<addrinfo>?
-        if getaddrinfo(host, String(port), &hints, &addrs) != 0 {
-            // unable to resolve
-            throw Error(errno: 11) //TODO: fix this thing
-        }
-        defer { freeaddrinfo(addrs) }
-        
-        var result: [SocketAddress] = []
-        for addr in sequence(first: addrs!, next: { $0.pointee.ai_next }) {
-            result.append(addr.pointee.ai_addr.pointee)
-        }
+        let result = try OS.addresses(for: host, port: port, family: Family.inet.rawValue,
+                                      type: Type.stream.rawValue, protocol: Protocol.tcp.rawValue)
         assert(!result.isEmpty)
         return result
+    }
+
+    /// The numeric address of the other end, `nil` when there is none.
+    open func peerIPAddress() -> String? {
+        return OS.peerIPAddress(fileDescriptor)
+    }
+
+    /// The numeric address of this end.
+    open func localIPAddress() -> String? {
+        return OS.localIPAddress(fileDescriptor)
     }
     
     
@@ -224,21 +198,15 @@ open class Socket {
     ///
     /// - Returns: Local port to which the socket is bound.
     open func port() throws -> Port {
-        var address = sockaddr_in()
-        var len = socklen_t(MemoryLayout.size(ofValue: address))
-        let ptr = UnsafeMutableRawPointer(&address).assumingMemoryBound(to: sockaddr.self)
-
-        try ing { getsockname(fileDescriptor, ptr, &len) }
-
-        return Port(address.sin_port.bigEndian)
+        return try OS.port(fileDescriptor)
     }
 }
 
 extension Socket {
-    open class func tcpListening(port: Port, address: String? = nil, maxPendingConnection: Int32 = SOMAXCONN) throws -> Self {
+    open class func tcpListening(port: Port, address: String? = nil, maxPendingConnection: Int32 = Socket.maxPendingConnections) throws -> Self {
         
         let socket = try self.init(.inet)
-        try socket.set(option: .reuseAddress, true)
+        try OS.reserveListeningPort(socket.fileDescriptor)
         try socket.bind(port: port, address: address)
         try socket.listen(backlog: maxPendingConnection)
         
@@ -250,35 +218,5 @@ extension Socket {
 extension Socket {
     open func write(_ bytes: [Byte]) throws {
         try self.write(bytes, length: bytes.count)
-    }
-}
-
-extension SocketAddress {
-    public init(port: Port, address: String? = nil) {
-        var addr = sockaddr_in() //no need to memset 0. Swift does it
-        #if !os(Linux)
-            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.stride)
-        #endif
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = port.bigEndian
-        
-        if let address = address {
-            let r = inet_pton(AF_INET, address, &addr.sin_addr)
-            assert(r == 1, "\(address) is not converted.")
-        }
-        
-        self = withUnsafePointer(to: &addr) {
-            UnsafePointer<SocketAddress>(OpaquePointer($0)).pointee
-        }
-    }
-}
-
-extension TimeValue {
-    public init(seconds: Int, milliseconds: Int = 0, microseconds: Int = 0) {
-        #if !os(Linux)
-            let microseconds = Int32(microseconds)
-            let milliseconds = Int32(milliseconds)
-        #endif
-        self.init(tv_sec: seconds, tv_usec: microseconds + milliseconds * 1000)
     }
 }

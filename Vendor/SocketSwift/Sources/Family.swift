@@ -7,6 +7,13 @@
 //
 
 import Foundation //silently Glibc
+#if os(Windows)
+import CWiredWindows
+
+private let AF_INET = Int32(WIRED_WIN_AF_INET)
+private let AF_INET6 = Int32(WIRED_WIN_AF_INET6)
+private let AF_UNIX = Int32(WIRED_WIN_AF_UNIX)
+#endif
 
 extension Socket {
     public struct Family: RawRepresentable {

@@ -7,6 +7,9 @@
 //
 
 import Foundation //Darwin or Glibc
+#if os(Windows)
+import CWiredWindows
+#endif
 
 extension Socket {
     public class BaseOption: RawRepresentable {
@@ -21,6 +24,19 @@ extension Socket {
 
 extension Socket.BaseOption {
     private typealias Option = Socket.Option
+    #if os(Windows)
+    // What has no equivalent on Windows is absent rather than ignored. `SO_REUSEADDR` exists there
+    // with another meaning, see `OS.reserveListeningPort`.
+    public static let exclusiveAddress = Option<Bool>(rawValue: Int32(WIRED_WIN_SO_EXCLUSIVEADDRUSE))
+    public static let keepAlive = Option<Bool>(rawValue: Int32(WIRED_WIN_SO_KEEPALIVE))
+    public static let debug = Option<Bool>(rawValue: Int32(WIRED_WIN_SO_DEBUG))
+    public static let dontRoute = Option<Bool>(rawValue: Int32(WIRED_WIN_SO_DONTROUTE))
+    public static let broadcast = Option<Bool>(rawValue: Int32(WIRED_WIN_SO_BROADCAST))
+    public static let sendBufferSize = Option<Int32>(rawValue: Int32(WIRED_WIN_SO_SNDBUF))
+    public static let receiveBufferSize = Option<Int32>(rawValue: Int32(WIRED_WIN_SO_RCVBUF))
+    public static let sendTimeout = Option<TimeValue>(rawValue: Int32(WIRED_WIN_SO_SNDTIMEO))
+    public static let receiveTimeout = Option<TimeValue>(rawValue: Int32(WIRED_WIN_SO_RCVTIMEO))
+    #else
     public static let reuseAddress = Option<Bool>(rawValue: SO_REUSEADDR)
     public static let reusePort = Option<Bool>(rawValue: SO_REUSEPORT)
     public static let keepAlive = Option<Bool>(rawValue: SO_KEEPALIVE)
@@ -33,8 +49,9 @@ extension Socket.BaseOption {
     public static let receiveLowWaterMark = Option<Int32>(rawValue: SO_RCVLOWAT)
     public static let sendTimeout = Option<TimeValue>(rawValue: SO_SNDTIMEO)
     public static let receiveTimeout = Option<TimeValue>(rawValue: SO_RCVTIMEO)
-    
-    #if !os(Linux)
+    #endif
+
+    #if !os(Linux) && !os(Windows)
     public static let noSignalPipe = Option<Bool>(rawValue: SO_NOSIGPIPE)
     #endif
     

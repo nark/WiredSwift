@@ -8,6 +8,9 @@
 
 import Foundation
 import Dispatch
+#if os(Windows)
+import CWiredWindows
+#endif
 
 extension Notification.Name {
     /// Posted on the main queue just before a link connection begins disconnecting.
@@ -124,8 +127,23 @@ open class Connection: NSObject {
     /// Fingerprint of the server's post-quantum identity key, if it proved one.
     public var serverPostQuantumFingerprint: String? { self.socket?.serverPostQuantumFingerprint }
 
+    /// Where the delegates are called, and where the silence of the server is watched.
+    ///
+    /// The main queue by default. A program whose main thread runs neither `RunLoop.main` nor
+    /// `dispatchMain()` (a library loaded by another program, a Windows application) must give a
+    /// serial queue of its own before connecting: what waits on the main queue would never run,
+    /// and would keep the connection and its messages in memory.
+    public var deliveryQueue: DispatchQueue = .main
+
+    /// Forwarded to `P7Socket.incomingMessageLimit` during connect/reconnect.
+    public var incomingMessageLimit: UInt32?
+
     private var lastPingDate: Date!
-    private var pingCheckTimer: Timer!
+    private let openingLock = NSLock()
+    private var openingSocket: P7Socket?
+    private var isAborted = false
+    private var silenceWatch: DispatchSourceTimer?
+    private let silenceWatchLock = NSLock()
 
     private var listener: DispatchWorkItem!
     private var earlyMessages: [P7Message] = []
@@ -256,12 +274,14 @@ open class Connection: NSObject {
         self.socket.serverTrustHandler = self.serverTrustHandler
         self.socket.postQuantumTrustHandler = self.postQuantumTrustHandler
         self.socket.requiresPostQuantumKeyExchange = self.requiresPostQuantumKeyExchange
+        if let incomingMessageLimit { self.socket.incomingMessageLimit = incomingMessageLimit }
+        try willOpen(self.socket)
 
         do {
             try self.socket.connect()
         } catch {
             for d in self.delegates {
-                DispatchQueue.main.async {
+                deliveryQueue.async {
                     d.connectionDidFailToConnect(connection: self, error: error)
                 }
             }
@@ -270,7 +290,7 @@ open class Connection: NSObject {
         }
 
         for d in self.delegates {
-            DispatchQueue.main.async {
+            deliveryQueue.async {
                 d.connectionDidConnect(connection: self)
             }
         }
@@ -289,8 +309,7 @@ open class Connection: NSObject {
     ///
     /// - Throws: Any `Error` thrown during socket reconnect or handshake.
     public func reconnect() throws {
-        self.pingCheckTimer?.invalidate()
-        self.pingCheckTimer = nil
+        self.stopSilenceWatch()
 
         let cipher      = self.socket.cipherType
         let compression = self.socket.compression
@@ -309,6 +328,8 @@ open class Connection: NSObject {
         self.socket.serverTrustHandler = self.serverTrustHandler
         self.socket.postQuantumTrustHandler = self.postQuantumTrustHandler
         self.socket.requiresPostQuantumKeyExchange = self.requiresPostQuantumKeyExchange
+        if let incomingMessageLimit { self.socket.incomingMessageLimit = incomingMessageLimit }
+        try willOpen(self.socket)
 
         try self.socket.connect()
         try self.identifyAndLogin()
@@ -338,10 +359,10 @@ open class Connection: NSObject {
     /// The server only speaks when something happens: on a quiet server a healthy connection
     /// hears nothing for minutes. So the connection asks for a sign of life itself before it
     /// concludes anything; it used to disconnect after 65 seconds of plain quiet.
-    /// The timer lives on the main run loop: a connection made from a thread without a run loop
-    /// (a reconnection, typically) was not watched at all.
     private func startSilenceWatch() {
-        let timer = Timer(timeInterval: 10, repeats: true) { [weak self] _ in
+        let timer = DispatchSource.makeTimerSource(queue: deliveryQueue)
+        timer.schedule(deadline: .now() + 10, repeating: 10, leeway: .seconds(1))
+        timer.setEventHandler { [weak self] in
             guard let self, let last = self.lastPingDate else { return }
             switch Self.action(afterSilence: Date().timeIntervalSince(last)) {
             case .nothing:
@@ -357,25 +378,30 @@ open class Connection: NSObject {
                 }
             }
         }
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.pingCheckTimer?.invalidate()
-            self.pingCheckTimer = timer
-            RunLoop.main.add(timer, forMode: .common)
-        }
+        silenceWatchLock.lock()
+        let previous = silenceWatch
+        silenceWatch = timer
+        silenceWatchLock.unlock()
+        previous?.cancel()
+        timer.resume()
     }
 
-    /// Closes the connection, stops the background listener, and notifies all delegates on the main queue.
+    private func stopSilenceWatch() {
+        silenceWatchLock.lock()
+        let watch = silenceWatch
+        silenceWatch = nil
+        silenceWatchLock.unlock()
+        watch?.cancel()
+    }
+
+    /// Closes the connection, stops the background listener, and notifies all delegates on `deliveryQueue`.
     ///
     /// Idempotent — safe to call even if the socket is already `nil` or not connected.
     public func disconnect() {
         NotificationCenter.default.post(name: .linkConnectionWillDisconnect, object: self)
 
-        // A timer is stopped on the thread of its run loop.
-        let watch = self.pingCheckTimer
-        self.pingCheckTimer = nil
+        self.stopSilenceWatch()
         self.lastPingDate = nil
-        if Thread.isMainThread { watch?.invalidate() } else { DispatchQueue.main.async { watch?.invalidate() } }
 
         self.stopListening()
 
@@ -385,7 +411,7 @@ open class Connection: NSObject {
             self.socket.disconnect()
         }
 
-        DispatchQueue.main.async {
+        deliveryQueue.async {
 
             NotificationCenter.default.post(name: .linkConnectionDidClose, object: self)
 
@@ -393,6 +419,25 @@ open class Connection: NSObject {
                 d.connectionDisconnected(connection: self, error: nil)
             }
         }
+    }
+
+    /// Ends the connection from any thread, even while `connect(withUrl:)` is still at work on
+    /// another: what waits for the server returns with an error, and nothing is taken from under
+    /// it. The one who connected then calls `disconnect()`. A later `connect` fails at once.
+    public func abort() {
+        openingLock.lock()
+        isAborted = true
+        let opening = openingSocket
+        openingLock.unlock()
+        opening?.abort()
+    }
+
+    /// Makes `socket` the one `abort()` ends.
+    private func willOpen(_ socket: P7Socket) throws {
+        openingLock.lock()
+        defer { openingLock.unlock() }
+        guard !isAborted else { throw NetworkError.connectionAborted }
+        openingSocket = socket
     }
 
     /// Returns `true` when the underlying socket reports it is connected.
@@ -425,7 +470,7 @@ open class Connection: NSObject {
     }
 
     /// Stamps `message` with the next transaction ID, writes it to the socket, and notifies
-    /// `connectionDidSendMessage` delegates on the main queue.
+    /// `connectionDidSendMessage` delegates on `deliveryQueue`.
     ///
     /// - Parameter message: The `P7Message` to send. The `wired.transaction` field is set automatically.
     /// - Returns: `true` on a successful socket write; `false` when not connected or the write fails.
@@ -436,7 +481,7 @@ open class Connection: NSObject {
 
             let r = self.socket.write(message)
 
-            DispatchQueue.main.async {
+            deliveryQueue.async {
                 for d in self.delegates {
                     d.connectionDidSendMessage(connection: self, message: message)
                 }
@@ -491,7 +536,7 @@ open class Connection: NSObject {
                    }
                } catch let error {
                    if self.isConnected() {
-                       print("self.socket error : \(self.socket.errors)")
+                       Logger.error("Connection lost while reading: \(error)")
                        self.disconnect()
                    }
                }
@@ -499,6 +544,13 @@ open class Connection: NSObject {
         }
 
         DispatchQueue.global().async(execute: listener)
+    }
+
+    /// What the server said between the login and its reply, for a program that calls
+    /// `readMessage()` itself (`interactive` is `false`): read these first. They are given once.
+    public func takeEarlyMessages() -> [P7Message] {
+        defer { earlyMessages = [] }
+        return earlyMessages
     }
 
     /// Cancels the background read loop started by `connect(withUrl:)`.
@@ -529,7 +581,7 @@ open class Connection: NSObject {
 
         case "wired.error":
             for d in self.delegates {
-                DispatchQueue.main.async {
+                deliveryQueue.async {
                     d.connectionDidReceiveError(connection: self, message: message)
                 }
             }
@@ -538,7 +590,7 @@ open class Connection: NSObject {
             if message.name == "wired.server_info" {
                 self.serverInfo = ServerInfo(message: message)
 
-                DispatchQueue.main.async {
+                deliveryQueue.async {
                     if let d = self.serverInfoDelegate {
                         d.serverInfoDidChange(for: self)
                     }
@@ -546,7 +598,7 @@ open class Connection: NSObject {
             }
 
             for d in self.delegates {
-                DispatchQueue.main.async {
+                deliveryQueue.async {
                     d.connectionDidReceiveMessage(connection: self, message: message)
                 }
             }
@@ -630,7 +682,7 @@ open class Connection: NSObject {
 
         let needsPasswordChange = response.bool(forField: "wired.user.password_must_change") ?? false
 
-        DispatchQueue.main.async {
+        deliveryQueue.async {
             for d in self.delegates {
                 d.connectionDidLogin(connection: self, message: response)
                 if needsPasswordChange {
@@ -644,7 +696,7 @@ open class Connection: NSObject {
 
         self.privileges = Connection.grantedPrivileges(in: privilegesMessage)
 
-        DispatchQueue.main.async {
+        deliveryQueue.async {
             for d in self.delegates {
                 d.connectionDidReceivePriviledges(connection: self, message: privilegesMessage)
             }
@@ -689,6 +741,8 @@ open class Connection: NSObject {
         message.addParameter(field: "wired.info.os.name", value: "macOS")
         #elseif os(visionOS)
         message.addParameter(field: "wired.info.os.name", value: "visionOS")
+        #elseif os(Windows)
+        message.addParameter(field: "wired.info.os.name", value: "Windows")
         #else
         message.addParameter(field: "wired.info.os.name", value: "Linux")
         #endif
@@ -703,6 +757,13 @@ open class Connection: NSObject {
     // MARK: -
 
     private func machineArchitecture() -> String {
+        #if os(Windows)
+        switch wired_win_native_arm64() {
+        case 1: return "arm64"
+        case 0: return "x86_64"
+        default: return "unknown"
+        }
+        #else
         var systemInfo = utsname()
         uname(&systemInfo)
 
@@ -713,6 +774,7 @@ open class Connection: NSObject {
         }
 
         return machine
+        #endif
     }
 }
 
