@@ -329,8 +329,9 @@ final class P7MessageTests: XCTestCase {
         original.addParameter(field: "wired.account.groups", value: [String]())
 
         let recovered = P7Message(withData: original.bin(), spec: spec)
-        // Current parser behavior: zero-length list payload is omitted instead of materialized as [].
-        XCTAssertNil(recovered.stringList(forField: "wired.account.groups"))
+        // Lost, it could not say that the last group, file or tracker had been taken out.
+        XCTAssertEqual(recovered.stringList(forField: "wired.account.groups"), [])
+        XCTAssertNil(P7Message(withData: P7Message(withName: "wired.send_login", spec: spec).bin(), spec: spec).stringList(forField: "wired.account.groups"))
     }
 
     // MARK: - xml()

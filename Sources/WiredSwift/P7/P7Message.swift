@@ -627,6 +627,9 @@ public class P7Message: NSObject {
                     if fieldLength == 0 && specField.type == .string {
                         // Keep explicit empty strings (length=0) instead of dropping the field.
                         self.addParameter(field: specField.name, value: "")
+                    } else if fieldLength == 0 && specField.type == .list && specField.attributes["listtype"] as? String == "string" {
+                        // An empty list says that nothing is left, which is not saying nothing.
+                        self.addParameter(field: specField.name, value: [String]())
                     } else if fieldLength > 0 {
                         // SECURITY: bounds check before reading field data
                         guard offset + fieldLength <= data.count else {
