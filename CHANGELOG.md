@@ -2,6 +2,31 @@
 
 All notable changes to WiredSwift are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+## [3.0-beta.26+53] — 2026-12-24
+
+### Bug Fixes
+- The rights of a drop box are checked at every level of a list ([`46d31cc`](https://github.com/nark/WiredSwift/commit/46d31cc1cb7fa98af21749aac6e632da1c1434d4))
+
+- Sending on a connection that has no socket yet fails instead of stopping the program ([`14a9d72`](https://github.com/nark/WiredSwift/commit/14a9d728aa6f3f3f8032f0402ce96c875d36627d))
+
+- A server stopped while its update waits stays stopped ([`e6474a5`](https://github.com/nark/WiredSwift/commit/e6474a50a39d3c30c74cf3d5a7fbbaa5d9c49aa1))
+
+- Nothing waits for the guest account, not even with a key kept from an older version ([`9b0cce8`](https://github.com/nark/WiredSwift/commit/9b0cce8553aef225a750019337bca5b1c6448ccf))
+
+
+### Documentation
+- What to know before installing 3.0 beta 26 ([`af7640c`](https://github.com/nark/WiredSwift/commit/af7640c0072b5dc351ee9b9b7654c994953ff585))
+
+
+### Features
+- Updates with Sparkle, and a server that changes version only when its administrator says so ([`c529a2d`](https://github.com/nark/WiredSwift/commit/c529a2d3fdd68329b9233071622e459d9e5dac38))
+
+
+### Testing
+- The ports of the test servers are taken outside the range the system hands out ([`d5bc15b`](https://github.com/nark/WiredSwift/commit/d5bc15b6cf27c8ae1194b2aa25d6cb3a05d182a4))
+
+- The end of the uploads is awaited for as long as a busy Mac needs ([`23cc542`](https://github.com/nark/WiredSwift/commit/23cc54286bd5a47bae24c3f0a29b1e4e4ff60eb3))
+
 ## [3.0-beta.25+51] — 2026-12-23
 
 ### Bug Fixes
