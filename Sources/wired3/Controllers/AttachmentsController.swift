@@ -180,6 +180,7 @@ public final class AttachmentsController {
         prepareStorageDirectories()
         createTablesIfNeeded()
         removeForgottenFiles()
+        removeOrphanedBoardAttachments()
         startCleanupTimer()
     }
 
@@ -621,11 +622,11 @@ public final class AttachmentsController {
     }
 
     public func descriptorsForBoardThread(_ threadUUID: String) -> [AttachmentDescriptor] {
-        boardAttachmentDescriptors(where: "thread_uuid = ? AND post_uuid IS NULL", arguments: [threadUUID])
+        boardAttachmentDescriptors(where: Self.isThread + " AND post_uuid IS NULL", arguments: [threadUUID])
     }
 
     public func descriptorsForBoardPost(_ postUUID: String) -> [AttachmentDescriptor] {
-        boardAttachmentDescriptors(where: "post_uuid = ?", arguments: [postUUID])
+        boardAttachmentDescriptors(where: Self.isPost, arguments: [postUUID])
     }
 
     public func deleteBoardAttachments(forThread threadUUID: String) {
@@ -1173,16 +1174,39 @@ public final class AttachmentsController {
         sqlite3_step(deleteStatement)
     }
 
+    /// Requests carry identifiers in capitals, the tables hold them in small letters, and both have
+    /// been written with files. Said this way, the indexes still serve.
+    private static let isThread = "thread_uuid IN (?1, lower(?1), upper(?1))"
+    private static let isPost = "post_uuid IN (?1, lower(?1), upper(?1))"
+
+    /// Removes the files whose post, thread or board is gone: nobody can come upon them any more,
+    /// and they count in the space of the boards.
+    func removeOrphanedBoardAttachments() {
+        var db: OpaquePointer?
+        guard openSharedDatabase(databasePath, &db) == SQLITE_OK, let db else { return }
+        let sql = """
+        DELETE FROM board_attachments
+        WHERE NOT EXISTS (SELECT 1 FROM board_threads t WHERE t.uuid IN (thread_uuid, lower(thread_uuid)))
+           OR (post_uuid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM board_posts p WHERE p.uuid IN (post_uuid, lower(post_uuid))));
+        """
+        // Without the tables of the boards this fails, and nothing is removed.
+        let removed = sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK ? sqlite3_changes(db) : 0
+        sqlite3_close(db)
+        guard removed > 0 else { return }
+        Logger.info("Removed \(removed) file(s) of deleted posts")
+        purgeUnreferencedStoredBlobs()
+    }
+
     private func boardAttachmentIDsForThread(_ threadUUID: String) -> [String] {
-        boardAttachmentIDs(where: "thread_uuid = ? AND post_uuid IS NULL", arguments: [threadUUID])
+        boardAttachmentIDs(where: Self.isThread + " AND post_uuid IS NULL", arguments: [threadUUID])
     }
 
     private func boardAttachmentIDsForThreadIncludingPosts(_ threadUUID: String) -> [String] {
-        boardAttachmentIDs(where: "thread_uuid = ?", arguments: [threadUUID])
+        boardAttachmentIDs(where: Self.isThread, arguments: [threadUUID])
     }
 
     private func boardAttachmentIDsForPost(_ postUUID: String) -> [String] {
-        boardAttachmentIDs(where: "post_uuid = ?", arguments: [postUUID])
+        boardAttachmentIDs(where: Self.isPost, arguments: [postUUID])
     }
 
     private func boardAttachmentIDs(where clause: String, arguments: [String]) -> [String] {
@@ -1212,6 +1236,11 @@ public final class AttachmentsController {
                                          ownerLogin: String) -> Bool {
         var keep = Set(newIDs.map { $0.lowercased() })
         let toDelete = existingIDs.filter { !keep.contains($0.lowercased()) }
+        // A new file that is not there any more refuses the whole change, before anything is deleted.
+        let known = Set(existingIDs.map { $0.lowercased() })
+        for id in keep where !known.contains(id) {
+            guard stagingAttachmentForBoardLink(id: id, boardPath: boardPath, threadUUID: threadUUID, postUUID: postUUID) != nil else { return false }
+        }
         if !toDelete.isEmpty {
             deleteBoardAttachmentRows(ids: toDelete)
         }
@@ -1399,7 +1428,13 @@ public final class AttachmentsController {
         guard openSharedDatabase(databasePath, &db) == SQLITE_OK, let db else { return false }
         defer { sqlite3_close(db) }
 
-        let sql = "SELECT board_path, thread_uuid, post_uuid FROM board_attachments WHERE lower(id) = lower(?) LIMIT 1;"
+        // The board is the one the thread is in now: it may have been moved, or its board renamed,
+        // since the file was sent. Without its thread, a file belongs to nobody.
+        let sql = """
+        SELECT t.board_path, a.thread_uuid, a.post_uuid
+        FROM board_attachments a JOIN board_threads t ON t.uuid IN (a.thread_uuid, lower(a.thread_uuid))
+        WHERE lower(a.id) = lower(?) LIMIT 1;
+        """
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
         defer { sqlite3_finalize(statement) }
@@ -1417,8 +1452,8 @@ public final class AttachmentsController {
 
         if let boardPath = context.boardPath {
             return recordBoardPath == boardPath &&
-                recordThread == context.threadUUID &&
-                recordPost == context.postUUID
+                recordThread?.lowercased() == context.threadUUID?.lowercased() &&
+                recordPost?.lowercased() == context.postUUID?.lowercased()
         }
 
         return true

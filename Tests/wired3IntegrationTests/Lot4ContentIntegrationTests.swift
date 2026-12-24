@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 import WiredSwift
+@testable import wired3Lib
 
 final class Lot4ContentIntegrationTests: SerializedIntegrationTestCase {
     func testDirectMessageAttachmentDeliveryAndFetch() throws {
@@ -321,6 +322,52 @@ final class Lot4ContentIntegrationTests: SerializedIntegrationTestCase {
         let dataReply = try readMessage(from: client2, expectedName: "wired.attachment.data", maxReads: 20)
         XCTAssertEqual(dataReply.data(forField: "wired.attachment.data"), imageData)
         XCTAssertEqual(dataReply.bool(forField: "wired.attachment.complete"), true)
+
+        // Renamed, a board keeps the files of its threads.
+        func ask(_ name: String, _ fields: [String: Any], expect: String = "wired.okay") throws -> P7Message {
+            let message = P7Message(withName: name, spec: client2.spec)
+            for (field, value) in fields { message.addParameter(field: field, value: value) }
+            XCTAssertTrue(client2.write(message))
+            return try readMessage(from: client2, expectedName: expect, maxReads: 40)
+        }
+        let renamed = boardPath + "-renamed"
+        _ = try ask("wired.board.rename_board", ["wired.board.board": boardPath, "wired.board.new_board": renamed])
+        _ = try ask("wired.attachment.get_data", ["wired.attachment.id": attachmentID, "wired.attachment.offset": UInt64(0)], expect: "wired.attachment.data")
+
+        // Edited without a word on its files, a thread keeps them; an empty list takes them out.
+        for (ids, expected) in [(nil, 1), ([], 0)] as [([String]?, Int)] {
+            let edit = P7Message(withName: "wired.board.edit_thread", spec: client2.spec)
+            edit.addParameter(field: "wired.board.thread", value: createdThreadID)
+            edit.addParameter(field: "wired.board.subject", value: subject)
+            edit.addParameter(field: "wired.board.text", value: body)
+            if let ids { edit.addParameter(field: "wired.attachment.ids", value: ids) }
+            XCTAssertTrue(client2.write(edit))
+            _ = try readMessage(from: client2, expectedName: "wired.okay", maxReads: 20)
+            XCTAssertTrue(client2.write(getThread))
+            let edited = try readMessage(from: client2, expectedName: "wired.board.thread", maxReads: 20)
+            XCTAssertEqual(try decodeAttachmentDescriptors(from: edited).count, expected)
+        }
+
+        // Deleted, a thread takes its files with it, and so does a board.
+        func stored() -> Int {
+            FileManager.default.enumerator(at: rootURL.appendingPathComponent("attachments"), includingPropertiesForKeys: [.isRegularFileKey])?
+                .compactMap { $0 as? URL }.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true }.count ?? -1
+        }
+        XCTAssertEqual(stored(), 0)
+        for deletesBoard in [false, true] {
+            let file = try uploadAttachment(socket: client2, name: "again.png", mediaType: "image/png", data: imageData) {
+                $0.addParameter(field: "wired.board.board", value: renamed)
+            }
+            _ = try ask("wired.board.add_thread", ["wired.board.board": renamed, "wired.board.subject": "Again", "wired.board.text": body, "wired.attachment.ids": [file]])
+            XCTAssertEqual(stored(), 1)
+            if deletesBoard {
+                _ = try ask("wired.board.delete_board", ["wired.board.board": renamed])
+            } else {
+                let thread = try XCTUnwrap(App.boardsController.getThreads(forBoard: renamed).first { $0.subject == "Again" })
+                _ = try ask("wired.board.delete_thread", ["wired.board.thread": thread.uuid])
+            }
+            XCTAssertEqual(stored(), 0)
+        }
     }
 
     func testDirectMessageAndBroadcastDelivery() throws {

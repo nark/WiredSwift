@@ -347,6 +347,7 @@ extension ServerController {
             App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
             return
         }
+        App.attachmentsController.removeOrphanedBoardAttachments()
 
         App.serverController.replyOK(client: client, message: message)
         broadcastBoardDeleted(path: path)
