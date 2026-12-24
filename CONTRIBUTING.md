@@ -133,6 +133,9 @@ chore(lint): suppress type_body_length in FilesController
 
 > **Branch protection**: never commit directly to `main`.
 
+A dependency added or removed goes in `Scripts/licences/components.json`; then run `python3 Scripts/third-party-licences.py update` after `swift package resolve`. CI fails when a dependency is missing from `THIRD_PARTY_LICENSES.txt`.
+The bot, wire and the Mac client have the same file: a dependency of the library concerns them too.
+
 ---
 
 ## Architecture overview

@@ -1,0 +1,5 @@
+This software includes code from XZ Utils <https://tukaani.org/xz/>, by Lasse Collin, Igor Pavlov
+and others.
+
+liblzma is in the public domain. You can do whatever you want with the files that have been put into
+the public domain. As usual, this software is provided "as is", without any warranty.
