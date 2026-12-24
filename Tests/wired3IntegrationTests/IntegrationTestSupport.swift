@@ -57,33 +57,32 @@ func integrationPackageRoot() -> URL {
         .deletingLastPathComponent()
 }
 
+/// A free port below the range the system hands out by itself (49152 and up on macOS, 32768 and up
+/// on Linux): there, another application could take it before the test server listens on it.
 func findAvailableLoopbackPort() throws -> Int {
+    for _ in 0..<200 {
+        let port = Int.random(in: 20_000..<32_000)
+        if try isPortFree(port) { return port }
+    }
+    throw IntegrationTestError.bindFailed
+}
+
+private func isPortFree(_ port: Int) throws -> Bool {
     let fd = socket(AF_INET, streamSocketType, 0)
     guard fd >= 0 else { throw IntegrationTestError.socketCreationFailed }
     defer { _ = close(fd) }
 
+    // On every address, as the server itself listens.
     var address = sockaddr_in()
     address.sin_family = sa_family_t(AF_INET)
-    address.sin_port = in_port_t(0)
-    address.sin_addr = in_addr(s_addr: in_addr_t(UInt32(0x7f000001).bigEndian))
+    address.sin_port = in_port_t(UInt16(port).bigEndian)
+    address.sin_addr = in_addr(s_addr: in_addr_t(0))
 
-    let bindResult = withUnsafePointer(to: &address) { ptr -> Int32 in
+    return withUnsafePointer(to: &address) { ptr -> Bool in
         ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockaddrPtr in
-            bind(fd, sockaddrPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+            bind(fd, sockaddrPtr, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
         }
     }
-    guard bindResult == 0 else { throw IntegrationTestError.bindFailed }
-
-    var assignedAddress = sockaddr_in()
-    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-    let nameResult = withUnsafeMutablePointer(to: &assignedAddress) { ptr -> Int32 in
-        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockaddrPtr in
-            getsockname(fd, sockaddrPtr, &length)
-        }
-    }
-    guard nameResult == 0 else { throw IntegrationTestError.getsocknameFailed }
-
-    return Int(UInt16(bigEndian: assignedAddress.sin_port))
 }
 
 func waitForLoopbackPort(_ port: Int, timeout: TimeInterval) throws {
