@@ -1,5 +1,6 @@
 "window.title" = "Wired Server";
 "menu.help" = "Aide de Wired Server";
+"menu.licences" = "Licences";
 "alert.error.title" = "Erreur";
 "alert.privileged_update.title" = "Mise à jour disponible";
 "alert.privileged_update.message" = "Une nouvelle version du binaire serveur est incluse dans cette application. L'installer maintenant ? Votre mot de passe administrateur sera requis.";

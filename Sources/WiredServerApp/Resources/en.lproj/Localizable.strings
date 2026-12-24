@@ -1,5 +1,6 @@
 "window.title" = "Wired Server";
 "menu.help" = "Wired Server Help";
+"menu.licences" = "Licences";
 "alert.error.title" = "Error";
 "alert.privileged_update.title" = "Server Update Available";
 "alert.privileged_update.message" = "A new version of the server binary is included in this app. Install it now? Your administrator password will be required.";
