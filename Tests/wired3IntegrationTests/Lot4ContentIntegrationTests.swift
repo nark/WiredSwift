@@ -334,6 +334,18 @@ final class Lot4ContentIntegrationTests: SerializedIntegrationTestCase {
         _ = try ask("wired.board.rename_board", ["wired.board.board": boardPath, "wired.board.new_board": renamed])
         _ = try ask("wired.attachment.get_data", ["wired.attachment.id": attachmentID, "wired.attachment.offset": UInt64(0)], expect: "wired.attachment.data")
 
+        // A second file beside the one it has: that one was not recognised, and the change refused.
+        let second = try uploadAttachment(socket: client2, name: "second.png", mediaType: "image/png", data: imageData + Data([0])) {
+            $0.addParameter(field: "wired.board.thread", value: createdThreadID)
+        }
+        for ids in [[attachmentID, second], [attachmentID]] {
+            _ = try ask("wired.board.edit_thread", [
+                "wired.board.thread": createdThreadID, "wired.board.subject": subject, "wired.board.text": body, "wired.attachment.ids": ids
+            ])
+            let now = App.attachmentsController.descriptorsForBoardThread(createdThreadID).map { $0.id.lowercased() }
+            XCTAssertEqual(Set(now), Set(ids.map { $0.lowercased() }))
+        }
+
         // Edited without a word on its files, a thread keeps them; an empty list takes them out.
         for (ids, expected) in [(nil, 1), ([], 0)] as [([String]?, Int)] {
             let edit = P7Message(withName: "wired.board.edit_thread", spec: client2.spec)
