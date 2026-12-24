@@ -196,6 +196,18 @@ final class P7SocketIOTests: XCTestCase {
         XCTAssertNil(socket.ecdh)
     }
 
+    /// The two ends of a connection can find it lost at the same moment, during a key exchange or after.
+    func testDisconnectFromSeveralThreadsAtOnce() {
+        for _ in 0..<500 {
+            let socket = P7Socket(hostname: "localhost", port: 0, spec: spec)
+            socket.ecdh = ECDH()
+            DispatchQueue.concurrentPerform(iterations: 8) { index in
+                if index % 4 == 3 { _ = socket.ecdh?.publicKeyData() } else { socket.disconnect() }
+            }
+            XCTAssertNil(socket.ecdh)
+        }
+    }
+
     func testDisconnectIsIdempotent() throws {
         let pair = try makeConnectedPair()
         pair.client.disconnect()
