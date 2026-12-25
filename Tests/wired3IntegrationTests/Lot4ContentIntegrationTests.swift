@@ -382,6 +382,47 @@ final class Lot4ContentIntegrationTests: SerializedIntegrationTestCase {
         }
     }
 
+    /// Issue 121: a file added by an edit was stored, and never shown.
+    func testFileAddedByEditingAThreadOrAPostIsShown() throws {
+        let runtime = try IntegrationServerRuntime()
+        try runtime.start()
+        runtime.ensurePrivilegedUser(username: "it_admin", password: "secret")
+        defer { try? runtime.stop() }
+        let (client, _) = try connectAndAuthenticate(runtime: runtime, username: "it_admin", password: "secret")
+        defer { client.disconnect() }
+
+        func ask(_ name: String, _ fields: [String: Any], expect: String = "wired.okay") throws -> P7Message {
+            let message = P7Message(withName: name, spec: client.spec)
+            for (field, value) in fields { message.addParameter(field: field, value: value) }
+            XCTAssertTrue(client.write(message))
+            return try readMessage(from: client, expectedName: expect, maxReads: 40)
+        }
+        let board = "edited-\(UUID().uuidString.prefix(8))"
+        _ = try ask("wired.board.add_board", [
+            "wired.board.board": board, "wired.board.owner": "admin", "wired.board.owner.read": true, "wired.board.owner.write": true,
+            "wired.board.group": "admin", "wired.board.group.read": true, "wired.board.group.write": true,
+            "wired.board.everyone.read": true, "wired.board.everyone.write": true
+        ])
+        _ = try ask("wired.board.add_thread", ["wired.board.board": board, "wired.board.subject": "Plain", "wired.board.text": "No file"])
+        let thread = try XCTUnwrap(App.boardsController.getThreads(forBoard: board).first).uuid.uppercased()
+        _ = try ask("wired.board.add_post", ["wired.board.thread": thread, "wired.board.text": "No file either"])
+        let post = try XCTUnwrap(App.boardsController.posts.values.first { $0.thread.uppercased() == thread }).uuid.uppercased()
+
+        let image = try XCTUnwrap(Data(base64Encoded: Self.inlinePNGBase64))
+        for (kind, id) in [("thread", thread), ("post", post)] {
+            let file = try uploadAttachment(socket: client, name: "\(kind).png", mediaType: "image/png", data: image) {
+                $0.addParameter(field: "wired.board.\(kind)", value: id)
+            }
+            var edit: [String: Any] = ["wired.board.\(kind)": id, "wired.board.text": "Now with a file", "wired.attachment.ids": [file]]
+            if kind == "thread" { edit["wired.board.subject"] = "Plain" }
+            _ = try ask("wired.board.edit_\(kind)", edit)
+
+            let shown = try ask("wired.board.get_thread", ["wired.board.thread": thread],
+                                expect: kind == "thread" ? "wired.board.thread" : "wired.board.post_list")
+            XCTAssertEqual(try decodeAttachmentDescriptors(from: shown).map(\.name), ["\(kind).png"])
+        }
+    }
+
     func testDirectMessageAndBroadcastDelivery() throws {
         let runtime = try IntegrationServerRuntime()
         try runtime.start()

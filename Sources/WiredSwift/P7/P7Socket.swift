@@ -442,7 +442,19 @@ public class P7Socket: NSObject {
     private var activeOperations = 0
     private var socketAwaitingClose: Socket?
 
-    public  var ecdh: ECDH!
+    /// The key exchange of the session. Any thread may close the connection, which clears it.
+    public var ecdh: ECDH! {
+        get { connectionStateLock.withLock { currentExchange } }
+        set {
+            // The former one is released outside the lock.
+            let former = connectionStateLock.withLock { () -> ECDH? in
+                defer { currentExchange = newValue }
+                return currentExchange
+            }
+            withExtendedLifetime(former) {}
+        }
+    }
+    private var currentExchange: ECDH?
     public var digest: Digest = Digest(type: .SHA2_256)
 
     private var interactive: Bool = true
@@ -736,16 +748,13 @@ public class P7Socket: NSObject {
                 socketAwaitingClose = socketToClose
             }
         }
-        connectionStateLock.unlock()
-
         self.compressionEnabled = false
         self.compressionConfigured = false
-
         self.encryptionEnabled = false
         self.checksumEnabled = false
-
         self.localCompatibilityCheck = false
         self.remoteCompatibilityCheck = false
+        connectionStateLock.unlock()
 
         self.ecdh = nil
     }
@@ -1514,14 +1523,10 @@ public class P7Socket: NSObject {
     // The steps of the exchange are kept in one function, in the order of the protocol, so that it can be read against the specification.
     // swiftlint:disable:next function_body_length cyclomatic_complexity
     private func connectKeyExchange() throws {
-        self.ecdh = ECDH()
+        // Held here to the end: the connection may be closed by another thread meanwhile.
+        let ecdh = ECDH()
+        self.ecdh = ecdh
         self.digest = Digest(type: .SHA2_256)
-
-        if self.ecdh == nil {
-            let message = "ECDH Public key cannot be created"
-            Logger.error(message)
-            throw P7SocketError.keyExchangeFailed(message)
-        }
 
         // Step 1: receive server_key
         let serverKeyMsg = try self.readHandshakeReply()
@@ -1604,7 +1609,7 @@ public class P7Socket: NSObject {
         }
 
         // Step 2: setup cipher from ECDH shared secret
-        guard let serverSharedSecret = self.ecdh.computeSecret(withPublicKey: serverPublicKey) else {
+        guard let serverSharedSecret = ecdh.computeSecret(withPublicKey: serverPublicKey) else {
             let message = "Cannot compute shared secret"
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
@@ -1612,21 +1617,21 @@ public class P7Socket: NSObject {
         // P7 1.5: a second secret, for the server's ML-KEM key, enters every key from here on.
         var kemCiphertext: Data?
         if hybrid {
-            guard let ownPublicKey = self.ecdh.publicKeyData(),
+            guard let ownPublicKey = ecdh.publicKeyData(),
                   let encapsulated = try? WiredMLKEM768.encapsulate(to: kemPublicKey) else {
                 let message = "Cannot encapsulate to the server's post-quantum key"
                 Logger.error(message)
                 throw P7SocketError.keyExchangeFailed(message)
             }
-            self.ecdh.addPostQuantumSecret(encapsulated.sharedSecret,
-                                           binding: Self.hybridBinding(kemKey: kemPublicKey, ciphertext: encapsulated.ciphertext,
-                                                                       serverKey: serverPublicKey, clientKey: ownPublicKey))
+            ecdh.addPostQuantumSecret(encapsulated.sharedSecret,
+                                      binding: Self.hybridBinding(kemKey: kemPublicKey, ciphertext: encapsulated.ciphertext,
+                                                                  serverKey: serverPublicKey, clientKey: ownPublicKey))
             kemCiphertext = encapsulated.ciphertext
             self.usesPostQuantumKeyExchange = true
         }
         guard let ecdhSaltData = serverSharedSecret.data(using: .utf8),
-              let (derivedKey, derivedIV) = self.ecdh.derivedKey(withSalt: ecdhSaltData,
-                                                                  andIVofLength: Cipher.IVlength(forCipher: self.cipherType)) else {
+              let (derivedKey, derivedIV) = ecdh.derivedKey(withSalt: ecdhSaltData,
+                                                             andIVofLength: Cipher.IVlength(forCipher: self.cipherType)) else {
             let message = "Cannot derive key from shared secret"
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
@@ -1650,7 +1655,7 @@ public class P7Socket: NSObject {
         }
 
         // Step 3: send username_request {cipher.key, encrypted username}
-        guard var clientPublicKey = self.ecdh.publicKeyData() else {
+        guard var clientPublicKey = ecdh.publicKeyData() else {
             let message = "Cannot read client public key"
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
@@ -1759,8 +1764,8 @@ public class P7Socket: NSObject {
         }
 
         // Derive final session keys from clientPassword2
-        guard let (derivedKey2, derivedIV2) = self.ecdh.derivedKey(withSalt: clientPassword2,
-                                                                     andIVofLength: Cipher.IVlength(forCipher: self.cipherType)) else {
+        guard let (derivedKey2, derivedIV2) = ecdh.derivedKey(withSalt: clientPassword2,
+                                                                andIVofLength: Cipher.IVlength(forCipher: self.cipherType)) else {
             let message = "Cannot derive final session key"
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
@@ -1788,15 +1793,12 @@ public class P7Socket: NSObject {
     // swiftlint:disable:next function_body_length cyclomatic_complexity
     private func acceptKeyExchange(timeout: Int) throws {
         // Step 1: send server_key
-        self.ecdh = ECDH()
+        // Held here to the end: the connection may be closed by another thread meanwhile.
+        let ecdh = ECDH()
+        self.ecdh = ecdh
         self.digest = Digest(type: .SHA2_256)
 
-        if self.ecdh == nil {
-            let message = "Missing ECDH key"
-            Logger.error(message)
-            throw P7SocketError.keyExchangeFailed(message)
-        }
-        guard let serverPublicKey = self.ecdh.publicKeyData() else {
+        guard let serverPublicKey = ecdh.publicKeyData() else {
             let message = "Failed to generate ECDH public key"
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
@@ -1882,7 +1884,7 @@ public class P7Socket: NSObject {
         }
 
         // Setup ECDH cipher from client's public key (needed to decrypt username)
-        guard let serverSharedSecret = self.ecdh.computeSecret(withPublicKey: clientPublicKey) else {
+        guard let serverSharedSecret = ecdh.computeSecret(withPublicKey: clientPublicKey) else {
             let message = "Cannot compute shared secret"
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
@@ -1897,14 +1899,14 @@ public class P7Socket: NSObject {
                 Logger.error(message)
                 throw P7SocketError.keyExchangeFailed(message)
             }
-            self.ecdh.addPostQuantumSecret(kemSecret,
-                                           binding: Self.hybridBinding(kemKey: kemPublicKey, ciphertext: ciphertext,
-                                                                       serverKey: serverPublicKey, clientKey: Data(clientPublicKey)))
+            ecdh.addPostQuantumSecret(kemSecret,
+                                      binding: Self.hybridBinding(kemKey: kemPublicKey, ciphertext: ciphertext,
+                                                                  serverKey: serverPublicKey, clientKey: Data(clientPublicKey)))
             self.usesPostQuantumKeyExchange = true
         }
         guard let ecdhSaltData = serverSharedSecret.data(using: .utf8),
-              let (derivedKey, derivedIV) = self.ecdh.derivedKey(withSalt: ecdhSaltData,
-                                                                  andIVofLength: Cipher.IVlength(forCipher: self.cipherType)) else {
+              let (derivedKey, derivedIV) = ecdh.derivedKey(withSalt: ecdhSaltData,
+                                                             andIVofLength: Cipher.IVlength(forCipher: self.cipherType)) else {
             let message = "Cannot derive key from shared secret"
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
@@ -2044,8 +2046,8 @@ public class P7Socket: NSObject {
         }
 
         // Derive final session keys from serverPassword2Data
-        guard let (derivedKey2, derivedIV2) = self.ecdh.derivedKey(withSalt: serverPassword2Data,
-                                                                     andIVofLength: Cipher.IVlength(forCipher: self.cipherType)) else {
+        guard let (derivedKey2, derivedIV2) = ecdh.derivedKey(withSalt: serverPassword2Data,
+                                                                andIVofLength: Cipher.IVlength(forCipher: self.cipherType)) else {
             let message = "Cannot derive final session key"
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
@@ -2205,7 +2207,7 @@ public class P7Socket: NSObject {
         var info = context
         info.append(0x1f)
         info.append(Data(stage.utf8))
-        guard let material = self.ecdh.derivedKeyMaterial(withSalt: salt, info: info, count: total), material.count == total else {
+        guard let material = self.ecdh?.derivedKeyMaterial(withSalt: salt, info: info, count: total), material.count == total else {
             throw P7SocketError.keyExchangeFailed("Cannot derive session keys")
         }
         var offset = material.startIndex
