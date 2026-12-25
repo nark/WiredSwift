@@ -2,10 +2,10 @@
 
 **State: the library builds and its tests pass on Windows, x86_64 and arm64**, on the machines of
 GitHub (Swift 6.2.4, Windows Server 2022 and Windows 11). The workflow `.github/workflows/windows.yml`
-does it again for each pull request. The first program to use it there is the batch mode of `wire`
-(branch `feat/windows` of the wire3 repository), whose workflow runs whole sessions with a published
-server: see
-[what is not covered](#what-is-not-covered).
+does it again for each change that concerns it. Two programs use it there: Wired Client
+([Wired-Windows](https://github.com/nark/Wired-Windows)) and `wire`
+([wire3](https://github.com/nark/wire3)), whose workflow runs whole sessions with a published server.
+See [what is not covered](#what-is-not-covered).
 
 ## What the package contains there
 
@@ -21,6 +21,9 @@ server: see
 | LZFSE | Compression | liblzfse when installed | never offered to the peer |
 | Files for the user alone | mode 0600 | mode 0600 | access list of one entry |
 | Finder information and tags | macOS | no | no |
+
+`Package.swift` chooses with `#if os(...)`, which there means the system the package is built on: an iOS
+application is built on a Mac, with everything the Mac has.
 
 ## Building
 

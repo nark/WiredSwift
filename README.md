@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/nark/WiredSwift/actions/workflows/swift.yml/badge.svg)](https://github.com/nark/WiredSwift/actions/workflows/swift.yml)
 [![Swift](https://img.shields.io/badge/swift-6.0-orange.svg)](https://www.swift.org)
-[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)](https://github.com/nark/WiredSwift)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)](https://github.com/nark/WiredSwift)
 [![Version](https://img.shields.io/github/v/tag/nark/WiredSwift?sort=semver)](https://github.com/nark/WiredSwift/tags)
 [![License](https://img.shields.io/badge/license-BSD-blue.svg)](https://github.com/nark/WiredSwift/blob/main/LICENSE)
 [![Coverage](https://img.shields.io/badge/coverage-CI%20summary-informational)](https://github.com/nark/WiredSwift/actions/workflows/swift.yml)
@@ -14,15 +14,15 @@ A Wired server lets you host a private community where users can join public or 
 
 This repository contains the **Wired 3.0** implementation in Swift:
 
-- **WiredSwift** — reusable Swift library for building Wired clients
+- **WiredSwift** — reusable Swift library for building Wired clients, on macOS, iOS, Linux and [Windows](WINDOWS.md)
 - **wired3** — server daemon (macOS and Linux)
 - **Wired Server** — macOS application for local server administration (SwiftPM target `WiredServerApp`)
 
 The other applications of the suite live in their own repositories:
 
-- **Wired Client** — Mac client: https://github.com/nark/Wired-macOS
+- **Wired Client** — for the Mac: https://github.com/nark/Wired-macOS, and for Windows: https://github.com/nark/Wired-Windows
 - **Wired Bot** — a bot for your server: https://github.com/nark/WiredBot
-- **wire** — terminal client for Linux, the BSDs and macOS: https://github.com/nark/wire3
+- **wire** — terminal client for Linux, the BSDs, macOS and Windows: https://github.com/nark/wire3
 
 The project is currently in beta. It is already usable, but it is still evolving quickly. If you want the latest version, always download the newest beta build from the project's GitHub Releases.
 
