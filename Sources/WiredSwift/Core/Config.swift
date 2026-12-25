@@ -31,7 +31,8 @@ public class Config {
     public func load() -> Bool {
         do {
             let contents = try String(contentsOfFile: path)
-            let lines = contents.split(separator: "\n")
+            // "\r\n" is one character, which a split on "\n" does not see.
+            let lines = contents.split(whereSeparator: { $0 == "\n" || $0 == "\r\n" })
             var section: String?
 
             for rawLine in lines {

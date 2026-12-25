@@ -1,0 +1,3 @@
+# Every file is checked out byte for byte as it is stored, on Windows too: the protocol specification
+# is sent to the peer, and the vendored sources and the test vectors are compared with their origin.
+* -text

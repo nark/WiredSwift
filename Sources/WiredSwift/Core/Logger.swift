@@ -7,9 +7,9 @@
 //
 
 import Foundation
-#if os(macOS) || os(iOS) || os(tvOS) || os(watchOS)
+#if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
 #endif
 
@@ -258,7 +258,7 @@ public class Logger {
             }
         }
 
-        return appendLinePOSIX(path: path, message: message)
+        return appendLine(path: path, message: message)
     }
 
     /**
@@ -435,6 +435,9 @@ public class Logger {
     /**/
 
     private func getFileSize(atPath path: String) -> UInt64 {
+        #if os(Windows)
+        return FileManager.sizeOfFile(atPath: path) ?? 0
+        #else
         var fileStat = stat()
         let result = path.withCString { cString in
             stat(cString, &fileStat)
@@ -443,9 +446,13 @@ public class Logger {
             return 0
         }
         return UInt64(fileStat.st_size)
+        #endif
     }
 
-    private func appendLinePOSIX(path: String, message: String) -> Bool {
+    private func appendLine(path: String, message: String) -> Bool {
+        #if os(Windows)
+        return (try? PrivateFile.append(Array(message.utf8), atPath: path)) != nil
+        #else
         let fd = path.withCString { cPath in
             open(cPath, O_WRONLY | O_CREAT | O_APPEND, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH)
         }
@@ -462,6 +469,7 @@ public class Logger {
             return write(fd, base, rawBuffer.count)
         }
         return wrote == bytes.count
+        #endif
     }
 
     public static func getSizeLimit() -> UInt64 {

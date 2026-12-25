@@ -6,9 +6,9 @@
 //
 
 import Foundation
-#if os(macOS) || os(iOS) || os(tvOS) || os(watchOS)
+#if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
 #endif
 
@@ -31,6 +31,10 @@ public class File {
     public static let wiredPermissionsFieldSeparator    = "\u{1C}"
 
     fileprivate static func readData(atPath path: String) -> Data? {
+        #if os(Windows)
+        // `open` would translate line ends and stop at the first 0x1A.
+        return try? Data(contentsOf: URL(fileURLWithPath: path))
+        #else
         let fd = path.withCString { open($0, O_RDONLY) }
         guard fd >= 0 else {
             return nil
@@ -42,7 +46,7 @@ public class File {
 
         while true {
             let readCount: Int
-            #if os(macOS) || os(iOS) || os(tvOS) || os(watchOS)
+            #if canImport(Darwin)
             readCount = buffer.withUnsafeMutableBytes { rawBuffer in
                 guard let base = rawBuffer.baseAddress else { return -1 }
                 return Darwin.read(fd, base, rawBuffer.count)
@@ -61,6 +65,7 @@ public class File {
                 return nil
             }
         }
+        #endif
     }
 
     /// Wired file-system entry type, mirroring the `wired.file.type` field values.
@@ -203,7 +208,8 @@ public class File {
     ///
     /// Rejects null bytes, URL-encoded traversal sequences and any form of
     /// `../` that could escape the server root, both before and after
-    /// percent-decoding.
+    /// percent-decoding. On Windows, also rejects the names that would open something else
+    /// than a file of that name (see `LocalFileName`).
     ///
     /// - Parameter path: The client-supplied virtual path to validate.
     /// - Returns: `true` if the path contains no traversal or injection hazards.
@@ -244,7 +250,11 @@ public class File {
             return false
         }
 
+        #if os(Windows)
+        return LocalFileName.accepts(remotePath: path) && LocalFileName.accepts(remotePath: decodedPath)
+        #else
         return true
+        #endif
     }
 
     /// Returns the byte size of the file at `path`, or `0` if unavailable.
@@ -276,6 +286,7 @@ public class File {
 
     /// Applies Wired's legacy executable mode toggle to the entry at `path`.
     ///
+    /// Always fails on Windows, which has no such mode.
     /// Setting `executable` to `true` applies mode `0755`; setting it to `false` applies mode `0644`.
     ///
     /// - Parameters:

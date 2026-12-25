@@ -137,8 +137,8 @@ final class HybridKeyExchangeTests: XCTestCase {
                     tamper(fromClient, &chunk)
                     guard (try? destination.write(Array(chunk))) != nil else { break }
                 }
-                _ = shutdown(source.fileDescriptor, Int32(SHUT_RDWR))
-                _ = shutdown(destination.fileDescriptor, Int32(SHUT_RDWR))
+                source.shutdown()
+                destination.shutdown()
                 source.close()
                 destination.close()
             }
@@ -153,7 +153,7 @@ final class HybridKeyExchangeTests: XCTestCase {
         }
         return (Int(try listener.port()), {
             lock.lock()
-            sockets.forEach { _ = shutdown($0.fileDescriptor, Int32(SHUT_RDWR)); $0.close() }
+            sockets.forEach { $0.shutdown(); $0.close() }
             lock.unlock()
         })
     }
@@ -278,7 +278,8 @@ final class HybridKeyExchangeTests: XCTestCase {
         XCTAssertEqual(first.fingerprint, second.fingerprint)
 
         let attributes = try FileManager.default.attributesOfItem(atPath: first.postQuantumKeyFilePath)
-        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        try assertOnlyTheUserMayOpen(first.postQuantumKeyFilePath)
+        try assertOnlyTheUserMayOpen(first.keyFilePath)
         XCTAssertEqual((attributes[.size] as? NSNumber)?.intValue, 32)
     }
 

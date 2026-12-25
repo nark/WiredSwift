@@ -17,7 +17,7 @@ public enum BoundedDecompression {
 
     /// - Returns: `nil` when the data is invalid or expands beyond `limit` bytes.
     public static func decompress(_ data: Data, algorithm: Algorithm, limit: Int) -> Data? {
-        #if os(Linux)
+        #if !canImport(Compression)
         return LinuxBoundedDecompression.decompress(data, algorithm: algorithm, limit: limit)
         #else
         let native: compression_algorithm
@@ -30,7 +30,7 @@ public enum BoundedDecompression {
         #endif
     }
 
-    #if !os(Linux)
+    #if canImport(Compression)
     private static func stream(_ data: Data, algorithm: compression_algorithm, limit: Int) -> Data? {
         if data.isEmpty { return Data() }
         let chunkSize = 64 * 1024

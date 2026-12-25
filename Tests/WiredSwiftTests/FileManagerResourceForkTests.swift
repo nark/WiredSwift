@@ -1,6 +1,6 @@
 import XCTest
 @testable import WiredSwift
-#if !os(Linux)
+#if canImport(Darwin)
 import Darwin
 #endif
 
@@ -28,11 +28,16 @@ final class FileManagerResourceForkTests: XCTestCase {
         let filePath = root.appendingPathComponent("mode.txt").path
         FileManager.default.createFile(atPath: filePath, contents: Data("hello".utf8))
 
+        #if os(Windows)
+        // There are no modes: the caller must be told, not left to think the file is protected.
+        XCTAssertFalse(FileManager.set(mode: 0o600, toPath: filePath))
+        #else
         XCTAssertTrue(FileManager.set(mode: 0o600, toPath: filePath))
 
         let attributes = try FileManager.default.attributesOfItem(atPath: filePath)
         let perms = attributes[.posixPermissions] as? NSNumber
         XCTAssertEqual(perms?.intValue, 0o600)
+        #endif
     }
 
     func testFinderInfoReturnsNilForInvalidInputsAndMissingAttributes() throws {
@@ -61,8 +66,8 @@ final class FileManagerResourceForkTests: XCTestCase {
     }
 
     func testFinderInfoReturnsPaddedDataWhenAttributeIsShorterThan32Bytes() throws {
-        #if os(Linux)
-        throw XCTSkip("Extended attributes branch is disabled on Linux in finderInfo(atPath:).")
+        #if !canImport(Darwin)
+        throw XCTSkip("Extended attributes branch is for Apple platforms only in finderInfo(atPath:).")
         #else
         let root = try makeTemporaryDirectory()
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -85,8 +90,8 @@ final class FileManagerResourceForkTests: XCTestCase {
     }
 
     func testFinderInfoReturnsFirst32BytesWhenAttributeIsLonger() throws {
-        #if os(Linux)
-        throw XCTSkip("Extended attributes branch is disabled on Linux in finderInfo(atPath:).")
+        #if !canImport(Darwin)
+        throw XCTSkip("Extended attributes branch is for Apple platforms only in finderInfo(atPath:).")
         #else
         let root = try makeTemporaryDirectory()
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -108,8 +113,8 @@ final class FileManagerResourceForkTests: XCTestCase {
     }
 
     func testFinderInfoReturnsNilWhenAttributeExistsButHasZeroLength() throws {
-        #if os(Linux)
-        throw XCTSkip("Extended attributes branch is disabled on Linux in finderInfo(atPath:).")
+        #if !canImport(Darwin)
+        throw XCTSkip("Extended attributes branch is for Apple platforms only in finderInfo(atPath:).")
         #else
         let root = try makeTemporaryDirectory()
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -123,7 +128,7 @@ final class FileManagerResourceForkTests: XCTestCase {
     }
 
     func testSetFinderUserTagWritesModernFinderTagXattr() throws {
-        #if os(Linux)
+        #if !canImport(Darwin)
         throw XCTSkip("Finder user tags are only supported on macOS.")
         #else
         let root = try makeTemporaryDirectory()
@@ -142,7 +147,7 @@ final class FileManagerResourceForkTests: XCTestCase {
     }
 
     func testSetFinderUserTagPreservesNonColourTags() throws {
-        #if os(Linux)
+        #if !canImport(Darwin)
         throw XCTSkip("Finder user tags are only supported on macOS.")
         #else
         let root = try makeTemporaryDirectory()
@@ -159,7 +164,7 @@ final class FileManagerResourceForkTests: XCTestCase {
     }
 
     func testSetFinderUserTagRemovesColouredEntryWhenLabelNumberIsZero() throws {
-        #if os(Linux)
+        #if !canImport(Darwin)
         throw XCTSkip("Finder user tags are only supported on macOS.")
         #else
         let root = try makeTemporaryDirectory()
@@ -182,7 +187,7 @@ final class FileManagerResourceForkTests: XCTestCase {
         return url
     }
 
-    #if !os(Linux)
+    #if canImport(Darwin)
     @discardableResult
     private func setFinderInfoXattr(_ data: Data, atPath path: String) -> Int32 {
         let name = "com.apple.FinderInfo"

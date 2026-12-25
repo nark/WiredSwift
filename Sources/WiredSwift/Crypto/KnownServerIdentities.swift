@@ -92,12 +92,15 @@ public final class KnownServerIdentities {
     ///   - postQuantum: the post-quantum identity, `nil` when the session had none. Once a server
     ///     has shown one it is expected every time: without this, whoever can forge the older kind
     ///     of signature could pass for the server by pretending to be an older version of it.
-    public func decide(fingerprint: String, postQuantum: String?, host: String, port: Int) -> Outcome {
+    ///   - accepted: the identities the user just accepted for this server in this program, instead
+    ///     of those recorded. As with `acceptedElsewhere`, going without one is never taken from there.
+    public func decide(fingerprint: String, postQuantum: String?, host: String, port: Int,
+                       accepted: AcceptedIdentities? = nil) -> Outcome {
         lock.lock()
         defer { lock.unlock() }
 
         let shown: [(kind: Kind, fingerprint: String)] = [(.postQuantum, postQuantum ?? ""), (.classical, fingerprint)]
-        let judgements = shown.map { judge($0.fingerprint, kind: $0.kind, host: host, port: port) }
+        let judgements = shown.map { judge($0.fingerprint, kind: $0.kind, host: host, port: port, accepted: accepted) }
 
         let refusals = judgements.compactMap(\.refusal)
         guard refusals.isEmpty else {
@@ -117,6 +120,21 @@ public final class KnownServerIdentities {
             }
         }
         return Outcome(isAccepted: true, events: events)
+    }
+
+    /// Forgets both identities of a server, on the user's explicit request only: the next
+    /// connection records whatever the server shows.
+    ///
+    /// - Returns: `false` when the file could not be written, or cannot be understood.
+    @discardableResult
+    public func forget(host: String, port: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !isUnreadable else { return false }
+        for kind in [Kind.classical, .postQuantum] {
+            if known.removeValue(forKey: Self.key(host: host, port: port, kind: kind)) != nil { needsSaving = true }
+        }
+        return !needsSaving || save() == nil
     }
 
     /// The two handlers of a connection, `serverTrustHandler` and `postQuantumTrustHandler`.
@@ -182,9 +200,9 @@ public final class KnownServerIdentities {
     }
 
     /// Compares, and changes nothing. Called with the lock held.
-    private func judge(_ shown: String, kind: Kind, host: String, port: Int) -> Judgement {
+    private func judge(_ shown: String, kind: Kind, host: String, port: Int, accepted here: AcceptedIdentities? = nil) -> Judgement {
         var accepted: String? {
-            let identities = acceptedElsewhere(host, port)
+            let identities = here ?? acceptedElsewhere(host, port)
             return kind == .classical ? identities?.classical : identities?.postQuantum
         }
 
@@ -209,16 +227,13 @@ public final class KnownServerIdentities {
         do {
             let folder = fileURL.deletingLastPathComponent()
             if !FileManager.default.fileExists(atPath: folder.path) {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
-                                                        attributes: [.posixPermissions: 0o700])
+                try PrivateFile.createDirectory(atPath: folder.path)
             }
-            try encoder.encode(known).write(to: fileURL, options: .atomic)
+            try PrivateFile.replace(encoder.encode(known), atPath: fileURL.path)
         } catch {
             return error.localizedDescription
         }
         needsSaving = false
-        // The file holds no secret: on a volume without permissions it is still good.
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
         return nil
     }
 }

@@ -26,8 +26,13 @@ extension FileManager {
     /// - Parameters:
     ///   - mode: POSIX mode value, e.g. `0o755`.
     ///   - path: Absolute filesystem path of the target item.
-    /// - Returns: `true` on success, `false` if the attributes could not be applied.
+    /// - Returns: `true` on success, `false` if the attributes could not be applied. Always `false` on Windows.
     public static func set(mode: Int, toPath path: String) -> Bool {
+        #if os(Windows)
+        // Foundation would report a success after changing nothing but the read-only attribute.
+        Logger.error("Cannot set mode to file \(path): Windows has no such modes")
+        return false
+        #else
         var attributes = [FileAttributeKey: Any]()
 
         attributes[.posixPermissions] = mode // ex: 0o777
@@ -40,6 +45,7 @@ extension FileManager {
         }
 
         return true
+        #endif
     }
 
     /// Returns the byte size of the file at `path` as reported by filesystem attributes.
@@ -100,7 +106,7 @@ extension FileManager {
     public func setFinderUserTag(labelNumber: Int, atPath path: String, tagName: String? = nil) -> Bool {
         guard fileExists(atPath: path) else { return false }
 
-        #if os(Linux) || os(iOS)
+        #if !os(macOS)
             return false
         #else
         var tags = finderUserTags(atPath: path) ?? []
@@ -146,7 +152,7 @@ extension FileManager {
     public func finderUserTags(atPath path: String) -> [String]? {
         guard fileExists(atPath: path) else { return nil }
 
-        #if os(Linux) || os(iOS)
+        #if !os(macOS)
             return nil
         #else
         let size = getxattr(path, Self.finderUserTagsXattrName, nil, 0, 0, 0)
@@ -193,7 +199,7 @@ extension FileManager {
     ///
     /// Returns a 32-byte blob normalised to exactly 32 bytes (padded with
     /// zeroes if the attribute is shorter, truncated if longer). Returns `nil`
-    /// on Linux, when the file does not exist, or when the attribute is absent.
+    /// on Linux and Windows, when the file does not exist, or when the attribute is absent.
     ///
     /// - Parameter path: Absolute filesystem path of the file to inspect.
     /// - Returns: A 32-byte `Data` blob, or `nil` if unavailable.
@@ -201,7 +207,7 @@ extension FileManager {
         guard let path, !path.isEmpty else { return nil }
         guard fileExists(atPath: path) else { return nil }
 
-        #if os(Linux)
+        #if os(Linux) || os(Windows)
             return nil
         #else
         let name = "com.apple.FinderInfo"

@@ -14,6 +14,14 @@ private let SOCK_DGRAM = Int32(Glibc.SOCK_DGRAM.rawValue)
 private let SOCK_RAW = Int32( Glibc.SOCK_RAW.rawValue)
 private let SOCK_RDM = Int32(Glibc.SOCK_RDM.rawValue)
 private let SOCK_SEQPACKET = Int32(Glibc.SOCK_SEQPACKET.rawValue)
+#elseif os(Windows)
+import CWiredWindows
+
+private let SOCK_STREAM = Int32(WIRED_WIN_SOCK_STREAM)
+private let SOCK_DGRAM = Int32(WIRED_WIN_SOCK_DGRAM)
+private let SOCK_RAW = Int32(WIRED_WIN_SOCK_RAW)
+private let SOCK_RDM = Int32(WIRED_WIN_SOCK_RDM)
+private let SOCK_SEQPACKET = Int32(WIRED_WIN_SOCK_SEQPACKET)
 #endif
 
 extension Socket {

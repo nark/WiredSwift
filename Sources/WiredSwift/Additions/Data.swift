@@ -7,7 +7,6 @@
 //
 
 import Foundation
-import CoreFoundation
 
 extension Data {
 
@@ -106,7 +105,7 @@ extension Data {
         _ = Swift.withUnsafeMutableBytes(of: &value) { (destination: UnsafeMutableRawBufferPointer) in
             self.prefix(MemoryLayout<UInt16>.size).copyBytes(to: destination)
         }
-        return CFSwapInt16HostToBig(value)
+        return UInt16(bigEndian: value)
     }
 
     /// Interprets the first four bytes as a big-endian `UInt32`.
@@ -118,7 +117,7 @@ extension Data {
         _ = Swift.withUnsafeMutableBytes(of: &value) { (destination: UnsafeMutableRawBufferPointer) in
             self.prefix(MemoryLayout<UInt32>.size).copyBytes(to: destination)
         }
-        return CFSwapInt32HostToBig(value)
+        return UInt32(bigEndian: value)
     }
 
     /// Interprets the first eight bytes as a big-endian `UInt64`.
@@ -130,7 +129,7 @@ extension Data {
         _ = Swift.withUnsafeMutableBytes(of: &value) { (destination: UnsafeMutableRawBufferPointer) in
             self.prefix(MemoryLayout<UInt64>.size).copyBytes(to: destination)
         }
-        return CFSwapInt64HostToBig(value)
+        return UInt64(bigEndian: value)
     }
 
     /// Interprets the first eight bytes as a big-endian IEEE 754 `Double`.
@@ -142,7 +141,7 @@ extension Data {
         _ = Swift.withUnsafeMutableBytes(of: &bitPattern) { (destination: UnsafeMutableRawBufferPointer) in
             self.prefix(MemoryLayout<UInt64>.size).copyBytes(to: destination)
         }
-        return CFConvertDoubleSwappedToHost(CFSwappedFloat64(v: bitPattern))
+        return Double(bitPattern: UInt64(bigEndian: bitPattern))
     }
 
     /// Interprets the first 16 bytes as a UUID.

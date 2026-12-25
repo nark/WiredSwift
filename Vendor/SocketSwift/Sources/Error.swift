@@ -11,9 +11,16 @@ import Foundation
 @discardableResult
 public func ing<T: SignedInteger>(_ block: (() -> T)) throws -> T {
     let value = block()
+    #if os(Windows)
+    // The functions of CWiredWindows return the error itself, as a negative value.
+    if value < 0 {
+        throw Socket.Error(errno: Int32(-value))
+    }
+    #else
     if value == -1 {
         throw Socket.Error(errno: errno)
     }
+    #endif
     return value
 }
 

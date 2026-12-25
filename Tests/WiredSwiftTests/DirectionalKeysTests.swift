@@ -191,8 +191,8 @@ final class DirectionalKeysTests: XCTestCase {
                 }
                 // Closing alone does not end a read in progress on Linux: shut both ways first, so
                 // that the other pump and the peers see the end.
-                _ = shutdown(source.fileDescriptor, Int32(SHUT_RDWR))
-                _ = shutdown(destination.fileDescriptor, Int32(SHUT_RDWR))
+                source.shutdown()
+                destination.shutdown()
                 source.close()
                 destination.close()
             }
@@ -207,7 +207,7 @@ final class DirectionalKeysTests: XCTestCase {
         }
         return (Int(try listener.port()), {
             lock.lock()
-            sockets.forEach { _ = shutdown($0.fileDescriptor, Int32(SHUT_RDWR)); $0.close() }
+            sockets.forEach { $0.shutdown(); $0.close() }
             lock.unlock()
         })
     }

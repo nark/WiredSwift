@@ -1,5 +1,5 @@
 import XCTest
-#if !os(Linux)
+#if canImport(Compression)
 import DataCompression
 #endif
 @testable import WiredSwift

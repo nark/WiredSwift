@@ -8,6 +8,12 @@
 
 
 import Foundation //Darwin or Glibc
+#if os(Windows)
+import CWiredWindows
+
+private let IPPROTO_TCP = Int32(WIRED_WIN_IPPROTO_TCP)
+private let IPPROTO_UDP = Int32(WIRED_WIN_IPPROTO_UDP)
+#endif
 
 extension Socket {
     public struct `Protocol`: RawRepresentable {

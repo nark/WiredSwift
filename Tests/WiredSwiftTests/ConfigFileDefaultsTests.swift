@@ -49,6 +49,23 @@ strict_identity = no
         XCTAssertEqual(contents, original)
     }
 
+    /// What a Windows editor writes. The whole file used to be taken for one line.
+    func testWindowsLineEnds() throws {
+        let fileURL = try makeTempConfigFile(contents: "[server]\r\nport = 4871\r\n\r\n[security]\r\n; note\r\n\r\n[advanced]\r\na = b\r\n")
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        XCTAssertTrue(ConfigFileDefaults.ensureStrictIdentitySetting(at: fileURL.path))
+        XCTAssertFalse(ConfigFileDefaults.ensureStrictIdentitySetting(at: fileURL.path))
+        XCTAssertEqual(try String(contentsOf: fileURL, encoding: .utf8),
+                       "[server]\r\nport = 4871\r\n\r\n[security]\r\n; note\r\n\r\nstrict_identity = yes\r\n[advanced]\r\na = b\r\n")
+
+        let config = Config(withPath: fileURL.path)
+        XCTAssertTrue(config.load())
+        XCTAssertEqual(config["server", "port"] as? String, "4871")
+        XCTAssertEqual(config["security", "strict_identity"] as? String, "yes")
+        XCTAssertEqual(config["advanced", "a"] as? String, "b")
+    }
+
     private func makeTempConfigFile(contents: String) throws -> URL {
         let fileURL = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)

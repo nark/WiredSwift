@@ -12,15 +12,10 @@ public enum ConfigFileDefaults {
         }
 
         let newline = contents.contains("\r\n") ? "\r\n" : "\n"
+        // "\r\n" is one character, which a split on "\n" does not see.
         var lines = contents
-            .split(separator: "\n", omittingEmptySubsequences: false)
+            .split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" })
             .map(String.init)
-
-        if newline == "\r\n" {
-            lines = lines.map { line in
-                line.hasSuffix("\r") ? String(line.dropLast()) : line
-            }
-        }
 
         var inSecuritySection = false
         var securitySectionIndex: Int?

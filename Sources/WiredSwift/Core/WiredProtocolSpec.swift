@@ -5,11 +5,17 @@ public enum WiredProtocolSpec {
         // Bundle.module crashes with fatalError when the .bundle directory is
         // missing (e.g. standalone wired3 binary without an app bundle alongside).
         // This replicates the same search but returns nil gracefully.
+        // SwiftPM names the folder ".bundle" for Apple platforms and ".resources" for the others.
         let bundleName = "WiredSwift_WiredSwift"
+        #if canImport(Darwin)
+        let bundleExtension = "bundle"
+        #else
+        let bundleExtension = "resources"
+        #endif
 
         // macOS app bundle: SPM places the resource bundle inside Contents/Resources/.
         if let resourceURL = Bundle.main.resourceURL {
-            let candidate = resourceURL.appendingPathComponent("\(bundleName).bundle")
+            let candidate = resourceURL.appendingPathComponent("\(bundleName).\(bundleExtension)")
             if let b = Bundle(path: candidate.path),
                let url = b.url(forResource: "wired", withExtension: "xml") {
                 return url
@@ -25,7 +31,7 @@ public enum WiredProtocolSpec {
         var searchDir = execURL
         for _ in 0..<5 {
             searchDir = searchDir.deletingLastPathComponent()
-            let candidate = searchDir.appendingPathComponent("\(bundleName).bundle")
+            let candidate = searchDir.appendingPathComponent("\(bundleName).\(bundleExtension)")
             if let b = Bundle(path: candidate.path),
                let url = b.url(forResource: "wired", withExtension: "xml") {
                 return url
