@@ -2,6 +2,33 @@
 
 All notable changes to WiredSwift are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+## [3.0-beta.28+55] — 2026-12-25
+
+### Bug Fixes
+- A connection may be closed by several threads at once ([`660543b`](https://github.com/nark/WiredSwift/commit/660543b5dd7bf1ea82dcfb04bb3b0b1a0c200360))
+
+- An empty list is a list, and files follow their posts ([`d2a6a29`](https://github.com/nark/WiredSwift/commit/d2a6a29bfca1b7fc81417282e011faf366515ca7))
+
+
+### Documentation
+- The licence covers the present years ([`f173fb0`](https://github.com/nark/WiredSwift/commit/f173fb0ccddae13cccfd6181b64730816e94a9b2))
+
+- Files can be added to a post that already has some ([`09eb262`](https://github.com/nark/WiredSwift/commit/09eb2620b58359023b25ba69e51e8e6c5c723230))
+
+
+### Features
+- The licences open from the Help menu ([`aa49c05`](https://github.com/nark/WiredSwift/commit/aa49c057176cf2825a80f205477a935cf8fa2208))
+
+- The files of a chat are kept for a day, within a space the administrator sets ([`afff050`](https://github.com/nark/WiredSwift/commit/afff050efdff80ee6611270c13ef6a34cd96af77))
+
+
+### Testing
+- A file added by editing a thread or a post is shown (#121) ([`c2c951d`](https://github.com/nark/WiredSwift/commit/c2c951dd472cffa2561731439e0dd0168476c5f8))
+
+- A file can be added beside the one a post has ([`3fe575d`](https://github.com/nark/WiredSwift/commit/3fe575d87a201aa492ec4e31fa0cb8d9aa86133c))
+
+- The files of a moved thread obey its new board ([`b9be671`](https://github.com/nark/WiredSwift/commit/b9be6713a3ceac1b38a5a38e61ea567024f50c0d))
+
 ## [3.0-beta.27+54] — 2026-12-24
 
 ### Bug Fixes
