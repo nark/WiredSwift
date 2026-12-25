@@ -24,7 +24,7 @@ public class IndexController: TableController {
     public internal(set) var hasFTS5: Bool = false
 
     /// The most items one search answers with.
-    static let maximumResults = 1000
+    static let maximumResults = FileSearch.maximumResults
 
     // ── Private state (accessed only from indexQueue) ───────────────────────
     // Serial queue: serialises rebuilds and unit updates (addIndex/removeIndex).
@@ -525,21 +525,8 @@ public class IndexController: TableController {
     func fetchResults(for query: String, in folder: String? = nil) throws -> [WiredIndex] {
         // No path holds this character, and SQLite would read the text up to it only.
         if folder?.contains("\0") == true { return [] }
-        let prefix = Self.prefix(ofFolder: folder)
+        let prefix = FileSearch.prefix(ofFolder: folder)
         return hasFTS5 ? try fts5Search(query: query, under: prefix) : try likeSearch(query: query, under: prefix)
-    }
-
-    /// What the paths under a folder begin with, "/a/b/" for "/a/b"; nil for the whole server. The path is only
-    /// ever compared as text with those of the index: it opens nothing.
-    static func prefix(ofFolder folder: String?) -> String? {
-        let parts = (folder ?? "").split(separator: "/")
-        return parts.isEmpty ? nil : "/" + parts.joined(separator: "/") + "/"
-    }
-
-    /// The words FTS5 cuts out of a text, near enough: without case nor accents.
-    private static func words(_ text: String) -> [String] {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-            .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
     }
 
     private func fts5Search(query: String, under prefix: String?) throws -> [WiredIndex] {
@@ -570,8 +557,8 @@ public class IndexController: TableController {
         """
         // The index holds whole paths. When a word asked for is also in the path of the folder, everything
         // under it matches: the word must then be found again in what comes after.
-        let wanted = Self.words(query)
-        let ownWords = Self.words(prefix ?? "")
+        let wanted = FileSearch.words(query)
+        let ownWords = FileSearch.words(prefix ?? "")
         let isAmbiguous = wanted.contains { word in ownWords.contains { $0.hasPrefix(word) } }
 
         return try databaseController.dbQueue.read { db in
@@ -584,8 +571,7 @@ public class IndexController: TableController {
             var found: [WiredIndex] = []
             let entries = try WiredIndex.fetchCursor(db, sql: sql, arguments: [ftsQuery, prefix])
             while found.count < Self.maximumResults, let entry = try entries.next() {
-                let own = Self.words(String(entry.virtual_path.dropFirst(prefix.count)))
-                if wanted.allSatisfy({ word in own.contains { $0.hasPrefix(word) } }) { found.append(entry) }
+                if FileSearch.matches(entry.virtual_path, query: query, under: prefix) { found.append(entry) }
             }
             return found
         }
