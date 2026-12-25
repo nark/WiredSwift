@@ -2737,7 +2737,11 @@
 
         <p7:message name="wired.board.thread_added" id="6023" version="2.0">
             <p7:documentation>
-                TBD
+                Sent to those who have subscribed to the boards when a thread is added.
+
+                From version 3.5 on, [field:wired.board.text] holds the text of the thread, as
+                [message:wired.board.thread_changed] holds that of a reply: a client can tell its user
+                that the text names them without asking for the thread.
             </p7:documentation>
             <p7:parameter field="wired.board.board" use="required" version="2.0" />
             <p7:parameter field="wired.board.thread" use="required" version="2.0" />
@@ -2745,6 +2749,7 @@
             <p7:parameter field="wired.board.edit_date" version="2.0" />
             <p7:parameter field="wired.board.own_thread" use="required" version="2.0" />
             <p7:parameter field="wired.board.subject" use="required" version="2.0" />
+            <p7:parameter field="wired.board.text" version="3.5" />
             <p7:parameter field="wired.board.replies" use="required" version="2.0" />
             <p7:parameter field="wired.board.latest_reply" version="2.0" />
             <p7:parameter field="wired.board.latest_reply_date" version="2.0" />
