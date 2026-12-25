@@ -79,6 +79,8 @@ def check(config, sources, everything):
     for name in config["vendored"]:
         for folder in filter(Path.is_dir, (source / name for source in sources)):
             for child in filter(Path.is_dir, sorted(folder.iterdir())):
+                if f"{name}/{child.name}" in config.get("vendored_not_shipped", {}):
+                    continue
                 if not any(text.startswith(f"{name}/{child.name}/") for text in texts):
                     errors.append(f"{name}/{child.name} has no entry in components.json")
 
