@@ -42,6 +42,24 @@ final class ServerStartFailureIntegrationTests: SerializedIntegrationTestCase {
         XCTAssertEqual(error as? ServerStartError, .databaseUnavailable(path: runtime.dbPath))
     }
 
+    /// Written wrongly, it must not open the server to every address.
+    func testStartFailsWhenTheAddressToListenToCannotBeRead() throws {
+        let runtime = try IntegrationServerRuntime()
+        defer { try? runtime.cleanupArtifacts() }
+        let config = try String(contentsOfFile: runtime.configPath, encoding: .utf8)
+        XCTAssertTrue(config.contains("[server]\n"))
+        try config.replacingOccurrences(of: "[server]\n", with: "[server]\nlisten_address = 127.0.0.l\n")
+            .write(toFile: runtime.configPath, atomically: true, encoding: .utf8)
+        runtime.reloadConfigurationFile()
+
+        let error = runtime.startExpectingFailure()
+
+        guard case .cannotListen(_, let reason)? = error as? ServerStartError else {
+            return XCTFail("Expected cannotListen, got \(String(describing: error))")
+        }
+        XCTAssertTrue(reason.contains("listen_address"))
+    }
+
     func testStartFailsWhenTheConfigurationAsksForNoEncryption() throws {
         let runtime = try IntegrationServerRuntime()
         defer { try? runtime.cleanupArtifacts() }
