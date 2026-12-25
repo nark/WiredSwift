@@ -413,7 +413,14 @@ public class P7Socket: NSObject {
         return remote.fieldsByName[name] != nil
     }
 
-    public var connected: Bool = false
+    /// Read by the thread that reads, by those that write and by whoever shows the state, while another ends the
+    /// connection: a lock of its own, since `disconnect()` changes it with `connectionStateLock` held.
+    public var connected: Bool {
+        get { connectedLock.withLock { isConnected } }
+        set { connectedLock.withLock { isConnected = newValue } }
+    }
+    private let connectedLock = NSLock()
+    private var isConnected = false
     public var passwordProvider: SocketPasswordDelegate?
     /// Set to `true` after a successful key exchange in which the server indicated that the
     /// account uses a legacy SHA1 password hash (migrated from Wired 2.5).  Consumers should
@@ -552,7 +559,7 @@ public class P7Socket: NSObject {
     public init(socket: Socket, spec: P7Spec) {
         self.socket     = socket
         self.spec       = spec
-        self.connected  = true
+        self.isConnected = true
         super.init()
         configureDescriptor()
     }
