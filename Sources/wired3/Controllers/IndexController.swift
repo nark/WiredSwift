@@ -21,7 +21,10 @@ public class IndexController: TableController {
     public private(set) var totalDirectoriesCount: UInt64 = 0
 
     // ── FTS5 availability (set once in init, read-only afterwards) ──────────
-    public private(set) var hasFTS5: Bool = false
+    public internal(set) var hasFTS5: Bool = false
+
+    /// The most items one search answers with.
+    static let maximumResults = 1000
 
     // ── Private state (accessed only from indexQueue) ───────────────────────
     // Serial queue: serialises rebuilds and unit updates (addIndex/removeIndex).
@@ -148,7 +151,8 @@ public class IndexController: TableController {
 
     /// Search the file index for `query` and stream `wired.file.search_list`
     /// replies to `client`, terminating with `wired.file.search_list.done`.
-    public func search(query: String, client: Client, message: P7Message) {
+    /// With `folder`, only what lies under it.
+    public func search(query: String, folder: String? = nil, client: Client, message: P7Message) {
         guard let user = client.user else { return }
 
         guard user.hasPrivilege(name: "wired.account.file.search_files") else {
@@ -166,7 +170,7 @@ public class IndexController: TableController {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
             do {
-                let results = try self.fetchResults(for: trimmed)
+                let results = try self.fetchResults(for: trimmed, in: folder)
                 for entry in results {
                     // F_015: skip files inside dropboxes the user cannot read
                     if let priv = App.filesController.dropBoxPrivileges(forVirtualPath: entry.virtual_path),
@@ -518,15 +522,27 @@ public class IndexController: TableController {
     // MARK: - Private — search
 
     /// Run a database query and return matching WiredIndex rows.
-    private func fetchResults(for query: String) throws -> [WiredIndex] {
-        if hasFTS5 {
-            return try fts5Search(query: query)
-        } else {
-            return try likeSearch(query: query)
-        }
+    func fetchResults(for query: String, in folder: String? = nil) throws -> [WiredIndex] {
+        // No path holds this character, and SQLite would read the text up to it only.
+        if folder?.contains("\0") == true { return [] }
+        let prefix = Self.prefix(ofFolder: folder)
+        return hasFTS5 ? try fts5Search(query: query, under: prefix) : try likeSearch(query: query, under: prefix)
     }
 
-    private func fts5Search(query: String) throws -> [WiredIndex] {
+    /// What the paths under a folder begin with, "/a/b/" for "/a/b"; nil for the whole server. The path is only
+    /// ever compared as text with those of the index: it opens nothing.
+    static func prefix(ofFolder folder: String?) -> String? {
+        let parts = (folder ?? "").split(separator: "/")
+        return parts.isEmpty ? nil : "/" + parts.joined(separator: "/") + "/"
+    }
+
+    /// The words FTS5 cuts out of a text, near enough: without case nor accents.
+    private static func words(_ text: String) -> [String] {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+    }
+
+    private func fts5Search(query: String, under prefix: String?) throws -> [WiredIndex] {
         // Build a safe FTS5 MATCH expression:
         //   each token is double-quoted (escaping inner quotes)
         //   and suffixed with * for prefix matching.
@@ -543,19 +559,39 @@ public class IndexController: TableController {
             }
             .joined(separator: " ")
 
+        // Compared byte for byte, not with LIKE: neither wildcards nor letters of another case.
+        let isUnder = prefix == nil ? "" : "AND substr(i.virtual_path, 1, length(?2)) = ?2"
+        let sql = """
+            SELECT i.*
+            FROM "index" i
+            INNER JOIN file_search ON file_search.rowid = i.id
+            WHERE file_search MATCH ?1 \(isUnder)
+            ORDER BY bm25(file_search)
+        """
+        // The index holds whole paths. When a word asked for is also in the path of the folder, everything
+        // under it matches: the word must then be found again in what comes after.
+        let wanted = Self.words(query)
+        let ownWords = Self.words(prefix ?? "")
+        let isAmbiguous = wanted.contains { word in ownWords.contains { $0.hasPrefix(word) } }
+
         return try databaseController.dbQueue.read { db in
-            try WiredIndex.fetchAll(db, sql: """
-                SELECT i.*
-                FROM "index" i
-                INNER JOIN file_search ON file_search.rowid = i.id
-                WHERE file_search MATCH ?
-                ORDER BY bm25(file_search)
-                LIMIT 1000
-            """, arguments: [ftsQuery])
+            guard let prefix else {
+                return try WiredIndex.fetchAll(db, sql: sql + " LIMIT \(Self.maximumResults)", arguments: [ftsQuery])
+            }
+            guard isAmbiguous else {
+                return try WiredIndex.fetchAll(db, sql: sql + " LIMIT \(Self.maximumResults)", arguments: [ftsQuery, prefix])
+            }
+            var found: [WiredIndex] = []
+            let entries = try WiredIndex.fetchCursor(db, sql: sql, arguments: [ftsQuery, prefix])
+            while found.count < Self.maximumResults, let entry = try entries.next() {
+                let own = Self.words(String(entry.virtual_path.dropFirst(prefix.count)))
+                if wanted.allSatisfy({ word in own.contains { $0.hasPrefix(word) } }) { found.append(entry) }
+            }
+            return found
         }
     }
 
-    private func likeSearch(query: String) throws -> [WiredIndex] {
+    private func likeSearch(query: String, under prefix: String?) throws -> [WiredIndex] {
         // Escape LIKE special characters so user input is treated as a literal string.
         var escaped = query.replacingOccurrences(of: "\\", with: "\\\\")
         escaped = escaped.replacingOccurrences(of: "%", with: "\\%")
@@ -563,11 +599,18 @@ public class IndexController: TableController {
         let pattern = "%\(escaped)%"
 
         return try databaseController.dbQueue.read { db in
-            try WiredIndex.filter(
+            if let prefix {
+                return try WiredIndex.fetchAll(db, sql: """
+                    SELECT * FROM "index"
+                    WHERE substr(virtual_path, 1, length(?1)) = ?1 AND substr(virtual_path, length(?1) + 1) LIKE ?2 ESCAPE '\\'
+                    LIMIT \(Self.maximumResults)
+                """, arguments: [prefix, pattern])
+            }
+            return try WiredIndex.filter(
                 Column("name").like(pattern, escape: "\\") ||
                 Column("virtual_path").like(pattern, escape: "\\")
             )
-            .limit(1000)
+            .limit(Self.maximumResults)
             .fetchAll(db)
         }
     }
