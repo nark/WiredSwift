@@ -122,7 +122,7 @@ install -m 0755 Scripts/debian/postinst Scripts/debian/prerm "$DEB_STAGE/DEBIAN/
 # copyright holds everything: it is the one file a system set up without documentation keeps.
 DEB_DOC="$DEB_STAGE/usr/share/doc/$PACKAGE_NAME"
 mkdir -p "$DEB_DOC"
-{ cat LICENSE; echo; echo; cat THIRD_PARTY_LICENSES.txt; } > "$DEB_DOC/copyright"
+{ cat LICENSE; echo; echo; cat NOTICE; echo; echo; cat THIRD_PARTY_LICENSES.txt; } > "$DEB_DOC/copyright"
 install -m 0644 THIRD_PARTY_LICENSES.txt "$DEB_DOC/"
 dpkg-deb --build --root-owner-group "$DEB_STAGE" "$DEB"
 
@@ -133,7 +133,7 @@ if [[ "$RPM_ENABLE" == "1" ]]; then
   mkdir -p "$RPMBUILD_DIR"/{BUILD,RPMS,SRPMS,SOURCES,SPECS}
   RPM_LICENSES="usr/share/licenses/$RPM_PACKAGE_NAME"
   mkdir -p "$STAGE/$RPM_LICENSES"
-  install -m 0644 LICENSE THIRD_PARTY_LICENSES.txt "$STAGE/$RPM_LICENSES/"
+  install -m 0644 LICENSE NOTICE THIRD_PARTY_LICENSES.txt "$STAGE/$RPM_LICENSES/"
   tar -C "$STAGE" -czf "$RPMBUILD_DIR/SOURCES/rootfs.tar.gz" .
 
   # The libraries of the package are its own business: announced to the system, another program
