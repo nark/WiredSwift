@@ -452,6 +452,8 @@ extension ServerController {
             }
         }
 
+        applyTransferLimits()
+
         if changed {
             App.clientsController.broadcast(message: self.serverInfoMessage())
             App.outgoingTrackersController.refreshConfiguration(resetRegistrations: true)
@@ -609,6 +611,10 @@ extension ServerController {
         var deniedPrivilegeGrant = false
         for privilege in self.accountPrivilegesIncludingColor() {
             guard let field = spec?.fieldsByName[privilege] else { continue }
+            if TransferLimits.accountFields[privilege] != nil, let value = message.uint32(forField: privilege),
+               !App.usersController.setTransferLimit(privilege, value: value, for: account) {
+                privilegesSaved = false
+            }
             guard field.type == .bool else { continue }
             if let value = message.bool(forField: privilege) {
                 if value
@@ -669,6 +675,10 @@ extension ServerController {
         var deniedPrivilegeGrant = false
         for privilege in self.accountPrivilegesIncludingColor() {
             guard let field = spec?.fieldsByName[privilege] else { continue }
+            if TransferLimits.accountFields[privilege] != nil, let value = message.uint32(forField: privilege),
+               !App.usersController.setTransferLimit(privilege, value: value, for: account) {
+                privilegesSaved = false
+            }
             guard field.type == .bool else { continue }
             if let value = message.bool(forField: privilege) {
                 if value
@@ -865,6 +875,9 @@ extension ServerController {
             case .enum32, .uint32:
                 if privilege == "wired.account.color", let value = message.uint32(forField: privilege) {
                     account.color = String(value)
+                } else if TransferLimits.accountFields[privilege] != nil, let value = message.uint32(forField: privilege),
+                          !App.usersController.setTransferLimit(privilege, value: value, for: account) {
+                    privilegesSaved = false
                 }
             default:
                 break
@@ -968,6 +981,9 @@ extension ServerController {
             case .enum32, .uint32:
                 if privilege == "wired.account.color", let value = message.uint32(forField: privilege) {
                     account.color = String(value)
+                } else if TransferLimits.accountFields[privilege] != nil, let value = message.uint32(forField: privilege),
+                          !App.usersController.setTransferLimit(privilege, value: value, for: account) {
+                    privilegesSaved = false
                 }
             default:
                 break
@@ -1157,6 +1173,8 @@ extension ServerController {
         reply.addParameter(field: "wired.account.upload_transferred",
                            value: UInt64(clamping: Int(account.uploadTransferred ?? 0)))
 
+        // Its own limits, not those of its groups: what is shown here is sent back when saving.
+        let limits = App.usersController.ownTransferLimits(of: account)
         for privilege in self.accountPrivilegesIncludingColor() {
             guard let field = spec?.fieldsByName[privilege] else { continue }
             switch field.type {
@@ -1166,7 +1184,7 @@ extension ServerController {
                 if privilege == "wired.account.color" {
                     reply.addParameter(field: privilege, value: UInt32(account.color ?? "") ?? 0)
                 } else {
-                    reply.addParameter(field: privilege, value: UInt32(0))
+                    reply.addParameter(field: privilege, value: TransferLimits.accountFields[privilege].map { limits[keyPath: $0] } ?? 0)
                 }
             default:
                 break
@@ -1189,6 +1207,7 @@ extension ServerController {
         let privilegesByName = Dictionary(uniqueKeysWithValues:
             account.privileges.map { (($0.name ?? ""), $0.value ?? false) })
 
+        let limits = App.usersController.ownTransferLimits(of: account)
         for privilege in self.accountPrivilegesIncludingColor() {
             guard let field = spec?.fieldsByName[privilege] else { continue }
             switch field.type {
@@ -1198,7 +1217,7 @@ extension ServerController {
                 if privilege == "wired.account.color" {
                     reply.addParameter(field: privilege, value: UInt32(account.color ?? "") ?? 0)
                 } else {
-                    reply.addParameter(field: privilege, value: UInt32(0))
+                    reply.addParameter(field: privilege, value: TransferLimits.accountFields[privilege].map { limits[keyPath: $0] } ?? 0)
                 }
             default:
                 break
@@ -1216,6 +1235,7 @@ extension ServerController {
             account.privileges.map { (($0.name ?? ""), $0.value ?? false) })
         // What the account may do, wherever the right comes from: clients hide the rest.
         let inherited = account.inheritedGroupPrivileges()
+        let limits = App.usersController.transferLimits(of: account)
 
         reply.addParameter(field: "wired.account.name", value: account.username ?? "")
         reply.addParameter(field: "wired.account.group", value: account.group ?? "")
@@ -1234,7 +1254,7 @@ extension ServerController {
                 if privilege == "wired.account.color" {
                     reply.addParameter(field: privilege, value: UInt32(account.color ?? "") ?? 0)
                 } else {
-                    reply.addParameter(field: privilege, value: UInt32(0))
+                    reply.addParameter(field: privilege, value: TransferLimits.accountFields[privilege].map { limits[keyPath: $0] } ?? 0)
                 }
             default:
                 break
@@ -1297,6 +1317,8 @@ extension ServerController {
     private func reloadPrivilegesForLoggedInUsers(matchingAccountNames accountNames: [String]) {
         let normalizedNames = Set(accountNames.map { normalizedAccountIdentifier($0) }.filter { !$0.isEmpty })
         guard !normalizedNames.isEmpty else { return }
+        // Once the sessions know their new account and groups.
+        defer { App.transfersController.reloadAccountLimits() }
 
         for connectedClient in App.clientsController.connectedClientsSnapshot() {
             guard connectedClient.state == .LOGGED_IN else { continue }
@@ -1338,6 +1360,8 @@ extension ServerController {
     private func reloadPrivilegesForLoggedInUsers(affectedByGroups groupNames: [String]) {
         let normalizedNames = Set(groupNames.map { normalizedAccountIdentifier($0) }.filter { !$0.isEmpty })
         guard !normalizedNames.isEmpty else { return }
+        // Once the sessions know their new account and groups.
+        defer { App.transfersController.reloadAccountLimits() }
 
         for connectedClient in App.clientsController.connectedClientsSnapshot() {
             guard connectedClient.state == .LOGGED_IN else { continue }

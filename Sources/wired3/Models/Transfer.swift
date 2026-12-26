@@ -41,6 +41,8 @@ public class Transfer: Equatable {
 
     var client: Client
     var path: String
+    /// Where the client asked to put an upload. `path` differs when a synchronised folder has it already.
+    var requestedPath: String?
 
     var key: String!
     var realDataPath: String!
@@ -53,11 +55,16 @@ public class Transfer: Equatable {
     var type: TransferType
     var executable: Bool = false
 
-    let queueLock = DispatchSemaphore(value: 1)
-    var queuePosition: Int = 0
-//    var queue_lock
-//    var queue
-//    var queue_time
+    /// Position told to the clients, from 1. Zero while the transfer runs.
+    var queuePosition: Int {
+        get { metricsLock.withLock { place } }
+        set { metricsLock.withLock { place = newValue } }
+    }
+    private var place = 0
+    /// Set when the transfer could not start once its turn came: the error to answer with.
+    var refusal: String?
+    /// Whether the transfer had its turn, and was not only waiting for it.
+    var hasStarted = false
 
     var dataOffset: UInt64!
     var rsrcOffset: UInt64!
@@ -67,12 +74,13 @@ public class Transfer: Equatable {
     var remainingRsrcSize: UInt64!
     var transferred: UInt64!
     var actualTransferred: UInt64!
-    var speed: UInt32 = 0
     private let metricsLock = NSLock()
-    private let speedCalculator = SpeedCalculator()
-    private var lastActivity: TimeInterval = Date.timeIntervalSinceReferenceDate
-    private var speedSampleBytes: Int = 0
-    private var speedSampleStart: TimeInterval = Date.timeIntervalSinceReferenceDate
+    private var speedMeter = SpeedMeter()
+    private var lastActivity: TimeInterval = Transfer.now
+    /// Set while the transfer waits because of a speed limit: its silence is ours.
+    private var isHeldBack = false
+
+    private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
 //    var speed
 //    var finderinfo
@@ -98,45 +106,33 @@ public class Transfer: Equatable {
         lhs === rhs
     }
 
-    /// Time elapsed since the last byte went through.
+    /// Time elapsed since the last byte went through. Waiting because of a limit is not idling.
     var idleDuration: TimeInterval {
-        metricsLock.withLock { Date.timeIntervalSinceReferenceDate - lastActivity }
+        metricsLock.withLock { isHeldBack ? 0 : Self.now - lastActivity }
     }
 
-    func beginSpeedMeasurement(at now: TimeInterval = Date.timeIntervalSinceReferenceDate) {
-        metricsLock.lock()
-        speed = 0
-        speedSampleBytes = 0
-        speedSampleStart = now
-        metricsLock.unlock()
-    }
-
-    func noteTransferredBytes(_ bytes: UInt64, at now: TimeInterval = Date.timeIntervalSinceReferenceDate) {
-        metricsLock.lock()
-        transferred += bytes
-        actualTransferred += bytes
-        lastActivity = now
-        speedSampleBytes += Int(bytes)
-
-        let elapsed = now - speedSampleStart
-        if elapsed >= 0.25 {
-            speedCalculator.add(bytes: speedSampleBytes, time: max(0.001, elapsed))
-            speed = UInt32(clamping: Int(speedCalculator.speed().rounded()))
-            speedSampleBytes = 0
-            speedSampleStart = now
+    func setHeldBack(_ heldBack: Bool) {
+        metricsLock.withLock {
+            isHeldBack = heldBack
+            lastActivity = Self.now
         }
-        metricsLock.unlock()
     }
 
-    func finishSpeedMeasurement(at now: TimeInterval = Date.timeIntervalSinceReferenceDate) {
-        metricsLock.lock()
-        let elapsed = now - speedSampleStart
-        if speedSampleBytes > 0 && elapsed > 0 {
-            speedCalculator.add(bytes: speedSampleBytes, time: max(0.001, elapsed))
-            speed = UInt32(clamping: Int(speedCalculator.speed().rounded()))
-            speedSampleBytes = 0
+    func beginSpeedMeasurement(at now: TimeInterval? = nil) {
+        metricsLock.withLock { speedMeter = SpeedMeter(start: now ?? Self.now) }
+    }
+
+    /// Counts bytes as they pass, for the speed shown to users.
+    func noteSpeed(bytes: Int, at now: TimeInterval? = nil) {
+        metricsLock.withLock { speedMeter.add(bytes, at: now ?? Self.now) }
+    }
+
+    func noteTransferredBytes(_ bytes: UInt64) {
+        metricsLock.withLock {
+            transferred += bytes
+            actualTransferred += bytes
+            lastActivity = Self.now
         }
-        metricsLock.unlock()
     }
 
     func statusSnapshot() -> StatusSnapshot {
@@ -147,10 +143,42 @@ public class Transfer: Equatable {
             dataSize: dataSize ?? 0,
             rsrcSize: rsrcSize ?? 0,
             transferred: transferred ?? 0,
-            speed: speed,
-            queuePosition: queuePosition
+            speed: hasStarted ? UInt32(clamping: Int(speedMeter.speed(at: Self.now).rounded())) : 0,
+            queuePosition: place
         )
         metricsLock.unlock()
         return snapshot
+    }
+}
+
+/// Speed over the last seconds. It falls when nothing passes any more, and follows a change of limit.
+struct SpeedMeter {
+    static let window: TimeInterval = 5
+    private static let step: TimeInterval = 0.25
+
+    private var start: TimeInterval
+    private var samples: [(time: TimeInterval, bytes: Int)] = []
+
+    init(start: TimeInterval = 0) {
+        self.start = start
+    }
+
+    mutating func add(_ bytes: Int, at now: TimeInterval) {
+        if let last = samples.last, now - last.time < Self.step {
+            samples[samples.count - 1].bytes += bytes
+        } else {
+            samples.append((now, bytes))
+            samples.removeAll { now - $0.time > Self.window + Self.step }
+        }
+    }
+
+    func speed(at now: TimeInterval) -> Double {
+        let duration = min(Self.window, now - start)
+        guard duration > 0 else { return 0 }
+        // A sample spreads over a step: one that is leaving the window counts for what is left of it.
+        let bytes = samples.reduce(0.0) { sum, sample in
+            sum + Double(sample.bytes) * max(0, min(1, (sample.time + Self.step - (now - Self.window)) / Self.step))
+        }
+        return bytes / max(Self.step, duration)
     }
 }

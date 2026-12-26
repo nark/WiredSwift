@@ -206,7 +206,7 @@ public class User: Codable, FetchableRecord, PersistableRecord {
         }) ?? []
     }
 
-    private func effectiveGroupNames() -> [String] {
+    func effectiveGroupNames() -> [String] {
         var names: [String] = []
         if let primaryGroup = group?.trimmingCharacters(in: .whitespacesAndNewlines),
            !primaryGroup.isEmpty {

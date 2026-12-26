@@ -132,6 +132,7 @@ public class AppController {
                                                filesController: self.filesController)
 
         self.transfersController = TransfersController(filesController: filesController)
+        self.transfersController.accountLimits = { [usersController] in usersController?.transferLimits(of: $0) ?? .none }
         self.trackerController = TrackerController(databaseController: self.databaseController)
         self.outgoingTrackersController = OutgoingTrackersController()
 

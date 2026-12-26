@@ -295,7 +295,8 @@ final class IntegrationServerRuntime {
             return
         }
 
-        for privilege in app.spec.accountPrivileges ?? [] {
+        // The other fields are limits, where 1 would mean one transfer, or one byte per second.
+        for privilege in app.spec.accountPrivileges ?? [] where app.spec.fieldsByName[privilege]?.type == .bool {
             XCTAssertTrue(app.usersController.setUserPrivilege(privilege, value: true, for: refreshed))
         }
     }
