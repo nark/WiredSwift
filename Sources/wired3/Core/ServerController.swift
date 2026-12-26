@@ -57,7 +57,7 @@ public class ServerController: ServerDelegate {
 
     // SECURITY (FUZZ_002): Limit concurrent connections (pending + authenticated) to prevent
     // GCD thread-pool exhaustion from a connection flood before any authentication occurs.
-    private let maxConcurrentConnections = 100
+    var maxConcurrentConnections = 100
     private var pendingConnectionCount: Int = 0
     private let pendingConnectionLock = NSLock()
 
@@ -435,6 +435,7 @@ public class ServerController: ServerDelegate {
         }
 
         self.startTime = Date()
+        self.applyTransferLimits()
         self.startIdleUpdates()
         self.isRunning = true
         Logger.info("Server listening on port \(self.port)...")
@@ -460,6 +461,7 @@ public class ServerController: ServerDelegate {
         for client in App.clientsController.connectedClientsSnapshot() {
             client.socket.disconnect()
         }
+        App.transfersController.wakeAll()
 
         // On Linux, a blocking accept() may not always be interrupted quickly by
         // close() alone. Shutdown first to actively wake the listener thread.
@@ -487,6 +489,7 @@ public class ServerController: ServerDelegate {
         apply("transfers.uploads", current: &uploads, new: configUInt32("transfers", "uploads"))
         apply("transfers.downloadSpeed", current: &downloadSpeed, new: configUInt32("transfers", "downloadSpeed"))
         apply("transfers.uploadSpeed", current: &uploadSpeed, new: configUInt32("transfers", "uploadSpeed"))
+        applyTransferLimits()
         apply("settings.register_with_trackers", current: &registerWithTrackers, new: configBool("settings", "register_with_trackers"))
         apply("settings.trackers", current: &trackers, new: configStringList("settings", "trackers"))
         apply("tracker.tracker", current: &trackerEnabled, new: configBool("tracker", "tracker"))
@@ -531,6 +534,12 @@ public class ServerController: ServerDelegate {
         } else {
             Logger.info("Configuration reloaded — \(changes.count) value(s) updated.")
         }
+    }
+
+    /// Hands the limits of the `[transfers]` section to the transfers, running ones included.
+    func applyTransferLimits() {
+        App?.transfersController?.setServerLimits(TransferLimits(downloads: downloads, uploads: uploads,
+                                                                 downloadSpeed: downloadSpeed, uploadSpeed: uploadSpeed))
     }
 
     public func addDelegate(_ delegate: ServerDelegate) {
@@ -907,7 +916,7 @@ public class ServerController: ServerDelegate {
                 self.replyError(client: client, error: "wired.error.invalid_message", message: message)
                 return
             }
-            App.indexController.search(query: query, client: client, message: message)
+            App.indexController.search(query: query, folder: message.string(forField: "wired.file.path"), client: client, message: message)
         } else if message.name == "wired.transfer.download_file" {
             self.receiveDownloadFile(client, message)
         } else if message.name == "wired.transfer.upload_file" {
@@ -1064,6 +1073,7 @@ public class ServerController: ServerDelegate {
                 defer { endPending() }
 
                 let p7Socket = P7Socket(socket: socket, spec: self.spec)
+                if let bytes = TransfersController.firstBuffer { p7Socket.setReceiveBuffer(bytes: bytes) }
                 // Nothing sent before login is large; the protocol specification is the biggest.
                 p7Socket.incomingMessageLimit = Self.messageLimitBeforeLogin
                 // Clients older than P7 1.4 share one key between both directions.

@@ -39,7 +39,13 @@ public class Client {
     public var userID: UInt32
     public var user: User?
     public var socket: P7Socket
-    public private(set) var transfer: Transfer?
+    /// Read by every thread that tells what a user is doing.
+    public private(set) var transfer: Transfer? {
+        get { transferLock.withLock { currentTransfer } }
+        set { transferLock.withLock { currentTransfer = newValue } }
+    }
+    private let transferLock = NSLock()
+    private var currentTransfer: Transfer?
     /// Messages are sent from here, in order, so that a client that reads slowly or not at all
     /// only delays itself.
     private let outbox = DispatchQueue(label: "fr.read-write.wired3.client-outbox")

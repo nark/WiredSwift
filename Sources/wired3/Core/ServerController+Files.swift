@@ -55,11 +55,14 @@ extension ServerController {
                                                            rsrcOffset: rsrcOffset,
                                                            client: client, message: message) {
             client.setTransfer(transfer)
-            self.broadcastUserStatusForRelatedSessions(of: client)
 
-            self.recordEvent(.transferStartedFileDownload, client: client, parameters: [normalizedPath])
-
-            if App.transfersController.run(transfer: transfer, client: client, message: message) {
+            let isComplete = App.transfersController.run(transfer: transfer, client: client, message: message) {
+                self.broadcastUserStatusForRelatedSessions(of: client)
+                if transfer.hasStarted {
+                    self.recordEvent(.transferStartedFileDownload, client: client, parameters: [normalizedPath])
+                }
+            }
+            if isComplete {
                 self.recordEvent(
                     .transferCompletedFileDownload,
                     client: client,
@@ -67,11 +70,17 @@ extension ServerController {
                 )
                 client.state = .DISCONNECTED
             } else {
-                self.recordEvent(
-                    .transferStoppedFileDownload,
-                    client: client,
-                    parameters: [normalizedPath, String(transfer.actualTransferred ?? 0)]
-                )
+                if transfer.hasStarted {
+                    self.recordEvent(
+                        .transferStoppedFileDownload,
+                        client: client,
+                        parameters: [normalizedPath, String(transfer.actualTransferred ?? 0)]
+                    )
+                } else if let error = transfer.refusal {
+                    client.setTransfer(nil)
+                    App.serverController.replyError(client: client, error: error, message: message)
+                    client.flush(timeout: 2)
+                }
                 // The client is still waiting for the rest of the file: only closing tells it.
                 client.mustClose = true
             }
@@ -158,21 +167,26 @@ extension ServerController {
                                                          executable: executable,
                                                          client: client, message: message) {
             client.setTransfer(transfer)
-            self.broadcastUserStatusForRelatedSessions(of: client)
-
-            self.recordEvent(.transferStartedFileUpload, client: client, parameters: [normalizedPath])
 
             // Fails when the client already left: the transfer then ends by itself.
             try? client.socket.set(interactive: false)
 
-            if !App.transfersController.run(transfer: transfer, client: client, message: message) {
-                self.recordEvent(
-                    .transferStoppedFileUpload,
-                    client: client,
-                    parameters: [normalizedPath, String(transfer.actualTransferred ?? 0)]
-                )
+            let isComplete = App.transfersController.run(transfer: transfer, client: client, message: message) {
+                self.broadcastUserStatusForRelatedSessions(of: client)
+                if transfer.hasStarted {
+                    self.recordEvent(.transferStartedFileUpload, client: client, parameters: [normalizedPath])
+                }
+            }
+            if !isComplete {
+                if transfer.hasStarted {
+                    self.recordEvent(
+                        .transferStoppedFileUpload,
+                        client: client,
+                        parameters: [normalizedPath, String(transfer.actualTransferred ?? 0)]
+                    )
+                }
                 client.setTransfer(nil)
-                App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
+                App.serverController.replyError(client: client, error: transfer.refusal ?? "wired.error.internal_error", message: message)
                 client.flush(timeout: 2)
                 // What the client is still sending is the file, not messages. Closing while it
                 // sends would discard the error before it reads it.

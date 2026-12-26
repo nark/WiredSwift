@@ -558,7 +558,7 @@ If you submit a PR touching networking APIs, include test updates when signature
 
 ## License
 
-BSD license. See [LICENSE](LICENSE).
+BSD 2-Clause license, free for personal and commercial use. See [LICENSE](LICENSE).
 
 - Copyright (c) 2003-2009 Axel Andersson
 - Copyright (c) 2011-2026 Rafaël Warnault

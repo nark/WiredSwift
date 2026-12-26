@@ -133,6 +133,68 @@ final class IndexControllerTests: XCTestCase {
         }
     }
 
+    /// An index holding these paths, and nothing on the disk.
+    private func makeIndex(_ paths: [String]) throws -> IndexController {
+        let workspace = try makeTemporaryDirectory()
+        addTeardownBlock { try? FileManager.default.removeItem(at: workspace) }
+        let db = makeDatabaseController(tempDir: workspace)
+        let index = IndexController(databaseController: db, filesController: FilesController(rootPath: workspace.path))
+        try db.dbQueue.write { db in
+            for path in paths {
+                try db.execute(sql: #"INSERT INTO "index"(name, virtual_path, real_path, alias, generation_id) VALUES (?, ?, ?, 0, 1)"#,
+                               arguments: [path.split(separator: "/").last.map(String.init) ?? "/", path, path])
+            }
+        }
+        return index
+    }
+
+    func testASearchIsLimitedToAFolder() throws {
+        let paths = ["/a", "/a/b", "/a/b/song.txt", "/a/b/c", "/a/b/c/Song two.txt", "/a/bc/song.txt", "/A/b/song.txt", "/song.txt", "/x/a/b/song.txt",
+                     "/50%_off/song.txt", "/50xyoff/song.txt", "/Été/song.txt", "/a/b/c/other.txt"]
+        let index = try makeIndex(paths)
+        for fts in Set([index.hasFTS5, false]) {
+            index.hasFTS5 = fts
+            func found(_ query: String, _ folder: String?) throws -> Set<String> { Set(try index.fetchResults(for: query, in: folder).map(\.virtual_path)) }
+            let everywhere = try found("song", nil)
+            XCTAssertEqual(everywhere.count, 9)
+            // The whole server, however it is said.
+            for root in ["", "/", "//"] { XCTAssertEqual(try found("song", root), everywhere) }
+            // Neither a neighbour with a longer name, nor the same path deeper or in another case.
+            for folder in ["/a/b", "/a/b/", "a/b", "/a//b"] { XCTAssertEqual(try found("song", folder), ["/a/b/song.txt", "/a/b/c/Song two.txt"], folder) }
+            XCTAssertEqual(try found("song", "/A/b"), ["/A/b/song.txt"])
+            // Nothing in it is a wildcard.
+            XCTAssertEqual(try found("song", "/50%_off"), ["/50%_off/song.txt"])
+            XCTAssertEqual(try found("song", "/Été"), ["/Été/song.txt"])
+            for nowhere in ["/missing", "/a/b/song.txt", "/%", "/a/../a/b", "' OR 1=1 --", "/a\0/b"] { XCTAssertEqual(try found("song", nowhere), [], nowhere) }
+        }
+    }
+
+    /// The index holds whole paths: looking for "jazz" in /Music/Jazz would give everything there.
+    func testTheNameOfTheFolderDoesNotCountAsAMatch() throws {
+        let index = try makeIndex(["/Music/Jazz", "/Music/Jazz/1959.mp3", "/Music/Jazz/Jazzy.mp3", "/Music/Jazz/Live", "/Music/Jazz/Live/Paris.mp3"])
+        for fts in Set([index.hasFTS5, false]) {
+            index.hasFTS5 = fts
+            func found(_ query: String) throws -> Set<String> { Set(try index.fetchResults(for: query, in: "/Music/Jazz").map(\.virtual_path)) }
+            XCTAssertEqual(try found("jazz"), ["/Music/Jazz/Jazzy.mp3"])
+            XCTAssertEqual(try found("live"), ["/Music/Jazz/Live", "/Music/Jazz/Live/Paris.mp3"])
+            XCTAssertEqual(try found("music"), [])
+        }
+        if index.hasFTS5 { XCTAssertEqual(try index.fetchResults(for: "live paris", in: "/Music/Jazz").map(\.virtual_path), ["/Music/Jazz/Live/Paris.mp3"]) }
+    }
+
+    /// The limit comes after the folder, or a large server would answer with nothing.
+    func testTheLimitCountsWhatIsInTheFolder() throws {
+        var paths = (0..<1_500).map { "/big/report \($0).txt" }
+        paths += (0..<5).map { "/small/yearly report \($0) of the association for the whole year.txt" }
+        let index = try makeIndex(paths)
+        for fts in Set([index.hasFTS5, false]) {
+            index.hasFTS5 = fts
+            XCTAssertEqual(try index.fetchResults(for: "report").count, 1_000)
+            XCTAssertEqual(try index.fetchResults(for: "report", in: "/small").count, 5)
+            XCTAssertEqual(try index.fetchResults(for: "report", in: "/big").count, 1_000)
+        }
+    }
+
     func testVirtualPathOnlyStripsTheSharedFolder() {
         let files = FilesController(rootPath: "/srv/files")
         XCTAssertEqual(files.virtual(path: "/srv/files"), "/")

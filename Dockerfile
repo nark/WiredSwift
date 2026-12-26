@@ -64,7 +64,7 @@ RUN set -euo pipefail; \
   cp /src/Sources/WiredSwift/Resources/wired.xml /out/usr/share/wired3/wired.xml; \
   cp /src/Sources/wired3/banner.png /out/usr/share/wired3/banner.png; \
   cp /src/Sources/wired3/config.ini /out/usr/share/wired3/config.ini.example; \
-  cp /src/LICENSE /src/THIRD_PARTY_LICENSES.txt /out/usr/share/doc/wired3/
+  cp /src/LICENSE /src/NOTICE /src/THIRD_PARTY_LICENSES.txt /out/usr/share/doc/wired3/
 
 FROM ubuntu:22.04 AS runtime
 

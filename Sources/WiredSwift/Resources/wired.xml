@@ -3,7 +3,7 @@
              xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
              xsi:schemaLocation="http://www.read-write.fr/wired/html/p7-specification.xsd"
              name="Wired"
-             version="3.4">
+             version="3.5">
     <p7:documentation>
         TBD
         
@@ -2737,7 +2737,11 @@
 
         <p7:message name="wired.board.thread_added" id="6023" version="2.0">
             <p7:documentation>
-                TBD
+                Sent to those who have subscribed to the boards when a thread is added.
+
+                From version 3.5 on, [field:wired.board.text] holds the text of the thread, as
+                [message:wired.board.thread_changed] holds that of a reply: a client can tell its user
+                that the text names them without asking for the thread.
             </p7:documentation>
             <p7:parameter field="wired.board.board" use="required" version="2.0" />
             <p7:parameter field="wired.board.thread" use="required" version="2.0" />
@@ -2745,6 +2749,7 @@
             <p7:parameter field="wired.board.edit_date" version="2.0" />
             <p7:parameter field="wired.board.own_thread" use="required" version="2.0" />
             <p7:parameter field="wired.board.subject" use="required" version="2.0" />
+            <p7:parameter field="wired.board.text" version="3.5" />
             <p7:parameter field="wired.board.replies" use="required" version="2.0" />
             <p7:parameter field="wired.board.latest_reply" version="2.0" />
             <p7:parameter field="wired.board.latest_reply_date" version="2.0" />
@@ -3335,9 +3340,19 @@
         <p7:message name="wired.file.search" id="7014" version="2.0">
             <p7:documentation>
                 Search files message. [field:wired.file.query] may not be the empty string.
+
+                If [field:wired.file.path] is set, it is the full path of a directory, and only what lies
+                under it is searched, at any depth: the directory itself is not part of the result, nor
+                does its own path count as a match. The empty string and "/" stand for the whole server.
+                A directory that does not exist gives an empty list, not an error.
+
+                Servers that speak an earlier version than 3.5 ignore this field and search everywhere.
+                Clients should therefore always leave out what lies elsewhere. They cannot know what is
+                missing beyond the 1,000 items a server sends at most.
             </p7:documentation>
             <p7:parameter field="wired.transaction" version="2.0" />
             <p7:parameter field="wired.file.query" use="required" version="2.0" />
+            <p7:parameter field="wired.file.path" version="3.5" />
         </p7:message>
 
         <p7:message name="wired.file.search_list" id="7015" version="2.0">

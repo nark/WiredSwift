@@ -69,6 +69,9 @@ enum WiredMigrations {
         migrator.registerMigration("v20_no_offline_messages_for_guest") { db in
             try WiredMigrations.v20(db)
         }
+        migrator.registerMigration("v21_no_limits_from_first_servers") { db in
+            try WiredMigrations.v21(db)
+        }
     }
 
     static func v2(_ db: Database) throws {
@@ -450,6 +453,22 @@ enum WiredMigrations {
                        WHERE recipient_identity = NEW.recipient_identity) >= 100;
             END;
         """)
+    }
+
+    // v21: The first servers gave the administrator every field of an account with the value 1, its
+    //      limits included. They did nothing then; applied, they would mean one byte per second. Nobody
+    //      types such a speed: where both speeds are 1, the four limits come from there.
+    static func v21(_ db: Database) throws {
+        for (table, owner) in [("user_privileges", "user_id"), ("group_privileges", "group_id")] {
+            try db.execute(sql: """
+                UPDATE \(table) SET value = 0
+                WHERE name IN ('wired.account.transfer.download_limit', 'wired.account.transfer.upload_limit',
+                               'wired.account.transfer.download_speed_limit', 'wired.account.transfer.upload_speed_limit')
+                  AND value = 1
+                  AND \(owner) IN (SELECT \(owner) FROM \(table) WHERE name = 'wired.account.transfer.download_speed_limit' AND value = 1)
+                  AND \(owner) IN (SELECT \(owner) FROM \(table) WHERE name = 'wired.account.transfer.upload_speed_limit' AND value = 1)
+                """)
+        }
     }
 
     // v20: Older servers accepted a key for the guest account, and v18 carried it over. Messages

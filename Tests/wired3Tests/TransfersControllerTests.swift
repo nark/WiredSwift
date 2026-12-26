@@ -18,14 +18,13 @@ final class TransfersControllerTests: XCTestCase {
         let transfer = try XCTUnwrap(
             transfers.download(path: "/payload.bin", dataOffset: 0, rsrcOffset: 0, client: client, message: message)
         )
-        defer { try? transfer.dataFd.close() }
+        defer { try? transfer.dataFd?.close() }
 
         let result = transfers.run(transfer: transfer, client: client, message: message)
 
         XCTAssertFalse(result)
         XCTAssertEqual(transfer.state, .running)
         XCTAssertTrue(transfers.transfers.isEmpty)
-        XCTAssertNil(transfers.usersDownloadTransfers["alice"])
     }
 
     func testRunDownloadWithActiveLimitAndDisconnectedClientDoesNotStartTransfer() throws {
@@ -36,7 +35,7 @@ final class TransfersControllerTests: XCTestCase {
         FileManager.default.createFile(atPath: filePath, contents: Data(repeating: 0x44, count: 16))
 
         let transfers = makeTransfersController(root: root)
-        transfers.totalDownloadLimit = 1
+        transfers.setServerLimits(TransferLimits(downloads: 1))
 
         let client = makeAuthenticatedClient(userID: 21, username: "bob", includeWiredSpec: true)
         client.state = .DISCONNECTED
@@ -45,14 +44,13 @@ final class TransfersControllerTests: XCTestCase {
         let transfer = try XCTUnwrap(
             transfers.download(path: "/queued.bin", dataOffset: 0, rsrcOffset: 0, client: client, message: message)
         )
-        defer { try? transfer.dataFd.close() }
+        defer { try? transfer.dataFd?.close() }
 
         let result = transfers.run(transfer: transfer, client: client, message: message)
 
         XCTAssertFalse(result)
         XCTAssertEqual(transfer.state, .queued)
         XCTAssertTrue(transfers.transfers.isEmpty)
-        XCTAssertNil(transfers.usersDownloadTransfers["bob"])
     }
 
     func testRunUploadWithoutLimitsStartsImmediatelyAndCleansQueueState() throws {
@@ -66,14 +64,13 @@ final class TransfersControllerTests: XCTestCase {
         let transfer = try XCTUnwrap(
             transfers.upload(path: "/upload-run.dat", dataSize: 24, rsrcSize: 0, executable: false, client: client, message: message)
         )
-        defer { try? transfer.dataFd.close() }
+        defer { try? transfer.dataFd?.close() }
 
         let result = transfers.run(transfer: transfer, client: client, message: message)
 
         XCTAssertFalse(result)
         XCTAssertEqual(transfer.state, .running)
         XCTAssertTrue(transfers.transfers.isEmpty)
-        XCTAssertNil(transfers.usersUploadTransfers["charlie"])
     }
 
     func testRunUploadWithActiveLimitAndDisconnectedClientDoesNotStartTransfer() throws {
@@ -81,7 +78,7 @@ final class TransfersControllerTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
 
         let transfers = makeTransfersController(root: root)
-        transfers.totalUploadLimit = 1
+        transfers.setServerLimits(TransferLimits(uploads: 1))
 
         let client = makeAuthenticatedClient(userID: 24, username: "eve", includeWiredSpec: true)
         client.state = .DISCONNECTED
@@ -90,14 +87,13 @@ final class TransfersControllerTests: XCTestCase {
         let transfer = try XCTUnwrap(
             transfers.upload(path: "/upload-queued.dat", dataSize: 10, rsrcSize: 0, executable: false, client: client, message: message)
         )
-        defer { try? transfer.dataFd.close() }
+        defer { try? transfer.dataFd?.close() }
 
         let result = transfers.run(transfer: transfer, client: client, message: message)
 
         XCTAssertFalse(result)
         XCTAssertEqual(transfer.state, .queued)
         XCTAssertTrue(transfers.transfers.isEmpty)
-        XCTAssertNil(transfers.usersUploadTransfers["eve"])
     }
 
     func testRunTreatsZeroLimitsAsUnlimited() throws {
@@ -108,10 +104,8 @@ final class TransfersControllerTests: XCTestCase {
         FileManager.default.createFile(atPath: filePath, contents: Data(repeating: 0x11, count: 8))
 
         let transfers = makeTransfersController(root: root)
-        transfers.totalDownloadLimit = 0
-        transfers.perUserDownloadLimit = 0
-        transfers.totalUploadLimit = 0
-        transfers.perUserUploadLimit = 0
+        transfers.setServerLimits(.none)
+        transfers.accountLimits = { _ in .none }
 
         let client = makeAuthenticatedClient(userID: 23, username: "dana", includeWiredSpec: true)
         let message = P7Message(withName: "wired.transfer.download_file", spec: client.socket.spec)
@@ -119,7 +113,7 @@ final class TransfersControllerTests: XCTestCase {
         let transfer = try XCTUnwrap(
             transfers.download(path: "/nolimit.bin", dataOffset: 0, rsrcOffset: 0, client: client, message: message)
         )
-        defer { try? transfer.dataFd.close() }
+        defer { try? transfer.dataFd?.close() }
 
         _ = transfers.run(transfer: transfer, client: client, message: message)
         XCTAssertEqual(transfer.state, .running)
@@ -140,7 +134,7 @@ final class TransfersControllerTests: XCTestCase {
         let transfer = try XCTUnwrap(
             transfers.download(path: "/sample.bin", dataOffset: 10, rsrcOffset: 0, client: client, message: message)
         )
-        defer { try? transfer.dataFd.close() }
+        defer { try? transfer.dataFd?.close() }
 
         XCTAssertEqual(transfer.type, .download)
         XCTAssertEqual(transfer.realDataPath, filePath)
@@ -180,7 +174,7 @@ final class TransfersControllerTests: XCTestCase {
         let transfer = try XCTUnwrap(
             transfers.download(path: "/linked.bin", dataOffset: 0, rsrcOffset: 0, client: client, message: message)
         )
-        defer { try? transfer.dataFd.close() }
+        defer { try? transfer.dataFd?.close() }
 
         XCTAssertEqual(transfer.realDataPath, target.path)
         XCTAssertEqual(transfer.dataSize, 12)
@@ -197,7 +191,7 @@ final class TransfersControllerTests: XCTestCase {
         let transfer = try XCTUnwrap(
             transfers.upload(path: "/upload.dat", dataSize: 100, rsrcSize: 0, executable: false, client: client, message: message)
         )
-        defer { try? transfer.dataFd.close() }
+        defer { try? transfer.dataFd?.close() }
 
         XCTAssertEqual(transfer.type, .upload)
         XCTAssertTrue(transfer.realDataPath.hasSuffix(".\(WiredTransferPartialExtension)"))
@@ -218,7 +212,7 @@ final class TransfersControllerTests: XCTestCase {
         let transfer = try XCTUnwrap(
             transfers.upload(path: "/upload-tool", dataSize: 12, rsrcSize: 0, executable: true, client: client, message: message)
         )
-        defer { try? transfer.dataFd.close() }
+        defer { try? transfer.dataFd?.close() }
 
         XCTAssertTrue(transfer.executable)
     }
@@ -243,7 +237,7 @@ final class TransfersControllerTests: XCTestCase {
         let transfer = try XCTUnwrap(
             transfers.upload(path: "/resume.dat", dataSize: 32, rsrcSize: 0, executable: false, client: client, message: message)
         )
-        defer { try? transfer.dataFd.close() }
+        defer { try? transfer.dataFd?.close() }
 
         XCTAssertEqual(transfer.realDataPath, partialPath)
         XCTAssertEqual(transfer.dataOffset, 16)
@@ -264,7 +258,7 @@ final class TransfersControllerTests: XCTestCase {
             makeTransfersController(root: root)
                 .upload(path: "/resume.dat", dataSize: 32, rsrcSize: 0, executable: false, client: client, message: message)
         )
-        defer { try? transfer.dataFd.close() }
+        defer { try? transfer.dataFd?.close() }
 
         XCTAssertEqual(transfer.dataOffset, 0)
         XCTAssertEqual(FileManager.sizeOfFile(atPath: partialPath), 0)
@@ -287,7 +281,7 @@ final class TransfersControllerTests: XCTestCase {
         let transfer = try XCTUnwrap(
             transfers.upload(path: "/drop/upload.dat", dataSize: 20, rsrcSize: 0, executable: false, client: client, message: message)
         )
-        defer { try? transfer.dataFd.close() }
+        defer { try? transfer.dataFd?.close() }
 
         XCTAssertTrue(transfer.realDataPath.hasPrefix(targetDirectory.path))
         XCTAssertTrue(transfer.realDataPath.hasSuffix("upload.dat.\(WiredTransferPartialExtension)"))

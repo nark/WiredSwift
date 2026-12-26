@@ -40,8 +40,8 @@ final class WiredServerViewModel: ObservableObject {
 
     @Published var serverName: String = "Wired Server"
     @Published var serverDescription: String = "Welcome to Wired Server"
-    @Published var transferDownloads: Int = 10
-    @Published var transferUploads: Int = 10
+    @Published var transferDownloads: Int = 0
+    @Published var transferUploads: Int = 0
     @Published var downloadSpeed: Int = 0
     @Published var uploadSpeed: Int = 0
     @Published var registerWithTrackers: Bool = false
@@ -1004,8 +1004,8 @@ final class WiredServerViewModel: ObservableObject {
         serverName = stringValue(config["server", "name"], default: "Wired Server")
         serverDescription = stringValue(config["server", "description"], default: "Welcome to Wired Server")
 
-        transferDownloads = intValue(config["transfers", "downloads"], default: 10)
-        transferUploads = intValue(config["transfers", "uploads"], default: 10)
+        transferDownloads = intValue(config["transfers", "downloads"], default: 0)
+        transferUploads = intValue(config["transfers", "uploads"], default: 0)
         downloadSpeed = intValue(config["transfers", "downloadSpeed"], default: 0)
         uploadSpeed = intValue(config["transfers", "uploadSpeed"], default: 0)
 
