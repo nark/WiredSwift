@@ -140,6 +140,18 @@ final class BoardsControllerTests: XCTestCase {
         XCTAssertNil(controller.getThread(uuid: thread.uuid))
     }
 
+    func testRepliesKeepTheirOrderAfterARestart() throws {
+        let (controller, database) = try makeController()
+        _ = controller.addBoard(path: "/general", owner: "alice", group: "users", ownerRead: true, ownerWrite: true,
+                                groupRead: true, groupWrite: true, everyoneRead: true, everyoneWrite: true)
+        let thread = try XCTUnwrap(controller.addThread(board: "/general", subject: "Seeds", text: "Which ones?", nick: "Alice", login: "alice"))
+        let replies = try (1...12).map { try XCTUnwrap(controller.addPost(threadUUID: thread.uuid, text: "Reply \($0)", nick: "Bob", login: "bob")).uuid }
+
+        let restarted = BoardsController(databasePath: database)
+
+        XCTAssertEqual(restarted.getPosts(forThread: thread.uuid).map(\.uuid), replies)
+    }
+
     func testDeleteBoardCascadesThreadsAndPosts() throws {
         let (controller, _) = try makeController()
         _ = controller.addBoard(
