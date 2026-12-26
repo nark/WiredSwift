@@ -74,6 +74,11 @@ an ordinary file on Windows. A client must pass each name through `LocalFileName
 - A thread that waits on a socket is not woken up when another one shuts it down. `OS.wait` looks
   every 250 ms.
 - A refused connection to this same machine takes about two seconds: Windows tries again by itself.
+- Windows has no option to limit what was written and has not left yet, and takes a write of any size at once.
+  `P7Socket` writes 64 KB at a time and asks what has left (`SIO_TCP_INFO`, Windows 10 1703): beyond 128 KB, or what the
+  link carries in half a second, it waits. Before 1703 only the size of the writes is limited.
+- A server that reads slowly is not told apart from one that is gone by us but by Windows, which ends the connection
+  after five questions without an answer: from ten seconds to a minute and a half, as its questions become rare.
 - LZFSE is not available. A session with a program that prefers it uses another compression.
 
 ## What the first builds taught

@@ -166,6 +166,43 @@ int32_t wired_win_socket_set_keepalive(wired_win_socket s, int32_t idle, int32_t
       ? 0 : last_failure();
 }
 
+int32_t wired_win_socket_drop_unsent(wired_win_socket s)
+{
+  LINGER at_once = {1, 0};
+  return setsockopt((SOCKET)s, SOL_SOCKET, SO_LINGER, (const char *)&at_once, sizeof(at_once)) == 0 ? 0 : last_failure();
+}
+
+/* SIO_TCP_INFO and the first form of its answer, absent from older headers. */
+#define WIRED_SIO_TCP_INFO _WSAIORW(IOC_VENDOR, 39)
+typedef struct {
+  int32_t state;
+  uint32_t mss;
+  uint64_t connection_time_ms;
+  uint8_t timestamps_enabled;
+  uint32_t rtt_us, min_rtt_us, bytes_in_flight, cwnd, snd_wnd, rcv_wnd, rcv_buf;
+  uint64_t bytes_out, bytes_in;
+  uint32_t bytes_reordered, bytes_retransmitted, fast_retransmissions, duplicate_acks, timeouts;
+  uint8_t syn_retransmissions;
+} tcp_info;
+#ifdef SIO_TCP_INFO
+_Static_assert(WIRED_SIO_TCP_INFO == SIO_TCP_INFO, "SIO_TCP_INFO");
+_Static_assert(sizeof(tcp_info) == sizeof(TCP_INFO_v0), "TCP_INFO_v0");
+_Static_assert(offsetof(tcp_info, bytes_out) == offsetof(TCP_INFO_v0, BytesOut), "BytesOut");
+_Static_assert(offsetof(tcp_info, bytes_retransmitted) == offsetof(TCP_INFO_v0, BytesRetrans), "BytesRetrans");
+#endif
+
+int32_t wired_win_socket_sent(wired_win_socket s, uint64_t *sent)
+{
+  DWORD form = 0, written = 0;
+  tcp_info info;
+  if (WSAIoctl((SOCKET)s, WIRED_SIO_TCP_INFO, &form, sizeof(form), &info, sizeof(info), &written, NULL, NULL) != 0)
+    return last_failure();
+  /* TCPSTATE_ESTABLISHED, and TCPSTATE_CLOSE_WAIT: the peer has closed its side alone. */
+  if (info.state != 4 && info.state != 7) return -ENOTCONN;
+  *sent = info.bytes_out > info.bytes_retransmitted ? info.bytes_out - info.bytes_retransmitted : 0;
+  return 0;
+}
+
 /*
  * select() and not WSAPoll(): before Windows 10 2004, WSAPoll never tells that a connection failed.
  * A set of one socket has no limit on the value of the socket, unlike elsewhere.

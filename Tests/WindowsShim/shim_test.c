@@ -82,6 +82,10 @@ static void test_sockets(void)
   EXPECT(wired_win_socket_wait(server, 1, 0, 3000) == 1);
   EXPECT(wired_win_socket_receive(server, buffer, sizeof(buffer)) == 7 && memcmp(buffer, "a\r\n\x1a\0b\n", 7) == 0);
 
+  uint64_t left = 0;
+  if (wired_win_socket_sent(client, &left) == 0) EXPECT(left >= 7 && left < 64);
+  else printf("note: this Windows does not tell what was sent\n");
+
   /* What P7Socket.disconnect() relies on: a thread that waits is told, or at worst times out. */
   HANDLE thread = CreateThread(NULL, 0, shut_down_later, (LPVOID)server, 0, NULL);
   DWORD start = GetTickCount();
@@ -96,8 +100,27 @@ static void test_sockets(void)
 
   EXPECT(wired_win_socket_wait(client, 1, 0, 3000) == 1);
   EXPECT(wired_win_socket_receive(client, buffer, sizeof(buffer)) == 0);
+  EXPECT(wired_win_socket_shutdown(client) == 0);
+  Sleep(100);
+  EXPECT(wired_win_socket_sent(client, &left) < 0);
   EXPECT(wired_win_socket_close(client) == 0);
   EXPECT(wired_win_socket_close(server) == 0);
+
+  /* Given up: the other end sees it at once, not after what waited to leave. */
+  client = wired_win_socket_open(WIRED_WIN_AF_INET, WIRED_WIN_SOCK_STREAM, WIRED_WIN_IPPROTO_TCP);
+  EXPECT(wired_win_socket_connect_timeout(client, &same, 3000) == 0);
+  server = wired_win_socket_accept(listener_socket);
+  static char much[4 << 20];
+  EXPECT(wired_win_socket_set_option(client, WIRED_WIN_SO_SNDBUF, sizeof(much)) == 0);
+  EXPECT(wired_win_socket_send(client, much, sizeof(much)) == sizeof(much));
+  EXPECT(wired_win_socket_drop_unsent(client) == 0);
+  EXPECT(wired_win_socket_close(client) == 0);
+  size_t arrived = 0;
+  intptr_t count;
+  while ((count = wired_win_socket_receive(server, much, sizeof(much))) > 0) arrived += (size_t)count;
+  EXPECT(count == -ECONNRESET && arrived < sizeof(much));
+  EXPECT(wired_win_socket_close(server) == 0);
+
   EXPECT(wired_win_socket_close(listener_socket) == 0);
   EXPECT(wired_win_socket_close(listener_socket) == -ENOTSOCK);
 

@@ -10,6 +10,9 @@
 
 import Foundation
 import SocketSwift
+#if os(Windows)
+import CWiredWindows
+#endif
 import CryptoSwift
 import Crypto
 #if canImport(Compression)
@@ -586,7 +589,9 @@ public class P7Socket: NSObject {
     /// on a slow link, or when the server limits uploads, the progress and the speed shown run far ahead of
     /// what was sent. What is on its way is not limited, so a fast link stays as fast.
     private func limitUnsentData() {
-        #if !os(Windows)
+        #if os(Windows)
+        unsentData = UnsentData()
+        #else
         withOpenSocket { socket in
             var bytes: Int32 = 128 * 1024
             #if canImport(Darwin)
@@ -599,9 +604,57 @@ public class P7Socket: NSObject {
         #endif
     }
 
+    #if os(Windows)
+    /// What was written and has not left yet, which Windows has no option to limit. It lets some
+    /// `limit` wait, or what the link carries in half a second when that is more: a fast link never waits.
+    struct UnsentData {
+        static let largestWrite = 64 * 1024
+        static let limit: UInt64 = 128 * 1024
+        private static let longestWait: TimeInterval = 0.5
+        private static let measureInterval: TimeInterval = 0.25
+        /// As long as nothing is known of the link: it must not take all of it at once, nor be held for long.
+        private static let firstInterval: TimeInterval = 0.01
+        /// After a longer rest, the last measure says nothing of the link.
+        private static let longestInterval: TimeInterval = 2
+
+        /// Written since the connection opened. Under `writeLock`.
+        var given: UInt64 = 0
+        private var measured: (at: TimeInterval, sent: UInt64)?
+        private var bytesPerSecond: Double?
+
+        /// How long to wait before writing more, `nil` when nothing prevents it.
+        mutating func pause(on socket: Socket) -> TimeInterval? {
+            guard given >= Self.limit else { return nil }
+            var sent: UInt64 = 0
+            // An older Windows does not tell: only the size of a write is limited then. Once the connection is over,
+            // it is the write that says so.
+            guard wired_win_socket_sent(socket.fileDescriptor, &sent) == 0 else { return nil }
+            return pause(sent: sent, at: ProcessInfo.processInfo.systemUptime)
+        }
+
+        mutating func pause(sent: UInt64, at now: TimeInterval) -> TimeInterval? {
+            if let last = measured, now - last.at < Self.longestInterval {
+                if now - last.at >= (bytesPerSecond == nil ? Self.firstInterval : Self.measureInterval) {
+                    bytesPerSecond = Double(sent &- min(last.sent, sent)) / (now - last.at)
+                    measured = (now, sent)
+                }
+            } else {
+                (measured, bytesPerSecond) = ((now, sent), nil)
+            }
+            let unsent = given > sent ? given - sent : 0
+            guard unsent >= Self.limit else { return nil }
+            guard let bytesPerSecond else { return Self.firstInterval }
+            return Double(unsent) > bytesPerSecond * Self.longestWait ? 0.05 : nil
+        }
+    }
+    private var unsentData = UnsentData()
+    #endif
+
     /// Makes closing `socket` end the connection at once.
     private static func dropUnsentData(on socket: Socket) {
-        #if !os(Windows)
+        #if os(Windows)
+        _ = wired_win_socket_drop_unsent(socket.fileDescriptor)
+        #else
         var value = linger(l_onoff: 1, l_linger: 0)
         _ = setsockopt(socket.fileDescriptor, SOL_SOCKET, SO_LINGER, &value, socklen_t(MemoryLayout.size(ofValue: value)))
         #endif
@@ -1140,7 +1193,16 @@ public class P7Socket: NSObject {
                 continue
             }
 
+            #if os(Windows)
+            // Windows takes whatever a write holds, several megabytes if need be, as soon as there is some room.
+            if opensConnection, let pause = unsentData.pause(on: socket) {
+                Thread.sleep(forTimeInterval: pause)
+                continue
+            }
+            let remaining = min(len - written, UnsentData.largestWrite)
+            #else
             let remaining = len - written
+            #endif
             let n: Int = buffer.withUnsafeBytes { raw in
                 guard let base = raw.baseAddress else { return 0 }
                 let ptr = base.advanced(by: written)
@@ -1153,6 +1215,9 @@ public class P7Socket: NSObject {
 
             written += n
             lastProgress = Date()
+            #if os(Windows)
+            unsentData.given += UInt64(n)
+            #endif
         }
 
         return written
@@ -1183,7 +1248,9 @@ public class P7Socket: NSObject {
 
         func isAnswering(on socket: Socket) -> Bool {
             #if os(Windows)
-            return false
+            // Windows asks at most a minute apart, and ends the connection by itself after five questions
+            // without an answer: writing then fails. As long as it does not, the server answers.
+            return true
             #else
             look(at: socket)
             return Date().timeIntervalSince(heardAt) < Self.longestSilence

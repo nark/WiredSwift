@@ -64,6 +64,14 @@ int32_t wired_win_socket_set_no_delay(wired_win_socket s, int32_t enabled);
 /* Seconds before the first probe, seconds between two, and how many go unanswered. */
 int32_t wired_win_socket_set_keepalive(wired_win_socket s, int32_t idle, int32_t interval, int32_t count);
 
+/* Makes closing the socket end the connection at once: what waits to leave is dropped. */
+int32_t wired_win_socket_drop_unsent(wired_win_socket s);
+/*
+ * How many bytes left this computer since the connection opened, each counted once however often it was
+ * sent. Fails before Windows 10 1703, and once the connection is over.
+ */
+int32_t wired_win_socket_sent(wired_win_socket s, uint64_t *sent);
+
 /* Waits until one of the asked conditions is true. 1: ready, 0: timed out. Negative timeout: no limit. */
 int32_t wired_win_socket_wait(wired_win_socket s, int32_t for_read, int32_t for_write, int32_t timeout_ms);
 
