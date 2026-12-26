@@ -110,8 +110,12 @@ public class P7Socket: NSObject {
 
     /// Longest time a write may wait without the peer accepting a single byte.
     static let writeStallTimeout: TimeInterval = 30
+    /// Longest time a client waits for a server that answers but reads nothing.
+    static let longestStall: TimeInterval = 3600
     /// Set on the side that opened the connection.
     private var opensConnection = false
+    /// Set while a client sends a block, and for good when the block could not be sent whole.
+    private var isInsideBlock = false
 
     /// Wire serialisation format used for P7 messages.
     public enum Serialization: Int {
@@ -578,6 +582,31 @@ public class P7Socket: NSObject {
         try? socket.set(noDelay: true)
     }
 
+    /// Keeps little data waiting in the system before it can leave. It takes several megabytes otherwise:
+    /// on a slow link, or when the server limits uploads, the progress and the speed shown run far ahead of
+    /// what was sent. What is on its way is not limited, so a fast link stays as fast.
+    private func limitUnsentData() {
+        #if !os(Windows)
+        withOpenSocket { socket in
+            var bytes: Int32 = 128 * 1024
+            #if canImport(Darwin)
+            let option = TCP_NOTSENT_LOWAT
+            #else
+            let option: Int32 = 25 // TCP_NOTSENT_LOWAT
+            #endif
+            _ = setsockopt(socket.fileDescriptor, Int32(IPPROTO_TCP), option, &bytes, socklen_t(MemoryLayout<Int32>.size))
+        }
+        #endif
+    }
+
+    /// Makes closing `socket` end the connection at once.
+    private static func dropUnsentData(on socket: Socket) {
+        #if !os(Windows)
+        var value = linger(l_onoff: 1, l_linger: 0)
+        _ = setsockopt(socket.fileDescriptor, SOL_SOCKET, SO_LINGER, &value, socklen_t(MemoryLayout.size(ofValue: value)))
+        #endif
+    }
+
     /// Returns the underlying `SocketSwift` socket, if connected.
     public func getNativeSocket() -> Socket? {
         return self.socket
@@ -647,6 +676,7 @@ public class P7Socket: NSObject {
             }
 
             configureDescriptor()
+            limitUnsentData()
             try socket?.connect(address: addr, timeout: self.connectTimeout)
             self.connected = true
 
@@ -750,6 +780,9 @@ public class P7Socket: NSObject {
         self.socket = nil
         self.connected = false
         if let socketToClose {
+            // An upload given up in the middle of a block: what waits to leave is of no use, and would
+            // hide the end of the connection from a server that reads slowly, for minutes.
+            if isInsideBlock { Self.dropUnsentData(on: socketToClose) }
             if activeOperations == 0 {
                 socketToClose.close()
             } else {
@@ -841,6 +874,15 @@ public class P7Socket: NSObject {
             if descriptor.revents & (closed | Int16(POLLHUP) | Int16(POLLERR) | Int16(POLLNVAL)) != 0 { return .hasLeft }
             return .hasSentData
         } ?? .hasLeft
+    }
+
+    /// Sets how much the system keeps of what was received and not read yet. A small amount makes it ask
+    /// for more often: a peer whose data is read slowly sees it progress, and does not give up.
+    public func setReceiveBuffer(bytes: Int32) {
+        withOpenSocket { socket in
+            var bytes = bytes
+            _ = setsockopt(socket.fileDescriptor, SOL_SOCKET, SO_RCVBUF, &bytes, socklen_t(MemoryLayout<Int32>.size))
+        }
     }
 
     /// Ends the connection when the peer acknowledges nothing for `seconds`. Without this, what is
@@ -1070,6 +1112,7 @@ public class P7Socket: NSObject {
         stallTimeout: TimeInterval
     ) -> Int {
         var written = 0
+        let watch = opensConnection && !enforceDeadline ? PeerWatch() : nil
         let start = Date()
         var lastProgress = start
         while self.connected == true && written < len {
@@ -1078,15 +1121,24 @@ public class P7Socket: NSObject {
             }
 
             // A peer that stopped reading must not hold this thread forever.
-            if Date().timeIntervalSince(lastProgress) >= stallTimeout {
-                Logger.error("Peer stopped reading, giving up")
-                break
+            let stall = Date().timeIntervalSince(lastProgress)
+            if stall >= stallTimeout {
+                // Only a client waits longer, and only while the system of the server still answers.
+                guard let watch, stall < Self.longestStall, watch.isAnswering(on: socket) else {
+                    Logger.error("Peer stopped reading, giving up")
+                    break
+                }
             }
 
-            guard let available = try? socket.wait(for: .write, timeout: timeout) else {
+            // Looked at from time to time, even while nothing can be sent.
+            let slice = watch == nil ? timeout : min(timeout, 10)
+            guard let available = try? socket.wait(for: .write, timeout: slice) else {
                 break
             }
-            guard available else { continue }
+            guard available else {
+                watch?.look(at: socket)
+                continue
+            }
 
             let remaining = len - written
             let n: Int = buffer.withUnsafeBytes { raw in
@@ -1104,6 +1156,39 @@ public class P7Socket: NSObject {
         }
 
         return written
+    }
+
+    /// Tells a server that reads slowly from one that is gone: while a client cannot send, its system asks
+    /// the other one from time to time whether there is room, at most two minutes apart.
+    private final class PeerWatch {
+        private static let longestSilence: TimeInterval = 150
+        private var received: UInt64?
+        private var heardAt = Date()
+
+        func look(at socket: Socket) {
+            #if canImport(Darwin)
+            var info = tcp_connection_info()
+            var size = socklen_t(MemoryLayout<tcp_connection_info>.size)
+            guard getsockopt(socket.fileDescriptor, IPPROTO_TCP, TCP_CONNECTION_INFO, &info, &size) == 0 else { return }
+            if info.tcpi_rxpackets != received { heardAt = Date() }
+            received = info.tcpi_rxpackets
+            #elseif !os(Windows)
+            // `struct tcp_info`: the time since the last acknowledgement, in milliseconds, is its 15th word.
+            var info = [UInt32](repeating: 0, count: 64)
+            var size = socklen_t(info.count * 4)
+            guard getsockopt(socket.fileDescriptor, Int32(IPPROTO_TCP), 11 /* TCP_INFO */, &info, &size) == 0, size >= 60 else { return }
+            heardAt = Date(timeIntervalSinceNow: -Double(info[14]) / 1000)
+            #endif
+        }
+
+        func isAnswering(on socket: Socket) -> Bool {
+            #if os(Windows)
+            return false
+            #else
+            look(at: socket)
+            return Date().timeIntervalSince(heardAt) < Self.longestSilence
+            #endif
+        }
     }
 
     private func readExactly(
@@ -1275,10 +1360,12 @@ public class P7Socket: NSObject {
         // A server that limits the speed of uploads reads them slowly, down to a few bytes per second.
         // A client therefore goes on as long as the block progresses, however long it takes in all.
         let isUpload = opensConnection
+        connectionStateLock.withLock { isInsideBlock = isUpload }
         guard self.write(frame, maxLength: frame.count, timeout: timeout, enforceDeadline: !isUpload,
                          stallTimeout: isUpload ? max(timeout, Self.writeStallTimeout) : Self.writeStallTimeout) == frame.count else {
             throw P7SocketError.writeFailed("Cannot write OOB data")
         }
+        connectionStateLock.withLock { isInsideBlock = false }
     }
 
     // MARK: - Handshake
