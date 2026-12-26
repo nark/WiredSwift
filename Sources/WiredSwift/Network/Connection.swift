@@ -7,6 +7,9 @@
 //
 
 import Foundation
+#if canImport(Android)
+import Android
+#endif
 import Dispatch
 #if os(Windows)
 import CWiredWindows
@@ -743,6 +746,8 @@ open class Connection: NSObject {
         message.addParameter(field: "wired.info.os.name", value: "visionOS")
         #elseif os(Windows)
         message.addParameter(field: "wired.info.os.name", value: "Windows")
+        #elseif os(Android)
+        message.addParameter(field: "wired.info.os.name", value: "Android")
         #else
         message.addParameter(field: "wired.info.os.name", value: "Linux")
         #endif

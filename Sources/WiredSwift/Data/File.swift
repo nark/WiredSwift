@@ -10,6 +10,8 @@ import Foundation
 import Darwin
 #elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Android)
+import Android
 #endif
 
 /// Represents a Wired filesystem entry and provides helpers for reading and
@@ -50,6 +52,11 @@ public class File {
             readCount = buffer.withUnsafeMutableBytes { rawBuffer in
                 guard let base = rawBuffer.baseAddress else { return -1 }
                 return Darwin.read(fd, base, rawBuffer.count)
+            }
+            #elseif canImport(Android)
+            readCount = buffer.withUnsafeMutableBytes { rawBuffer in
+                guard let base = rawBuffer.baseAddress else { return -1 }
+                return Android.read(fd, base, rawBuffer.count)
             }
             #else
             readCount = buffer.withUnsafeMutableBytes { rawBuffer in

@@ -207,7 +207,7 @@ extension FileManager {
         guard let path, !path.isEmpty else { return nil }
         guard fileExists(atPath: path) else { return nil }
 
-        #if os(Linux) || os(Windows)
+        #if os(Linux) || os(Windows) || os(Android)
             return nil
         #else
         let name = "com.apple.FinderInfo"

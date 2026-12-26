@@ -1,5 +1,8 @@
 import XCTest
 import SocketSwift
+#if canImport(Android)
+import Android
+#endif
 #if os(Windows)
 import CWiredWindows
 #endif

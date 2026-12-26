@@ -395,6 +395,7 @@ public class BoardsController {
             var loadedBoardThreads: [String: [String]] = [:]
             var loadedThreads: [String: Thread] = [:]
             var loadedPosts: [String: Post] = [:]
+            var postsByDate: [Post] = []
 
             var boardStatement: OpaquePointer?
             let boardQuery = """
@@ -467,7 +468,7 @@ public class BoardsController {
             let postQuery = """
                 SELECT uuid, thread_uuid, text, nick, login, post_date, edit_date, icon
                 FROM board_posts
-                ORDER BY post_date ASC;
+                ORDER BY post_date ASC, rowid ASC;
                 """
             if sqlite3_prepare_v2(db, postQuery, -1, &postStatement, nil) == SQLITE_OK, let postStatement {
                 while sqlite3_step(postStatement) == SQLITE_ROW {
@@ -493,6 +494,7 @@ public class BoardsController {
                     }
 
                     loadedPosts[uuid] = post
+                    postsByDate.append(post)
                 }
             }
             sqlite3_finalize(postStatement)
@@ -503,7 +505,8 @@ public class BoardsController {
                 self.threads = loadedThreads
                 self.posts = loadedPosts
 
-                for post in loadedPosts.values {
+                // A dictionary has no order: the replies, and the one told as the latest, need theirs.
+                for post in postsByDate {
                     self.threads[post.thread]?.posts.append(post)
                 }
             }

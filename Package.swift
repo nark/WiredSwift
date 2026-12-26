@@ -1,6 +1,7 @@
 // swift-tools-version:5.4
 // The swift-tools-version declares the minimum version of Swift required to build this package.
 
+import Foundation
 import PackageDescription
 
 var dependencies: [Package.Dependency] = []
@@ -11,16 +12,19 @@ var targets: [Target] = []
 // Which system the package is built on decides what it contains:
 // - Apple platforms: everything;
 // - Linux: no Wired Server application, and the compression libraries of the system;
-// - Windows: the library alone, see WINDOWS.md.
+// - Windows: the library alone, see WINDOWS.md;
+// - Android: the library alone, see ANDROID.md. It is always built from another system, which
+//   `#if os` tells of here: WIRED_PLATFORM=android says what is being built.
+let forAndroid = ProcessInfo.processInfo.environment["WIRED_PLATFORM"] == "android"
 #if os(Windows)
 let hasServer = false
 let hasAppleFrameworks = false
 #elseif os(Linux)
-let hasServer = true
+let hasServer = !forAndroid
 let hasAppleFrameworks = false
 #else
-let hasServer = true
-let hasAppleFrameworks = true
+let hasServer = !forAndroid
+let hasAppleFrameworks = !forAndroid
 #endif
 
 dependencies.append(.package(name: "AEXML", url: "https://github.com/tadija/AEXML.git", from: "4.5.0"))
@@ -35,11 +39,15 @@ if hasServer {
 }
 dependencies.append(.package(url: "https://github.com/apple/swift-crypto.git", from: "3.0.0"))
 #if !os(Windows)
-dependencies.append(.package(url: "https://github.com/swiftlang/swift-docc-plugin", from: "1.1.0"))
+if !forAndroid {
+    dependencies.append(.package(url: "https://github.com/swiftlang/swift-docc-plugin", from: "1.1.0"))
+}
 #if os(macOS)
 // Updates the Wired Server application. Pinned to one version, the one Wired Client pins too:
 // moving to another is a decision, taken after reading its release notes and security advisories.
-dependencies.append(.package(name: "Sparkle", url: "https://github.com/sparkle-project/Sparkle", .exact("2.11.1")))
+if !forAndroid {
+    dependencies.append(.package(name: "Sparkle", url: "https://github.com/sparkle-project/Sparkle", .exact("2.11.1")))
+}
 #endif
 #endif
 
@@ -52,11 +60,15 @@ targetDependencies.append(.byName(name: "CWiredWindows"))
 targetDependencies.append(.byName(name: "CWiredZlib"))
 let socketDependencies: [Target.Dependency] = [.byName(name: "CWiredWindows")]
 #elseif os(Linux)
-targetDependencies.append(.byName(name: "CZlib"))
-targetDependencies.append(.byName(name: "CLZ4"))
+if forAndroid {
+    targetDependencies.append(.byName(name: "CWiredZlib"))
+} else {
+    targetDependencies.append(.byName(name: "CZlib"))
+    targetDependencies.append(.byName(name: "CLZ4"))
+}
 let socketDependencies: [Target.Dependency] = []
 #else
-targetDependencies.append(.byName(name: "DataCompression"))
+targetDependencies.append(.byName(name: forAndroid ? "CWiredZlib" : "DataCompression"))
 let socketDependencies: [Target.Dependency] = []
 #endif
 targetDependencies.append(.product(name: "Crypto", package: "swift-crypto"))
@@ -89,15 +101,22 @@ targets.append(
         linkerSettings: [.linkedLibrary("ws2_32"), .linkedLibrary("bcrypt"), .linkedLibrary("advapi32")]
     )
 )
-targets.append(
-    .target(
-        name: "CWiredZlib",
-        path: "Vendor/Zlib",
-        exclude: ["LICENSE", "README.md", "vendored-zlib.version"],
-        cSettings: [.define("_CRT_SECURE_NO_WARNINGS")]
-    )
-)
 #endif
+#if os(Windows)
+let hasOwnZlib = true
+#else
+let hasOwnZlib = forAndroid
+#endif
+if hasOwnZlib {
+    targets.append(
+        .target(
+            name: "CWiredZlib",
+            path: "Vendor/Zlib",
+            exclude: ["LICENSE", "README.md", "vendored-zlib.version"],
+            cSettings: [.define("_CRT_SECURE_NO_WARNINGS")]
+        )
+    )
+}
 targets.append(
     .target(
         name: "WiredSwift",

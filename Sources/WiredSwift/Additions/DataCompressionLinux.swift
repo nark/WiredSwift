@@ -1,7 +1,7 @@
 // Compression for the platforms without Apple's framework.
-#if os(Linux) || os(Windows)
+#if os(Linux) || os(Windows) || os(Android)
 import Foundation
-#if os(Windows)
+#if os(Windows) || os(Android)
 import CWiredZlib
 
 // The vendored zlib (see Vendor/Zlib) has its own prefix on every name.
@@ -193,7 +193,7 @@ private enum LinuxCompressionCodec {
         return framed
     }
 
-    #if os(Windows)
+    #if os(Windows) || os(Android)
     static func lz4Decompress(_ input: Data, limit: Int = .max) -> Data? {
         LZ4Decoder.decompressFrame(input, limit: limit)
     }
@@ -367,7 +367,7 @@ private struct LinuxLZFSE {
 
     static let shared = LinuxLZFSE()
 
-    #if os(Windows)
+    #if os(Windows) || os(Android)
     // Never offered to the peer: see `P7Socket.normalizedCompression`.
     let encode: EncodeFn? = nil
     let decode: DecodeFn? = nil
