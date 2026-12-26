@@ -10,6 +10,9 @@
 
 import Foundation
 import SocketSwift
+#if os(Android)
+import Android
+#endif
 import CryptoSwift
 import Crypto
 #if canImport(Compression)
@@ -480,7 +483,7 @@ public class P7Socket: NSObject {
     }
 
     private func normalizedCompression(_ value: Compression) -> Compression {
-        #if os(Linux) || os(Windows)
+        #if os(Linux) || os(Windows) || os(Android)
         var normalized = value
         if !LinuxCompressionSupport.isLZFSEAvailable {
             normalized.remove(.LZFSE)

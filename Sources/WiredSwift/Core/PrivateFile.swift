@@ -1,6 +1,8 @@
 import Foundation
 #if os(Windows)
 import CWiredWindows
+#elseif canImport(Android)
+import Android
 #endif
 
 /// Files that only the current user may open: private keys, identities of known servers.

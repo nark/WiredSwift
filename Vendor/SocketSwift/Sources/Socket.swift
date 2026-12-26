@@ -7,6 +7,9 @@
 //
 
 import Foundation
+#if canImport(Android)
+import Android
+#endif
 
 public typealias Byte = UInt8
 

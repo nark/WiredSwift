@@ -2,6 +2,15 @@ import Foundation
 
 public enum WiredProtocolSpec {
     public static func bundledSpecURL() -> URL? {
+        #if os(Android)
+        // An application gives the path of its own copy: see ANDROID.md. This is for a program run from
+        // a shell, such as the tests, with the folder of SwiftPM beside it. Its name depends on the
+        // system it was built from, and `Bundle` does not open it.
+        let program = URL(fileURLWithPath: CommandLine.arguments.first ?? "").deletingLastPathComponent()
+        return ["bundle", "resources"].lazy
+            .map { program.appendingPathComponent("WiredSwift_WiredSwift.\($0)/wired.xml") }
+            .first { FileManager.default.fileExists(atPath: $0.path) }
+        #else
         // Bundle.module crashes with fatalError when the .bundle directory is
         // missing (e.g. standalone wired3 binary without an app bundle alongside).
         // This replicates the same search but returns nil gracefully.
@@ -39,6 +48,7 @@ public enum WiredProtocolSpec {
         }
 
         return Bundle.main.url(forResource: "wired", withExtension: "xml")
+        #endif
     }
 
     public static func bundledSpec() -> P7Spec? {
