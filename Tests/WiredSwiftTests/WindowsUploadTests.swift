@@ -17,6 +17,7 @@ final class WindowsUploadTests: XCTestCase {
             // Only the time to measure it once.
             if step < 2 { XCTAssertLessThanOrEqual(pause ?? 0, 0.01) } else { XCTAssertNil(pause) }
         }
+        XCTAssertEqual(data.largestWrite, 5_000_000, accuracy: 100_000)
     }
 
     func testASlowOneKeepsLittle() {
@@ -27,6 +28,7 @@ final class WindowsUploadTests: XCTestCase {
         XCTAssertNotNil(data.pause(sent: 10_300, at: 0.3))
         XCTAssertNotNil(data.pause(sent: 60_000, at: 0.6))
         XCTAssertNil(data.pause(sent: 72_000, at: 0.7), "less than the limit waits")
+        XCTAssertEqual(data.largestWrite, 64 * 1024)
         // A server that stops reading altogether.
         XCTAssertNotNil(data.pause(sent: 60_000, at: 1.9))
         // The former measure is forgotten after a rest.
@@ -53,6 +55,12 @@ final class WindowsUploadTests: XCTestCase {
 
     /// The server reads nothing: the upload waits, keeps little in the system, and ends at once when it is given up.
     func testAnUploadGivenUpEndsAtOnce() throws {
+        try giveUp { $0.disconnect() }
+        // From another thread, while the one that sends closes the connection itself.
+        try giveUp { $0.abort() }
+    }
+
+    private func giveUp(_ how: (P7Socket) -> Void) throws {
         let (client, server) = try pair()
         defer { server.close() }
         let ended = expectation(description: "the write returns")
@@ -68,15 +76,17 @@ final class WindowsUploadTests: XCTestCase {
         var sent: UInt64 = 0
         XCTAssertEqual(wired_win_socket_sent(socket.fileDescriptor, &sent), 0)
         XCTAssertGreaterThan(sent, 0)
-        client.disconnect()
+        how(client)
         wait(for: [ended], timeout: 3)
+        client.disconnect()
         var buffer = [UInt8](repeating: 0, count: 1 << 20), arrived = 0
         let start = Date()
         do {
             while case let count = try server.read(&buffer, size: buffer.count), count > 0 { arrived += count }
         } catch { /* The connection was dropped, not closed. */ }
         XCTAssertLessThan(Date().timeIntervalSince(start), 1)
-        XCTAssertLessThan(arrived, 1_500_000)
+        // What had reached this end already, and nothing of what was still waiting at the other.
+        XCTAssertLessThanOrEqual(arrived, Int(sent))
     }
 
     /// While the upload waits for what it wrote to leave, the end of the connection must be seen.

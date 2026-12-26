@@ -45,6 +45,22 @@ open class Socket {
         stateLock.unlock()
         OS.shutdown(fileDescriptor)
     }
+
+    #if os(Windows)
+    /// Wakes up the threads that wait for the socket, as `shutdown()` does, but says nothing to the peer: once a
+    /// connection was shut down, Windows sends all that waits to leave, whatever `close()` is told.
+    open func abandon() {
+        stateLock.lock()
+        isShutDown = true
+        stateLock.unlock()
+    }
+
+    open var isAbandoned: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return isShutDown
+    }
+    #endif
     
     open func read() throws -> Byte {
         var byte: Byte = 0

@@ -75,8 +75,11 @@ an ordinary file on Windows. A client must pass each name through `LocalFileName
   every 250 ms.
 - A refused connection to this same machine takes about two seconds: Windows tries again by itself.
 - Windows has no option to limit what was written and has not left yet, and takes a write of any size at once.
-  `P7Socket` writes 64 KB at a time and asks what has left (`SIO_TCP_INFO`, Windows 10 1703): beyond 128 KB, or what the
-  link carries in half a second, it waits. Before 1703 only the size of the writes is limited.
+  `P7Socket` writes 64 KB at a time, or what leaves in a twentieth of a second when that is more, and asks what has left
+  (`SIO_TCP_INFO`, Windows 10 1703): beyond 128 KB, or what the link carries in half a second, it waits. Before 1703 only
+  the size of the writes is limited.
+- Once a connection was shut down, Windows sends all that waits to leave, whatever `closesocket` is told. An upload that is
+  given up is therefore closed without `shutdown` (`Socket.abandon`), and the server knows at once.
 - A server that reads slowly is not told apart from one that is gone by us but by Windows, which ends the connection
   after five questions without an answer: from ten seconds to a minute and a half, as its questions become rare.
 - LZFSE is not available. A session with a program that prefers it uses another compression.

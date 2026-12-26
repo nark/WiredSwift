@@ -610,7 +610,7 @@ public class P7Socket: NSObject {
     /// What was written and has not left yet, which Windows has no option to limit. It lets some
     /// `limit` wait, or what the link carries in half a second when that is more: a fast link never waits.
     struct UnsentData {
-        static let largestWrite = 64 * 1024
+        private static let smallestWrite = 64 * 1024
         static let limit: UInt64 = 128 * 1024
         private static let longestWait: TimeInterval = 0.5
         private static let measureInterval: TimeInterval = 0.25
@@ -623,6 +623,9 @@ public class P7Socket: NSObject {
         var given: UInt64 = 0
         private var measured: (at: TimeInterval, sent: UInt64)?
         private var bytesPerSecond: Double?
+
+        /// How much to write at once: what leaves in a twentieth of a second, on a fast link.
+        var largestWrite: Int { max(Self.smallestWrite, Int(min(bytesPerSecond ?? 0, 1e9) / 20)) }
 
         /// How long to wait before writing more, `nil` when nothing prevents it.
         mutating func pause(on socket: Socket) -> TimeInterval? {
@@ -843,7 +846,11 @@ public class P7Socket: NSObject {
             } else {
                 // The system gives the number of a closed descriptor to the next file or connection
                 // opened. Wake up the threads using it and let the last one close it.
+                #if os(Windows)
+                if isInsideBlock { socketToClose.abandon() } else { socketToClose.shutdown() }
+                #else
                 socketToClose.shutdown()
+                #endif
                 socketAwaitingClose = socketToClose
             }
         }
@@ -886,6 +893,9 @@ public class P7Socket: NSObject {
         connectionStateLock.lock()
         defer { connectionStateLock.unlock() }
         if let socket = self.socket {
+            #if os(Windows)
+            if isInsideBlock { socket.abandon(); return }
+            #endif
             socket.shutdown()
         }
     }
@@ -1196,12 +1206,13 @@ public class P7Socket: NSObject {
             }
 
             #if os(Windows)
+            if socket.isAbandoned { break }
             // Windows takes whatever a write holds, several megabytes if need be, as soon as there is some room.
             if opensConnection, let pause = unsentData.pause(on: socket) {
                 Thread.sleep(forTimeInterval: pause)
                 continue
             }
-            let remaining = min(len - written, UnsentData.largestWrite)
+            let remaining = min(len - written, unsentData.largestWrite)
             #else
             let remaining = len - written
             #endif
