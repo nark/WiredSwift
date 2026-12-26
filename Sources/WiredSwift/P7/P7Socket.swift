@@ -10,6 +10,9 @@
 
 import Foundation
 import SocketSwift
+#if os(Android)
+import Android
+#endif
 import CryptoSwift
 import Crypto
 #if canImport(Compression)
