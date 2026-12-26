@@ -50,8 +50,14 @@ extension Socket.BaseOption {
     public static let receiveBufferSize = Option<Int32>(rawValue: SO_RCVBUF)
     public static let sendLowWaterMark = Option<Int32>(rawValue: SO_SNDLOWAT)
     public static let receiveLowWaterMark = Option<Int32>(rawValue: SO_RCVLOWAT)
+    #if os(Android) && arch(arm)
+    // Expressions in the headers of 32-bit Android, which Swift does not import: their values there.
+    public static let sendTimeout = Option<TimeValue>(rawValue: 21)
+    public static let receiveTimeout = Option<TimeValue>(rawValue: 20)
+    #else
     public static let sendTimeout = Option<TimeValue>(rawValue: SO_SNDTIMEO)
     public static let receiveTimeout = Option<TimeValue>(rawValue: SO_RCVTIMEO)
+    #endif
     #endif
 
     #if !os(Linux) && !os(Windows) && !os(Android)
