@@ -99,6 +99,51 @@ final class AccountAndFolderPrivilegeIntegrationTests: SerializedIntegrationTest
         member.disconnect()
     }
 
+    // MARK: - Searching
+
+    func testASearchLimitedToAFolderKeepsToItAndToTheRightsOfTheUser() throws {
+        let runtime = try startRuntime()
+        defer { try? runtime.stop(cleanup: true) }
+        try addUser("writer", passwordHash: "pw".sha256())
+        try grant(["wired.account.file.search_files", "wired.account.file.list_files"], to: "writer")
+        for folder in ["Music", "Music/Live", "Musical"] { _ = makeFolder(runtime, folder, type: .directory) }
+        _ = makeFolder(runtime, "Music/Drop", type: .dropbox)
+        for path in ["Music/tune.txt", "Music/Live/tune.txt", "Musical/tune.txt", "tune.txt", "Music/Drop/tune.txt"] {
+            try Data("x".utf8).write(to: runtime.filesURL.appendingPathComponent(path))
+        }
+        App.indexController.forceReindex()
+        let deadline = Date().addingTimeInterval(10)
+        while !runtime.searchIndexContains(virtualPath: "/Music/Drop/tune.txt") || !runtime.searchIndexContains(virtualPath: "/tune.txt"), Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+
+        func search(_ socket: P7Socket, _ folder: String?) throws -> Set<String> {
+            let message = P7Message(withName: "wired.file.search", spec: socket.spec)
+            message.addParameter(field: "wired.file.query", value: "tune")
+            if let folder { message.addParameter(field: "wired.file.path", value: folder) }
+            XCTAssertTrue(socket.write(message))
+            var found = Set<String>()
+            for _ in 0..<60 {
+                let reply = try socket.readMessage(timeout: 2, enforceDeadline: true)
+                if reply.name == "wired.file.search_list" { found.insert(reply.string(forField: "wired.file.path") ?? "") }
+                if reply.name == "wired.file.search_list.done" { return found }
+            }
+            XCTFail("The search did not end")
+            return found
+        }
+        let writer = try connectAndAuthenticate(runtime: runtime, username: "writer", password: "pw").socket
+        defer { writer.disconnect() }
+        XCTAssertEqual(try search(writer, nil), ["/Music/tune.txt", "/Music/Live/tune.txt", "/Musical/tune.txt", "/tune.txt"])
+        XCTAssertEqual(try search(writer, "/Music"), ["/Music/tune.txt", "/Music/Live/tune.txt"])
+        XCTAssertEqual(try search(writer, "/Music/Live"), ["/Music/Live/tune.txt"])
+        // Asking for the drop box itself opens nothing, nor does a folder that is not there.
+        XCTAssertEqual(try search(writer, "/Music/Drop"), [])
+        XCTAssertEqual(try search(writer, "/Nowhere"), [])
+        let admin = try connectAndAuthenticate(runtime: runtime, username: "it_admin", password: "secret").socket
+        defer { admin.disconnect() }
+        XCTAssertEqual(try search(admin, "/Music/Drop"), ["/Music/Drop/tune.txt"])
+    }
+
     // MARK: - Administering managed folders
 
     func testManagedFolderAdministrationRequiresPrivilegeEvenWithWriteAccess() throws {

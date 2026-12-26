@@ -47,6 +47,7 @@ or `security.require_post_quantum = yes` (refuses peers older than 1.5).
 | Wired 3.2 | Chat reactions, message identifiers, attachments | beta 24 |
 | Wired 3.3 | Offline messages delivered to every device of an account | beta 25 |
 | Wired 3.4 | Post-quantum key published by a device for its offline messages | beta 25 |
+| Wired 3.5 | A file search may be limited to a directory (`wired.file.path` in `wired.file.search`); the text of a new thread comes with its announcement (`wired.board.text` in `wired.board.thread_added`) | beta 29 |
 | P7 1.3 | Persistent server identity | beta 8 |
 | P7 1.4 | Keys per direction | beta 25 |
 | P7 1.5 | Hybrid key exchange, post-quantum server identity | beta 25 |
@@ -157,5 +158,5 @@ Both `P7Message` and `P7Socket` tolerate forward-compatible drift:
   logged at WARNING level.
 
 This combination of receiver tolerance, optional capability diff, and the
-length-prefix rule allows, for example, a 3.4 client to talk to a 3.2 server (and
+length-prefix rule allows, for example, a 3.5 client to talk to a 3.2 server (and
 the reverse) without rebuilding either side.

@@ -1196,6 +1196,7 @@ extension ServerController {
             broadcast.addParameter(field: "wired.board.own_thread", value: thread.login == username)
             broadcast.addParameter(field: "wired.board.replies", value: UInt32(thread.replies))
             broadcast.addParameter(field: "wired.board.subject", value: thread.subject)
+            broadcast.addParameter(field: "wired.board.text", value: thread.text)
             broadcast.addParameter(field: "wired.user.nick", value: thread.nick)
             broadcast.addParameter(field: "wired.user.icon", value: thread.icon ?? Data())
             addAttachmentDescriptors(App.attachmentsController.descriptorsForBoardThread(thread.uuid), to: broadcast)

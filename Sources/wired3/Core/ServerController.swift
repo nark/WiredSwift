@@ -907,7 +907,7 @@ public class ServerController: ServerDelegate {
                 self.replyError(client: client, error: "wired.error.invalid_message", message: message)
                 return
             }
-            App.indexController.search(query: query, client: client, message: message)
+            App.indexController.search(query: query, folder: message.string(forField: "wired.file.path"), client: client, message: message)
         } else if message.name == "wired.transfer.download_file" {
             self.receiveDownloadFile(client, message)
         } else if message.name == "wired.transfer.upload_file" {

@@ -463,12 +463,12 @@ final class OfflineMessageIntegrationTests: SerializedIntegrationTestCase {
 
     /// Writes the protocol specification as it was before 3.3.
     private func specWithoutOfflineCopies(_ runtime: IntegrationServerRuntime) throws -> String {
-        try spec(runtime, as: "3.2", without: ["3.3", "3.4"])
+        try spec(runtime, as: "3.2", without: ["3.3", "3.4", "3.5"])
     }
 
     /// Writes the protocol specification as it was before 3.4.
     private func specWithoutPostQuantumKeys(_ runtime: IntegrationServerRuntime) throws -> String {
-        try spec(runtime, as: "3.3", without: ["3.4"])
+        try spec(runtime, as: "3.3", without: ["3.4", "3.5"])
     }
 
     private func spec(_ runtime: IntegrationServerRuntime, as version: String, without removed: [String]) throws -> String {

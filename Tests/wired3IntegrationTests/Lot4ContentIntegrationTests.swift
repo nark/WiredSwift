@@ -423,6 +423,31 @@ final class Lot4ContentIntegrationTests: SerializedIntegrationTestCase {
         }
     }
 
+    func testTheAnnouncementOfAThreadHoldsItsText() throws {
+        let runtime = try IntegrationServerRuntime()
+        try runtime.start()
+        runtime.ensurePrivilegedUser(username: "it_admin", password: "secret")
+        defer { try? runtime.stop() }
+        let (client, _) = try connectAndAuthenticate(runtime: runtime, username: "it_admin", password: "secret")
+        defer { client.disconnect() }
+        func ask(_ name: String, _ fields: [String: Any] = [:]) {
+            let message = P7Message(withName: name, spec: client.spec)
+            for (field, value) in fields { message.addParameter(field: field, value: value) }
+            XCTAssertTrue(client.write(message))
+        }
+        ask("wired.board.add_board", [
+            "wired.board.board": "News", "wired.board.owner": "admin", "wired.board.owner.read": true, "wired.board.owner.write": true,
+            "wired.board.group": "admin", "wired.board.group.read": true, "wired.board.group.write": true,
+            "wired.board.everyone.read": true, "wired.board.everyone.write": true
+        ])
+        _ = try readMessage(from: client, expectedName: "wired.okay", maxReads: 20)
+        ask("wired.board.subscribe_boards")
+        _ = try readMessage(from: client, expectedName: "wired.okay", maxReads: 20)
+        ask("wired.board.add_thread", ["wired.board.board": "News", "wired.board.subject": "Garden", "wired.board.text": "Ask @Alice"])
+        let announcement = try readMessage(from: client, expectedName: "wired.board.thread_added", maxReads: 40)
+        XCTAssertEqual(announcement.string(forField: "wired.board.text"), "Ask @Alice")
+    }
+
     func testDirectMessageAndBroadcastDelivery() throws {
         let runtime = try IntegrationServerRuntime()
         try runtime.start()
