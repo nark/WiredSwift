@@ -64,7 +64,8 @@ public class Transfer: Equatable {
     /// Set when the transfer could not start once its turn came: the error to answer with.
     var refusal: String?
     /// Whether the transfer had its turn, and was not only waiting for it.
-    var hasStarted = false
+    var hasStarted: Bool { metricsLock.withLock { isStarted } }
+    private var isStarted = false
 
     var dataOffset: UInt64!
     var rsrcOffset: UInt64!
@@ -118,13 +119,32 @@ public class Transfer: Equatable {
         }
     }
 
-    func beginSpeedMeasurement(at now: TimeInterval? = nil) {
-        metricsLock.withLock { speedMeter = SpeedMeter(start: now ?? Self.now) }
+    /// The transfer has its turn: its speed is measured from now.
+    func begin() {
+        metricsLock.withLock {
+            state = .running
+            isStarted = true
+            speedMeter = SpeedMeter(start: Self.now)
+        }
+    }
+
+    func setPath(_ path: String) {
+        metricsLock.withLock { self.path = path }
+    }
+
+    /// Sets what is to be transferred, which others may be reading.
+    func describe(dataSize: UInt64, rsrcSize: UInt64, from offset: UInt64) {
+        metricsLock.withLock {
+            self.dataSize = dataSize
+            self.rsrcSize = rsrcSize
+            transferred = offset
+            actualTransferred = 0
+        }
     }
 
     /// Counts bytes as they pass, for the speed shown to users.
-    func noteSpeed(bytes: Int, at now: TimeInterval? = nil) {
-        metricsLock.withLock { speedMeter.add(bytes, at: now ?? Self.now) }
+    func noteSpeed(bytes: Int) {
+        metricsLock.withLock { speedMeter.add(bytes, at: Self.now) }
     }
 
     func noteTransferredBytes(_ bytes: UInt64) {
@@ -143,7 +163,7 @@ public class Transfer: Equatable {
             dataSize: dataSize ?? 0,
             rsrcSize: rsrcSize ?? 0,
             transferred: transferred ?? 0,
-            speed: hasStarted ? UInt32(clamping: Int(speedMeter.speed(at: Self.now).rounded())) : 0,
+            speed: isStarted ? UInt32(clamping: Int(speedMeter.speed(at: Self.now).rounded())) : 0,
             queuePosition: place
         )
         metricsLock.unlock()

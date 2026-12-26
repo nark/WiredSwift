@@ -1073,6 +1073,7 @@ public class ServerController: ServerDelegate {
                 defer { endPending() }
 
                 let p7Socket = P7Socket(socket: socket, spec: self.spec)
+                if let bytes = TransfersController.firstBuffer { p7Socket.setReceiveBuffer(bytes: bytes) }
                 // Nothing sent before login is large; the protocol specification is the biggest.
                 p7Socket.incomingMessageLimit = Self.messageLimitBeforeLogin
                 // Clients older than P7 1.4 share one key between both directions.

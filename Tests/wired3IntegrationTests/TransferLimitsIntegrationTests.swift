@@ -183,6 +183,27 @@ final class TransferLimitsIntegrationTests: SerializedIntegrationTestCase {
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: path("z.bin"))), zeros)
     }
 
+    /// Several hundred KB wait in the system on both sides, which would take minutes to go through.
+    func testACancelledUploadGivesItsPlaceBackAtOnce() throws {
+        try setSettings(["wired.info.upload_speed": UInt32(2_000)])
+        let client = try connect("alice")
+        try ask(client, upload: "/slow.bin", 5_000_000)
+        _ = try readMessage(from: client, expectedName: "wired.transfer.upload_ready", maxReads: 5)
+        XCTAssertTrue(client.write(announce(client, 5_000_000)))
+        let block = Data((0..<65_536).map { _ in UInt8.random(in: 0...255) })
+        let hasSent = DispatchSemaphore(value: 0)
+        Foundation.Thread {
+            // Ends when the connection does.
+            while (try? client.writeOOB(data: block, timeout: 60)) != nil { hasSent.signal() }
+            hasSent.signal()
+        }.start()
+        hasSent.wait()
+        // Time for the buffers to fill: the next block is then stuck half way.
+        usleep(500_000)
+        client.disconnect()
+        try waitUntil("place given back", timeout: 20) { App.transfersController.transfers.isEmpty }
+    }
+
     // MARK: Accounts
 
     func testLimitsOfAccountsAndGroupsAreKeptAndCombined() throws {

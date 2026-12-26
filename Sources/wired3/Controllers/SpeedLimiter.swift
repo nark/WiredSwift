@@ -105,6 +105,13 @@ final class SpeedLimiter {
         lock.withLock { currentBlockSize(for: flow) }
     }
 
+    /// Bytes per second `flow` may count on when all go on together, or `nil` when nothing limits it.
+    func share(of flow: Flow) -> Double? {
+        lock.withLock {
+            [server, people[flow.person]].compactMap { $0 }.filter { $0.pacer.rate > 0 }.map { $0.pacer.rate / Double(max(1, $0.flows)) }.min()
+        }
+    }
+
     /// Call with `lock` held.
     private func currentBlockSize(for flow: Flow) -> Int? {
         [server, people[flow.person]].compactMap { $0 }.compactMap { Self.blockSize(rate: $0.pacer.rate, flows: $0.flows) }.min()

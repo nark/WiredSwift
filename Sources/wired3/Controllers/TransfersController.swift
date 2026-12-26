@@ -250,9 +250,7 @@ public class TransfersController {
         }
         guard client.state == .LOGGED_IN else { return false }
 
-        transfer.state = .running
-        transfer.beginSpeedMeasurement()
-        transfer.hasStarted = true
+        transfer.begin()
         onChange()
 
         let limiter = limiter(for: transfer.type)
@@ -304,20 +302,19 @@ public class TransfersController {
         }
 
         transfer.rsrcFd = nil // not implemented
-        transfer.dataSize = File.size(path: realPath)
-        transfer.rsrcSize = UInt64(0)
+        let dataSize = File.size(path: realPath)
+        let rsrcSize = UInt64(0)
 
         // Offsets come from the client.
-        guard dataOffset <= transfer.dataSize, rsrcOffset <= transfer.rsrcSize else {
+        guard dataOffset <= dataSize, rsrcOffset <= rsrcSize else {
             try? file.close()
             Logger.error("Invalid download offset for \(realPath)")
             return "wired.error.internal_error"
         }
 
-        transfer.transferred = dataOffset + rsrcOffset
-        transfer.remainingDataSize = transfer.dataSize - dataOffset
-        transfer.remainingRsrcSize = transfer.rsrcSize - rsrcOffset
-        transfer.actualTransferred = UInt64(0)
+        transfer.describe(dataSize: dataSize, rsrcSize: rsrcSize, from: dataOffset + rsrcOffset)
+        transfer.remainingDataSize = dataSize - dataOffset
+        transfer.remainingRsrcSize = rsrcSize - rsrcOffset
 
         do {
             try file.seek(toOffset: dataOffset)
@@ -335,8 +332,7 @@ public class TransfersController {
     public func upload(path: String, dataSize: UInt64, rsrcSize: UInt64, executable: Bool, client: Client, message: P7Message) -> Transfer? {
         let transfer = Transfer(path: path, client: client, message: message, type: .upload)
         transfer.requestedPath = path
-        transfer.dataSize = dataSize
-        transfer.rsrcSize = rsrcSize
+        transfer.describe(dataSize: dataSize, rsrcSize: rsrcSize, from: 0)
         transfer.executable = executable
 
         if let error = prepareUpload(transfer) {
@@ -387,7 +383,7 @@ public class TransfersController {
             }
         }
 
-        transfer.path = virtualPath
+        transfer.setPath(virtualPath)
         var realPath = targetRealPath
 
         if !realPath.hasSuffix(WiredTransferPartialExtension) {
@@ -442,10 +438,9 @@ public class TransfersController {
         transfer.dataOffset = dataOffset
         transfer.realDataPath = realPath
         transfer.rsrcOffset = UInt64(0)
-        transfer.transferred = dataOffset + rsrcOffset
+        transfer.describe(dataSize: dataSize, rsrcSize: rsrcSize, from: dataOffset + rsrcOffset)
         transfer.remainingDataSize = dataSize - dataOffset
         transfer.remainingRsrcSize = rsrcSize - rsrcOffset
-        transfer.actualTransferred = UInt64(0)
 
         return nil
     }
@@ -483,7 +478,39 @@ public class TransfersController {
         return result
     }
 
+    #if canImport(Darwin)
+    /// What the system receives ahead of what is read, on a new connection. It grants several times more by
+    /// itself, and what was granted cannot be taken back when an upload turns out to be limited.
+    static let firstBuffer: Int32? = 64 * 1024
+    #else
+    /// Small at first, then grows with what is read: just what is needed.
+    static let firstBuffer: Int32? = nil
+    #endif
+    private static let largestBuffer: Int32 = 4 * 1024 * 1024
+
+    /// Sets how far ahead of what is read the system receives an upload: when it is limited, two seconds of it.
+    ///
+    /// Otherwise the client believes that it has sent much more than what was read, and shows a progress and a
+    /// speed that are not true; at a few KB per second, it then sees nothing move for minutes, and gives up.
+    private func adaptBuffer(of client: Client, to flow: SpeedLimiter.Flow, current: inout Int32?) {
+        let share = uploadSpeed.share(of: flow)
+        // Without a limit, the system knows best, unless its choice was changed before.
+        guard share != nil || current != nil else { return }
+        let wanted = share.map { max(32_768, Int32(min(Double(Self.largestBuffer), $0 * 2))) } ?? Self.largestBuffer
+        if let current, wanted == current || (wanted > current / 2 && wanted < current * 2) { return }
+        #if !canImport(Darwin)
+        // Asked for more than this, the system would give less than by itself.
+        if current == nil, wanted > 131_072 { return }
+        #endif
+        current = wanted
+        client.socket.setReceiveBuffer(bytes: wanted)
+    }
+
     private func runUpload(transfer: Transfer, client: Client, message: P7Message, flow: SpeedLimiter.Flow) -> Bool {
+        var buffer = Self.firstBuffer
+        // Before the client is told to send.
+        adaptBuffer(of: client, to: flow, current: &buffer)
+
         let reply = P7Message(withName: "wired.transfer.upload_ready", spec: message.spec)
         reply.addParameter(field: "wired.file.path", value: transfer.path)
         reply.addParameter(field: "wired.transfer.data_offset", value: transfer.dataOffset)
@@ -550,7 +577,7 @@ public class TransfersController {
         // Fails when the client already left; what it sent before leaving is still to be read.
         try? client.socket.set(interactive: false)
 
-        let result = self.upload(transfer: transfer, flow: flow)
+        let result = self.upload(transfer: transfer, flow: flow, buffer: buffer)
 
         // Fails when the client already left, which is usual once everything is sent.
         try? client.socket.set(interactive: true)
@@ -704,7 +731,8 @@ public class TransfersController {
         return result
     }
 
-    private func upload(transfer: Transfer, flow: SpeedLimiter.Flow) -> Bool {
+    private func upload(transfer: Transfer, flow: SpeedLimiter.Flow, buffer: Int32?) -> Bool {
+        var buffer = buffer
         var data = true
         var result = true
         let limiter = uploadSpeed
@@ -730,6 +758,7 @@ public class TransfersController {
                 // A limited upload is read little by little. The client cannot send faster than this
                 // once the buffers between both are full.
                 let isLimited = limiter.blockSize(for: flow) != nil
+                adaptBuffer(of: transfer.client, to: flow, current: &buffer)
                 var paid = 0
                 let allowance: (Int) throws -> Int = { [self] left in
                     // Lifted meanwhile: the rest of the block may come at once.
