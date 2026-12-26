@@ -5,6 +5,9 @@
 
 #if !os(Windows)
 import Foundation //Darwin or Glibc
+#if canImport(Android)
+import Android
+#endif
 
 public typealias FileDescriptor = Int32
 public typealias Port = in_port_t
@@ -27,6 +30,8 @@ internal enum OS {
     static func close(_ fd: FileDescriptor) {
         #if os(Linux)
         _ = Glibc.close(fd)
+        #elseif os(Android)
+        _ = Android.close(fd)
         #else
         _ = Darwin.close(fd)
         #endif
@@ -35,6 +40,8 @@ internal enum OS {
     static func shutdown(_ fd: FileDescriptor) {
         #if os(Linux)
         _ = Glibc.shutdown(fd, Int32(SHUT_RDWR))
+        #elseif os(Android)
+        _ = Android.shutdown(fd, Int32(SHUT_RDWR))
         #else
         _ = Darwin.shutdown(fd, SHUT_RDWR)
         #endif
@@ -48,6 +55,9 @@ internal enum OS {
         #if os(Linux)
         // Linux has no per-socket option against SIGPIPE: it is asked for on each write.
         let written = Glibc.send(fd, buffer, size, Int32(MSG_NOSIGNAL))
+        #elseif os(Android)
+        // Linux has no per-socket option against SIGPIPE: it is asked for on each write.
+        let written = Android.send(fd, buffer, size, Int32(MSG_NOSIGNAL))
         #else
         let written = Darwin.write(fd, buffer, size)
         #endif
@@ -83,7 +93,7 @@ internal enum OS {
             _ = setsockopt(fd, level, option, &value, socklen_t(MemoryLayout<Int32>.size))
         }
         set(SOL_SOCKET, SO_KEEPALIVE, 1)
-        #if os(Linux)
+        #if os(Linux) || os(Android)
         set(Int32(IPPROTO_TCP), TCP_KEEPIDLE, idle)
         #else
         set(Int32(IPPROTO_TCP), TCP_KEEPALIVE, idle)
@@ -94,7 +104,7 @@ internal enum OS {
 
     /// Writing to a connection the peer just closed must fail, not terminate the process.
     static func ignorePipeSignal(_ fd: FileDescriptor) {
-        #if !os(Linux)
+        #if !os(Linux) && !os(Android)
         var value: Int32 = 1
         _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &value, socklen_t(MemoryLayout<Int32>.size))
         #endif
@@ -108,6 +118,8 @@ internal enum OS {
         var addr = address
         #if os(Linux)
         try ing { Glibc.bind(fd, &addr, socklen_t(MemoryLayout<SocketAddress>.size)) }
+        #elseif os(Android)
+        try ing { Android.bind(fd, &addr, socklen_t(MemoryLayout<SocketAddress>.size)) }
         #else
         try ing { Darwin.bind(fd, &addr, socklen_t(MemoryLayout<SocketAddress>.size)) }
         #endif
@@ -117,6 +129,8 @@ internal enum OS {
         var addr = address
         #if os(Linux)
         try ing { Glibc.connect(fd, &addr, socklen_t(MemoryLayout<SocketAddress>.size)) }
+        #elseif os(Android)
+        try ing { Android.connect(fd, &addr, socklen_t(MemoryLayout<SocketAddress>.size)) }
         #else
         try ing { Darwin.connect(fd, &addr, socklen_t(MemoryLayout<SocketAddress>.size)) }
         #endif
@@ -146,6 +160,8 @@ internal enum OS {
     static func listen(_ fd: FileDescriptor, _ backlog: Int32) throws {
         #if os(Linux)
         try ing { Glibc.listen(fd, backlog) }
+        #elseif os(Android)
+        try ing { Android.listen(fd, backlog) }
         #else
         try ing { Darwin.listen(fd, backlog) }
         #endif
@@ -155,6 +171,8 @@ internal enum OS {
         var addrlen: socklen_t = 0, addr = sockaddr()
         #if os(Linux)
         return try ing { Glibc.accept(fd, &addr, &addrlen) }
+        #elseif os(Android)
+        return try ing { Android.accept(fd, &addr, &addrlen) }
         #else
         return try ing { Darwin.accept(fd, &addr, &addrlen) }
         #endif
@@ -239,7 +257,7 @@ internal enum OS {
 extension SocketAddress {
     public init(port: Port, address: String? = nil) {
         var addr = sockaddr_in() //no need to memset 0. Swift does it
-        #if !os(Linux)
+        #if !os(Linux) && !os(Android)
             addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.stride)
         #endif
         addr.sin_family = sa_family_t(AF_INET)
@@ -258,7 +276,7 @@ extension SocketAddress {
 
 extension TimeValue {
     public init(seconds: Int, milliseconds: Int = 0, microseconds: Int = 0) {
-        #if !os(Linux)
+        #if !os(Linux) && !os(Android)
             let microseconds = Int32(microseconds)
             let milliseconds = Int32(milliseconds)
         #endif

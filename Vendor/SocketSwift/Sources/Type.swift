@@ -7,6 +7,9 @@
 //
 
 import Foundation //Darwin or Glibc
+#if canImport(Android)
+import Android
+#endif
 
 #if os(Linux)
 private let SOCK_STREAM = Int32(Glibc.SOCK_STREAM.rawValue)

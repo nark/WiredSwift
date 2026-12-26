@@ -7,6 +7,9 @@
 //
 
 import Foundation
+#if canImport(Android)
+import Android
+#endif
 
 @discardableResult
 public func ing<T: SignedInteger>(_ block: (() -> T)) throws -> T {

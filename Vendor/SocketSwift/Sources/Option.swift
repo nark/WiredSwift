@@ -7,6 +7,9 @@
 //
 
 import Foundation //Darwin or Glibc
+#if canImport(Android)
+import Android
+#endif
 #if os(Windows)
 import CWiredWindows
 #endif
@@ -51,7 +54,7 @@ extension Socket.BaseOption {
     public static let receiveTimeout = Option<TimeValue>(rawValue: SO_RCVTIMEO)
     #endif
 
-    #if !os(Linux) && !os(Windows)
+    #if !os(Linux) && !os(Windows) && !os(Android)
     public static let noSignalPipe = Option<Bool>(rawValue: SO_NOSIGPIPE)
     #endif
     
