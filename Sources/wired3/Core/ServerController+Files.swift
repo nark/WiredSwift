@@ -62,6 +62,7 @@ extension ServerController {
                     self.recordEvent(.transferStartedFileDownload, client: client, parameters: [normalizedPath])
                 }
             }
+            self.noteTransfer(transfer, client: client, isDownload: true, completed: isComplete)
             if isComplete {
                 self.recordEvent(
                     .transferCompletedFileDownload,
@@ -177,6 +178,7 @@ extension ServerController {
                     self.recordEvent(.transferStartedFileUpload, client: client, parameters: [normalizedPath])
                 }
             }
+            self.noteTransfer(transfer, client: client, isDownload: false, completed: isComplete)
             if !isComplete {
                 if transfer.hasStarted {
                     self.recordEvent(
@@ -207,6 +209,13 @@ extension ServerController {
         }
         // A refused upload has already been answered with its reason: a second error here
         // would be read by the client as the answer to its next request.
+    }
+
+    /// The totals of the account, as the list of accounts gives them.
+    private func noteTransfer(_ transfer: Transfer, client: Client, isDownload: Bool, completed: Bool) {
+        guard let username = client.user?.username else { return }
+        App.usersController.noteTransfer(username: username, isDownload: isDownload,
+                                         bytes: transfer.actualTransferred ?? 0, completed: completed)
     }
 
     func receiveUploadDirectory(_ client: Client, _ message: P7Message) {

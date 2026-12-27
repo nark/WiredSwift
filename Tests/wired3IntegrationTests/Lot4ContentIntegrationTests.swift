@@ -2,6 +2,7 @@ import Foundation
 import XCTest
 import WiredSwift
 @testable import wired3Lib
+@testable import wired3Lib
 
 final class Lot4ContentIntegrationTests: SerializedIntegrationTestCase {
     func testDirectMessageAttachmentDeliveryAndFetch() throws {
@@ -711,6 +712,13 @@ final class Lot4ContentIntegrationTests: SerializedIntegrationTestCase {
         let receivedPath = try XCTUnwrap(waitForExistingPath([finalPath, partialPath], timeout: 3))
         let received = try Data(contentsOf: URL(fileURLWithPath: receivedPath))
         XCTAssertEqual(received, payload)
+
+        // The account keeps its last login and the totals of what it sent, as the list of accounts gives them.
+        XCTAssertTrue(accountTotalsSettle { ($0.uploads ?? 0) == 1 })
+        let account = try XCTUnwrap(App.usersController.user(withUsername: "it_admin"))
+        XCTAssertEqual(account.uploads, 1)
+        XCTAssertEqual(account.uploadTransferred, Int64(payload.count))
+        XCTAssertNotNil(account.loginTime)
     }
 
     func testTransferUploadRejectsInvalidFollowUpMessage() throws {
@@ -785,6 +793,19 @@ final class Lot4ContentIntegrationTests: SerializedIntegrationTestCase {
         }
 
         XCTAssertEqual(received.prefix(Int(expectedSize)), payload)
+
+        XCTAssertTrue(accountTotalsSettle { ($0.downloads ?? 0) == 1 })
+        let account = try XCTUnwrap(App.usersController.user(withUsername: "it_admin"))
+        XCTAssertEqual(account.downloadTransferred, Int64(payload.count))
+    }
+
+    private func accountTotalsSettle(_ condition: (User) -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            if let account = App.usersController.user(withUsername: "it_admin"), condition(account) { return true }
+            Thread.sleep(forTimeInterval: 0.05)
+        } while Date() < deadline
+        return false
     }
 
     func testUserSetNickStatusIconIdleBroadcastsChatUserStatus() throws {

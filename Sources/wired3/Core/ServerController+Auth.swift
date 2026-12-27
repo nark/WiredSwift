@@ -151,6 +151,9 @@ extension ServerController {
 
         client.user     = user
         client.socket.incomingMessageLimit = ServerController.messageLimitAfterLogin
+        if let username = user.username {
+            App.usersController.noteLogin(username: username)
+        }
 
         let response = P7Message(withName: "wired.login", spec: self.spec)
         response.addParameter(field: "wired.user.id", value: client.userID)

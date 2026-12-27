@@ -229,6 +229,37 @@ public class UsersController: TableController, SocketPasswordDelegate {
         } catch { return false }
     }
 
+    /// Writes down when an account last logged in, as the list of accounts gives it.
+    /// Only that column is written: an administrator may be editing the account meanwhile.
+    public func noteLogin(username: String, at date: Date = Date()) {
+        do {
+            try databaseController.dbQueue.write { db in
+                try db.execute(sql: "UPDATE users SET login_time = ? WHERE username = ?",
+                               arguments: [date, username])
+            }
+        } catch {
+            WiredSwift.Logger.error("Cannot record the login of '\(username)': \(error)")
+        }
+    }
+
+    /// Adds a transfer to the totals of an account: the bytes moved, whole or until stopped, and
+    /// one file to the count when it was complete.
+    public func noteTransfer(username: String, isDownload: Bool, bytes: UInt64, completed: Bool) {
+        let count = completed ? 1 : 0
+        let moved = Int64(clamping: bytes)
+        guard count > 0 || moved > 0 else { return }
+        let sql = isDownload
+            ? "UPDATE users SET downloads = COALESCE(downloads, 0) + ?, download_transferred = COALESCE(download_transferred, 0) + ? WHERE username = ?"
+            : "UPDATE users SET uploads = COALESCE(uploads, 0) + ?, upload_transferred = COALESCE(upload_transferred, 0) + ? WHERE username = ?"
+        do {
+            try databaseController.dbQueue.write { db in
+                try db.execute(sql: sql, arguments: [count, moved, username])
+            }
+        } catch {
+            WiredSwift.Logger.error("Cannot add a transfer to the totals of '\(username)': \(error)")
+        }
+    }
+
     /// Persists a `Group` record (insert or update).
     ///
     /// - Parameter group: The group to save.
