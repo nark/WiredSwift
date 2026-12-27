@@ -1231,7 +1231,8 @@ extension ServerController {
                 broadcast.addParameter(field: "wired.user.nick", value: appendedPost.nick)
                 broadcast.addParameter(field: "wired.user.icon", value: appendedPost.icon ?? Data())
                 broadcast.addParameter(field: "wired.board.post_date", value: appendedPost.postDate)
-                broadcast.addParameter(field: "wired.board.own_post", value: BoardOwnership.isShownAsOwn(login: appendedPost.login, nick: appendedPost.nick, to: username, called: connectedClient.nick))
+                broadcast.addParameter(field: "wired.board.own_post",
+                                       value: BoardOwnership.isShownAsOwn(login: appendedPost.login, nick: appendedPost.nick, to: username, called: connectedClient.nick))
                 addAttachmentDescriptors(App.attachmentsController.descriptorsForBoardPost(appendedPost.uuid), to: broadcast)
                 if let editDate = appendedPost.editDate {
                     broadcast.addParameter(field: "wired.board.edit_date", value: editDate)
