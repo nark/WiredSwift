@@ -64,8 +64,10 @@ final class TransferLimitsIntegrationTests: SerializedIntegrationTestCase {
         try makeFile("a.bin", bytes: 50_000_000)
         try setSettings(["wired.info.downloads": UInt32(1)])
         let first = try connect("alice"), second = try connect("bruno"), third = try connect("alice")
-        for client in [first, second, third] { try ask(client, download: "/a.bin") }
+        // One after the other: asked together, any of them can come first.
+        try ask(first, download: "/a.bin")
         _ = try readMessage(from: first, expectedName: "wired.transfer.download", maxReads: 5)
+        for client in [second, third] { try ask(client, download: "/a.bin") }
         try waitUntil("three known") { App.transfersController.transfers.count == 3 }
         second.disconnect()
         try waitUntil("forgotten") { App.transfersController.transfers.count == 2 }
