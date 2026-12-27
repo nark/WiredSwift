@@ -44,6 +44,33 @@ extension ServerController {
                                    message: message)
     }
 
+    /// FINDING_A_001: counts a failed login from an address, bans it for a while after too many,
+    /// and records the failure among the events. A wrong password is refused either by
+    /// wired.send_login or, earlier, during the key exchange: both come here.
+    func noteFailedLogin(ip clientIP: String, login: String, nick: String?) {
+        loginAttemptsLock.lock()
+        var record = loginAttempts[clientIP] ?? LoginAttemptRecord(failureCount: 0, bannedUntil: nil)
+        record.failureCount += 1
+        record.lastFailure = Date()
+        if record.failureCount >= maxLoginAttempts {
+            record.bannedUntil = Date().addingTimeInterval(loginBanDuration)
+            Logger.warning("IP '\(clientIP)' banned for \(Int(loginBanDuration))s after \(record.failureCount) failed login attempts")
+        }
+        loginAttempts[clientIP] = record
+        forgetOldLoginFailures()
+        loginAttemptsLock.unlock()
+
+        self.recordEvent(.userLoginFailed, nick: nick, login: login, ip: clientIP)
+    }
+
+    /// Whether an address is held back after too many failed logins.
+    func isRateLimited(ip clientIP: String, now: Date = Date()) -> Bool {
+        loginAttemptsLock.lock()
+        defer { loginAttemptsLock.unlock() }
+        guard let bannedUntil = loginAttempts[clientIP]?.bannedUntil else { return false }
+        return now < bannedUntil
+    }
+
     func receiveSendLogin(_ client: Client, _ message: P7Message) -> Bool {
         let clientIP = client.socket.getClientIP() ?? "unknown"
 
@@ -112,20 +139,7 @@ extension ServerController {
 
             Logger.warning("Login from \(clientIP) failed for '\(login)': Wrong password")
 
-            // FINDING_A_001: Track failed attempt and apply ban if threshold reached
-            loginAttemptsLock.lock()
-            var record = loginAttempts[clientIP] ?? LoginAttemptRecord(failureCount: 0, bannedUntil: nil)
-            record.failureCount += 1
-            record.lastFailure = Date()
-            if record.failureCount >= maxLoginAttempts {
-                record.bannedUntil = Date().addingTimeInterval(loginBanDuration)
-                Logger.warning("IP '\(clientIP)' banned for \(Int(loginBanDuration))s after \(record.failureCount) failed login attempts")
-            }
-            loginAttempts[clientIP] = record
-            forgetOldLoginFailures()
-            loginAttemptsLock.unlock()
-
-            self.recordEvent(.userLoginFailed, nick: client.nick, login: login, ip: clientIP)
+            self.noteFailedLogin(ip: clientIP, login: login, nick: client.nick)
 
             return false
         }

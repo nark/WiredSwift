@@ -437,6 +437,9 @@ public class P7Socket: NSObject {
     /// account uses a legacy SHA1 password hash (migrated from Wired 2.5).  Consumers should
     /// treat this as a signal to force the user to change their password after login.
     public var isLegacyAuth: Bool = false
+    /// Set when the key exchange failed because the password did not match: the server counts it
+    /// as a failed login, as it does for one refused by wired.send_login.
+    public private(set) var rejectedPassword: Bool = false
 
     /// Server-side: provides the persistent identity key for TOFU signing.
     /// Set before calling `accept()` on the server side.
@@ -2262,6 +2265,7 @@ public class P7Socket: NSObject {
         if !ecdsa.verify(data: serverPassword1Data, withSignature: clientPasswordSignature) {
             let message = "Password mismatch for '\(self.username)' during key exchange, ECDSA validation failed"
             Logger.error(message)
+            self.rejectedPassword = true
             throw P7SocketError.keyExchangeFailed(message)
         }
 

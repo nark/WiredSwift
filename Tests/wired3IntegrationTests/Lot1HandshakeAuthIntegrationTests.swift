@@ -1,5 +1,6 @@
 import XCTest
 import WiredSwift
+@testable import wired3Lib
 
 final class Lot1HandshakeAuthIntegrationTests: SerializedIntegrationTestCase {
     func testHandshakeClientInfoAndGuestLoginSucceed() throws {
@@ -62,6 +63,32 @@ final class Lot1HandshakeAuthIntegrationTests: SerializedIntegrationTestCase {
         XCTAssertEqual(response.name, "wired.error")
     }
 
+    /// A wrong password is refused during the key exchange, before wired.send_login: it must count
+    /// toward the ban of the address and be recorded, or passwords could be tried without end.
+    func testWrongPasswordsInTheKeyExchangeBanTheAddressAndAreRecorded() throws {
+        let runtime = try IntegrationServerRuntime()
+        try runtime.start()
+        defer { try? runtime.stop() }
+        runtime.ensurePrivilegedUser(username: "alice", password: "secret")
+
+        let attempts = App.serverController.maxLoginAttempts
+        for attempt in 0..<attempts {
+            XCTAssertThrowsError(try runtime.connectClient(username: "alice", password: "wrong\(attempt)"))
+        }
+        XCTAssertTrue(waitUntilTrue { App.serverController.isRateLimited(ip: "127.0.0.1") })
+
+        // Held back, the address learns nothing, not even that the right password is right.
+        XCTAssertThrowsError(try runtime.connectClient(username: "alice", password: "secret"))
+
+        func failures() -> [EventEntry] {
+            ((try? App.eventsController.listEvents(from: nil, numberOfDays: 0, lastEventCount: 50)) ?? [])
+                .filter { $0.eventCode == WiredServerEvent.userLoginFailed.rawValue }
+        }
+        XCTAssertTrue(waitUntilTrue { failures().count == attempts })
+        XCTAssertEqual(failures().count, attempts)
+        XCTAssertTrue(failures().allSatisfy { $0.login == "alice" && $0.ip == "127.0.0.1" })
+    }
+
     func testOutOfSequenceMessageBeforeClientInfoReturnsError() throws {
         let runtime = try IntegrationServerRuntime()
         try runtime.start()
@@ -92,5 +119,14 @@ final class Lot1HandshakeAuthIntegrationTests: SerializedIntegrationTestCase {
         let retry = try sendLoginAndExpectError(socket: socket, username: "guest", password: "")
         XCTAssertEqual(retry.name, "wired.error")
         XCTAssertEqual(retry.string(forField: "wired.error.string"), "wired.error.message_out_of_sequence")
+    }
+
+    private func waitUntilTrue(timeout: TimeInterval = 5, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return condition()
     }
 }

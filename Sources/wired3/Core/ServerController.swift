@@ -1090,6 +1090,15 @@ public class ServerController: ServerDelegate {
                 let client = Client(userID: userID, socket: p7Socket)
                 client.servingThread = Foundation.Thread.current
 
+                // An address held back after too many failed logins may not try passwords in the
+                // key exchange either: a successful exchange would tell it the password was right.
+                let address = p7Socket.getClientIP()
+                if let address, self.isRateLimited(ip: address) {
+                    Logger.warning("Connection refused for IP '\(address)': too many failed logins")
+                    p7Socket.disconnect()
+                    return
+                }
+
                 do {
                     try p7Socket.accept(
                         compression: self.serverCompression,
@@ -1114,6 +1123,11 @@ public class ServerController: ServerDelegate {
                     self.clientLoop(client)
 
                 } catch {
+                    if p7Socket.rejectedPassword {
+                        self.noteFailedLogin(ip: address ?? "unknown",
+                                             login: Self.clipped(p7Socket.username, to: Self.clientInfoLengthLimit),
+                                             nick: nil)
+                    }
                     p7Socket.disconnect()
                 }
             }
