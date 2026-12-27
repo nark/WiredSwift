@@ -998,6 +998,74 @@ final class Lot4ContentIntegrationTests: SerializedIntegrationTestCase {
         return P7Message(withName: "wired.error", spec: socket.spec)
     }
 
+    /// Everyone without an account is `guest`: what one writes is not the other's.
+    func testWhatAGuestWritesBelongsToThatGuestAlone() throws {
+        let runtime = try IntegrationServerRuntime()
+        try runtime.start()
+        let all: Set<String> = ["wired.account.board.edit_all_threads_and_posts", "wired.account.board.delete_all_threads_and_posts"]
+        runtime.ensurePrivilegedUser(username: "guest", password: "", without: all)
+        runtime.ensurePrivilegedUser(username: "alice", password: "secret", without: all)
+        defer { try? runtime.stop() }
+
+        func connect(_ username: String, _ password: String, nick: String) throws -> P7Socket {
+            let (socket, _) = try connectAndAuthenticate(runtime: runtime, username: username, password: password)
+            try ask(socket, "wired.user.set_nick", ["wired.user.nick": nick])
+            return socket
+        }
+        func ask(_ socket: P7Socket, _ name: String, _ fields: [String: Any] = [:], expecting answer: String = "wired.okay") throws {
+            let message = P7Message(withName: name, spec: socket.spec)
+            for (field, value) in fields { message.addParameter(field: field, value: value) }
+            XCTAssertTrue(socket.write(message))
+            _ = try readMessage(from: socket, expectedName: answer, maxReads: 40)
+        }
+        func thread(_ socket: P7Socket, announced name: String) throws -> P7Message { try readMessage(from: socket, expectedName: name, maxReads: 40) }
+
+        let marc = try connect("guest", "", nick: "Marc"), lea = try connect("guest", "", nick: "Lea")
+        let alice = try connect("alice", "secret", nick: "Alice"), aliceElsewhere = try connect("alice", "secret", nick: "Alice (phone)")
+        defer { for socket in [marc, lea, alice, aliceElsewhere] { socket.disconnect() } }
+        try ask(alice, "wired.board.add_board", [
+            "wired.board.board": "News", "wired.board.owner": "alice", "wired.board.owner.read": true, "wired.board.owner.write": true,
+            "wired.board.group": "", "wired.board.group.read": true, "wired.board.group.write": true,
+            "wired.board.everyone.read": true, "wired.board.everyone.write": true
+        ])
+        for socket in [marc, lea, alice, aliceElsewhere] { try ask(socket, "wired.board.subscribe_boards") }
+
+        // A thread of a guest: theirs for them alone.
+        let post = P7Message(withName: "wired.board.add_thread", spec: marc.spec)
+        for (field, value) in ["wired.board.board": "News", "wired.board.subject": "Seeds", "wired.board.text": "Hello @Lea"] { post.addParameter(field: field, value: value) }
+        XCTAssertTrue(marc.write(post))
+        let forMarc = try thread(marc, announced: "wired.board.thread_added"), forLea = try thread(lea, announced: "wired.board.thread_added")
+        XCTAssertEqual(forMarc.bool(forField: "wired.board.own_thread"), true)
+        XCTAssertEqual(forLea.bool(forField: "wired.board.own_thread"), false)
+        let uuid = try XCTUnwrap(forLea.uuid(forField: "wired.board.thread"))
+
+        // A reply, announced then listed.
+        try ask(marc, "wired.board.add_post", ["wired.board.thread": uuid, "wired.board.text": "And you, @Lea?"])
+        XCTAssertEqual(try thread(lea, announced: "wired.board.thread_changed").bool(forField: "wired.board.own_post"), false)
+        for (socket, isOwn) in [(marc, true), (lea, false)] {
+            try ask(socket, "wired.board.get_thread", ["wired.board.thread": uuid], expecting: "wired.board.thread")
+            XCTAssertEqual(try thread(socket, announced: "wired.board.post_list").bool(forField: "wired.board.own_post"), isOwn)
+            try ask(socket, "wired.board.get_threads", ["wired.board.board": "News"], expecting: "wired.board.thread_list.done")
+        }
+
+        // The right over one's own gives a guest nothing: a nickname can be taken by anyone.
+        let edit: [String: Any] = ["wired.board.thread": uuid, "wired.board.subject": "Changed", "wired.board.text": "Changed"]
+        for socket in [lea, marc] {
+            try ask(socket, "wired.board.edit_thread", edit, expecting: "wired.error")
+            try ask(socket, "wired.board.delete_thread", ["wired.board.thread": uuid], expecting: "wired.error")
+        }
+
+        // An account is one person, whatever the nickname.
+        let own = P7Message(withName: "wired.board.add_thread", spec: alice.spec)
+        for (field, value) in ["wired.board.board": "News", "wired.board.subject": "Tools", "wired.board.text": "Text"] { own.addParameter(field: field, value: value) }
+        XCTAssertTrue(alice.write(own))
+        var elsewhere = try thread(aliceElsewhere, announced: "wired.board.thread_added")
+        if elsewhere.string(forField: "wired.board.subject") != "Tools" { elsewhere = try thread(aliceElsewhere, announced: "wired.board.thread_added") }
+        XCTAssertEqual(elsewhere.bool(forField: "wired.board.own_thread"), true)
+        let mine = try XCTUnwrap(elsewhere.uuid(forField: "wired.board.thread"))
+        try ask(aliceElsewhere, "wired.board.delete_thread", ["wired.board.thread": mine])
+    }
+
     private func connectAndAuthenticate(
         runtime: IntegrationServerRuntime,
         username: String,

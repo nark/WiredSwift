@@ -1249,7 +1249,9 @@ extension ServerController {
             guard let field = spec?.fieldsByName[privilege] else { continue }
             switch field.type {
             case .bool:
-                reply.addParameter(field: privilege, value: privilegesByName[privilege] == true || inherited.contains(privilege))
+                let isGiven = privilegesByName[privilege] == true || inherited.contains(privilege)
+                let isRefused = BoardOwnership.privileges.contains(privilege) && !BoardOwnership.hasRights(account.username ?? "")
+                reply.addParameter(field: privilege, value: isGiven && !isRefused)
             case .enum32, .uint32:
                 if privilege == "wired.account.color" {
                     reply.addParameter(field: privilege, value: UInt32(account.color ?? "") ?? 0)

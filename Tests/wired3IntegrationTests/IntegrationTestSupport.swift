@@ -278,15 +278,16 @@ final class IntegrationServerRuntime {
         try? FileManager.default.removeItem(at: rootURL)
     }
 
-    func ensurePrivilegedUser(username: String, password plainPassword: String) {
+    func ensurePrivilegedUser(username: String, password plainPassword: String, without refused: Set<String> = []) {
         if let existing = app.usersController.user(withUsername: username) {
             _ = app.usersController.delete(user: existing)
         }
 
         let user = User(username: username, password: plainPassword.sha256())
         user.passwordSalt = UUID().uuidString.replacingOccurrences(of: "-", with: "")
-        user.group = "admin"
-        user.groups = "admin"
+        // The rights of a group add to those of the account.
+        user.group = refused.isEmpty ? "admin" : ""
+        user.groups = user.group
         user.color = "1"
         XCTAssertTrue(app.usersController.save(user: user))
 
@@ -297,7 +298,7 @@ final class IntegrationServerRuntime {
 
         // The other fields are limits, where 1 would mean one transfer, or one byte per second.
         for privilege in app.spec.accountPrivileges ?? [] where app.spec.fieldsByName[privilege]?.type == .bool {
-            XCTAssertTrue(app.usersController.setUserPrivilege(privilege, value: true, for: refreshed))
+            XCTAssertTrue(app.usersController.setUserPrivilege(privilege, value: !refused.contains(privilege), for: refreshed))
         }
     }
 

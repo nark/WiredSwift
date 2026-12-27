@@ -91,7 +91,7 @@ extension ServerController {
             reply.addParameter(field: "wired.board.board", value: thread.board)
             reply.addParameter(field: "wired.board.thread", value: thread.uuid)
             reply.addParameter(field: "wired.board.post_date", value: thread.postDate)
-            reply.addParameter(field: "wired.board.own_thread", value: thread.login == username)
+            reply.addParameter(field: "wired.board.own_thread", value: BoardOwnership.isShownAsOwn(login: thread.login, nick: thread.nick, to: username, called: client.nick))
             reply.addParameter(field: "wired.board.replies", value: UInt32(thread.replies))
             reply.addParameter(field: "wired.board.subject", value: thread.subject)
             reply.addParameter(field: "wired.user.nick", value: thread.nick)
@@ -162,7 +162,7 @@ extension ServerController {
             postReply.addParameter(field: "wired.board.thread", value: post.thread)
             postReply.addParameter(field: "wired.board.post", value: post.uuid)
             postReply.addParameter(field: "wired.board.post_date", value: post.postDate)
-            postReply.addParameter(field: "wired.board.own_post", value: post.login == username)
+            postReply.addParameter(field: "wired.board.own_post", value: BoardOwnership.isShownAsOwn(login: post.login, nick: post.nick, to: username, called: client.nick))
             postReply.addParameter(field: "wired.board.text", value: post.text)
             postReply.addParameter(field: "wired.user.nick", value: post.nick)
             postReply.addParameter(field: "wired.user.icon", value: post.icon ?? Data())
@@ -629,7 +629,7 @@ extension ServerController {
         let username = user.username ?? ""
         let canEditOwn = user.hasPrivilege(name: "wired.account.board.edit_own_threads_and_posts")
         let canEditAll = user.hasPrivilege(name: "wired.account.board.edit_all_threads_and_posts")
-        if !(canEditAll || (canEditOwn && existing.login == username)) {
+        if !(canEditAll || (canEditOwn && BoardOwnership.givesRights(login: existing.login, to: username))) {
             App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
             return
         }
@@ -739,7 +739,7 @@ extension ServerController {
         let username = user.username ?? ""
         let canDeleteOwn = user.hasPrivilege(name: "wired.account.board.delete_own_threads_and_posts")
         let canDeleteAll = user.hasPrivilege(name: "wired.account.board.delete_all_threads_and_posts")
-        if !(canDeleteAll || (canDeleteOwn && existing.login == username)) {
+        if !(canDeleteAll || (canDeleteOwn && BoardOwnership.givesRights(login: existing.login, to: username))) {
             App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
             return
         }
@@ -864,7 +864,7 @@ extension ServerController {
         let username = user.username ?? ""
         let canEditOwn = user.hasPrivilege(name: "wired.account.board.edit_own_threads_and_posts")
         let canEditAll = user.hasPrivilege(name: "wired.account.board.edit_all_threads_and_posts")
-        if !(canEditAll || (canEditOwn && existing.login == username)) {
+        if !(canEditAll || (canEditOwn && BoardOwnership.givesRights(login: existing.login, to: username))) {
             App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
             return
         }
@@ -932,7 +932,7 @@ extension ServerController {
         let username = user.username ?? ""
         let canDeleteOwn = user.hasPrivilege(name: "wired.account.board.delete_own_threads_and_posts")
         let canDeleteAll = user.hasPrivilege(name: "wired.account.board.delete_all_threads_and_posts")
-        if !(canDeleteAll || (canDeleteOwn && existing.login == username)) {
+        if !(canDeleteAll || (canDeleteOwn && BoardOwnership.givesRights(login: existing.login, to: username))) {
             App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
             return
         }
@@ -1193,7 +1193,7 @@ extension ServerController {
             broadcast.addParameter(field: "wired.board.board", value: thread.board)
             broadcast.addParameter(field: "wired.board.thread", value: thread.uuid)
             broadcast.addParameter(field: "wired.board.post_date", value: thread.postDate)
-            broadcast.addParameter(field: "wired.board.own_thread", value: thread.login == username)
+            broadcast.addParameter(field: "wired.board.own_thread", value: BoardOwnership.isShownAsOwn(login: thread.login, nick: thread.nick, to: username, called: connectedClient.nick))
             broadcast.addParameter(field: "wired.board.replies", value: UInt32(thread.replies))
             broadcast.addParameter(field: "wired.board.subject", value: thread.subject)
             broadcast.addParameter(field: "wired.board.text", value: thread.text)
@@ -1231,7 +1231,7 @@ extension ServerController {
                 broadcast.addParameter(field: "wired.user.nick", value: appendedPost.nick)
                 broadcast.addParameter(field: "wired.user.icon", value: appendedPost.icon ?? Data())
                 broadcast.addParameter(field: "wired.board.post_date", value: appendedPost.postDate)
-                broadcast.addParameter(field: "wired.board.own_post", value: appendedPost.login == username)
+                broadcast.addParameter(field: "wired.board.own_post", value: BoardOwnership.isShownAsOwn(login: appendedPost.login, nick: appendedPost.nick, to: username, called: connectedClient.nick))
                 addAttachmentDescriptors(App.attachmentsController.descriptorsForBoardPost(appendedPost.uuid), to: broadcast)
                 if let editDate = appendedPost.editDate {
                     broadcast.addParameter(field: "wired.board.edit_date", value: editDate)
