@@ -200,8 +200,8 @@ final class TransferLimitsIntegrationTests: SerializedIntegrationTestCase {
             hasSent.signal()
         }.start()
         hasSent.wait()
-        // Time for the buffers to fill: the next block is then stuck half way.
-        usleep(500_000)
+        // Until the buffers are full: the next block is then stuck half way.
+        while hasSent.wait(timeout: .now() + 2) == .success {}
         client.disconnect()
         try waitUntil("place given back", timeout: 20) { App.transfersController.transfers.isEmpty }
     }

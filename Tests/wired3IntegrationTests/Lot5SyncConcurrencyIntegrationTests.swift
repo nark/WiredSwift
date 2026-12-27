@@ -115,9 +115,13 @@ final class Lot5SyncConcurrencyIntegrationTests: SerializedIntegrationTestCase {
         let remotePath = "/shared-sync/notes.txt"
         let aliceData = Data("alice-wrote-this".utf8)
         let bobData = Data("bob-wrote-that".utf8)
+        // Both have begun before either ends: files this small could otherwise be sent one after the other,
+        // and the second would then replace the first, like any new version.
+        let fromAlice = try askUpload(socket: alice.socket, path: remotePath, size: aliceData.count)
+        let fromBob = try askUpload(socket: bob.socket, path: remotePath, size: bobData.count)
         let results = runConcurrentRace([
-            { try uploadFile(socket: alice.socket, path: remotePath, data: aliceData) },
-            { try uploadFile(socket: bob.socket, path: remotePath, data: bobData) }
+            { try sendUpload(socket: alice.socket, fromAlice, data: aliceData) },
+            { try sendUpload(socket: bob.socket, fromBob, data: bobData) }
         ])
 
         XCTAssertEqual(results.successes.count, 2, "Both creates should be preserved via canonical or conflict path")

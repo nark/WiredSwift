@@ -600,9 +600,14 @@ func createSyncDirectory(
 
 @discardableResult
 func uploadFile(socket: P7Socket, path: String, data: Data) throws -> String {
+    try sendUpload(socket: socket, askUpload(socket: socket, path: path, size: data.count), data: data)
+}
+
+/// Asks for an upload. Its place is then held, until `sendUpload`: the path is the one the server chose.
+func askUpload(socket: P7Socket, path: String, size: Int) throws -> (path: String, offset: UInt64) {
     let uploadFile = P7Message(withName: "wired.transfer.upload_file", spec: socket.spec)
     uploadFile.addParameter(field: "wired.file.path", value: path)
-    uploadFile.addParameter(field: "wired.transfer.data_size", value: UInt64(data.count))
+    uploadFile.addParameter(field: "wired.transfer.data_size", value: UInt64(size))
     uploadFile.addParameter(field: "wired.transfer.rsrc_size", value: UInt64(0))
     XCTAssertTrue(socket.write(uploadFile))
 
@@ -613,8 +618,12 @@ func uploadFile(socket: P7Socket, path: String, data: Data) throws -> String {
     }
     let resolvedPath = uploadReady.string(forField: "wired.file.path") ?? path
     let offset = uploadReady.uint64(forField: "wired.transfer.data_offset") ?? 0
-    XCTAssertLessThanOrEqual(offset, UInt64(data.count))
+    XCTAssertLessThanOrEqual(offset, UInt64(size))
+    return (resolvedPath, offset)
+}
 
+func sendUpload(socket: P7Socket, _ upload: (path: String, offset: UInt64), data: Data) throws -> String {
+    let offset = upload.offset
     let uploadGo = P7Message(withName: "wired.transfer.upload", spec: socket.spec)
     uploadGo.addParameter(field: "wired.transfer.data", value: UInt64(data.count) - offset)
     uploadGo.addParameter(field: "wired.transfer.rsrc", value: UInt64(0))
@@ -622,7 +631,7 @@ func uploadFile(socket: P7Socket, path: String, data: Data) throws -> String {
     let payload = data.subdata(in: Int(offset)..<data.count)
     try socket.writeOOB(data: payload, timeout: 5)
     usleep(100_000)
-    return resolvedPath
+    return upload.path
 }
 
 func waitForExistingPath(_ candidates: [String], timeout: TimeInterval) -> String? {
