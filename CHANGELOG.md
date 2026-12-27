@@ -2,10 +2,69 @@
 
 All notable changes to WiredSwift are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+## [3.0-beta.29+56] — 2026-12-27
+
+### Bug Fixes
+- What a guest writes belongs to that guest alone, and gives no right to edit or delete ([`aff4c37`](https://github.com/nark/WiredSwift/commit/aff4c372a692bcd438449a672f8b6a733b671117))
+
+- On Windows, an upload given up from another thread ends at once too ([`b52015f`](https://github.com/nark/WiredSwift/commit/b52015f1e6eafaa05e054bc2ef1d13d4f72b97fe))
+
+- The options of a socket need the module of the system ([`97a5978`](https://github.com/nark/WiredSwift/commit/97a597859b9063b106b6cb38b0189b0490df4fee))
+
+- The replies of a thread keep their order after a restart of the server ([`91d7e4c`](https://github.com/nark/WiredSwift/commit/91d7e4cb98def36ea0bfbf8b9e4b991b1084eaeb))
+
+- On Windows too, an upload keeps little data waiting and ends at once when given up ([`b730f8d`](https://github.com/nark/WiredSwift/commit/b730f8dd33d6516dc6f41923ea9d474c514c3301))
+
+- The server receives a limited upload two seconds ahead at most ([`25b58c1`](https://github.com/nark/WiredSwift/commit/25b58c11fb7c58c87af27e157812e107e49839a3))
+
+- An upload read slowly is not given up, and one given up ends at once ([`f86674a`](https://github.com/nark/WiredSwift/commit/f86674ad837ebfd89352d2f7e5116c575800b42a))
+
+- Saving the settings no longer limits transfers to ten when the file says nothing ([`9838759`](https://github.com/nark/WiredSwift/commit/9838759a8537788e3921b3ad0fa70b36a43ea12e))
+
+
+### Documentation
+- The limits of transfers in the notes of beta 29 ([`9445375`](https://github.com/nark/WiredSwift/commit/944537517a92e6e020125facc57b433d4e460cd9))
+
+- The standard BSD 2-Clause text, and the original notice kept in NOTICE ([`71c5b98`](https://github.com/nark/WiredSwift/commit/71c5b98be060267d81f8591a4f40c873a7e3912c))
+
+
+### Features
+- 32-bit devices, the tests run there, and how to build it ([`e18e562`](https://github.com/nark/WiredSwift/commit/e18e562f6a934dc0061b32305fa9baab51611ce0))
+
+- The library builds for Android, arm64 and x86_64 ([`2cc1e2a`](https://github.com/nark/WiredSwift/commit/2cc1e2aa871bc4e20797925bcb8c64d89e24d94b))
+
+- The limits of the server, of accounts and of groups are applied ([`9ab547f`](https://github.com/nark/WiredSwift/commit/9ab547f3969d15f1d23e0b226150feae24f297fc))
+
+- A block may be read little by little, and a slow upload is not taken for a loss ([`adf4673`](https://github.com/nark/WiredSwift/commit/adf4673bbbdb5a9a5ed95a883a7545ebe110af25))
+
+- One rule for mentions and the completion of nicknames, and the text of a new thread with its announcement ([`d3e4d32`](https://github.com/nark/WiredSwift/commit/d3e4d32f021a68754a9ae338a76c7b0d08a77600))
+
+- A search may be limited to a folder ([`92bc3f6`](https://github.com/nark/WiredSwift/commit/92bc3f69819012db980a82a785ae7b34edeab4d0))
+
+
+### Refactoring
+- The server and its clients share what a search in a folder means ([`218ba96`](https://github.com/nark/WiredSwift/commit/218ba9689c722456bd2d52362089d4a1fd20bcb6))
+
+
+### Testing
+- Two uploads really overlap, and a cancelled one is really in the middle of a block ([`9372568`](https://github.com/nark/WiredSwift/commit/93725688e5170f3bf182851a24b0b913c63a850e))
+
+- Who comes first is settled before the others ask ([`8e6871b`](https://github.com/nark/WiredSwift/commit/8e6871b3971f5b9133d4a9f961b3b6b28b08f074))
+
 ## [3.0-beta.28+55] — 2026-12-25
 
 ### Bug Fixes
+- The state of a connection is read and changed under a lock ([`02c44a9`](https://github.com/nark/WiredSwift/commit/02c44a904a1e054abae26a01825f7be50b5a89cc))
+
 - A connection may be closed by several threads at once ([`660543b`](https://github.com/nark/WiredSwift/commit/660543b5dd7bf1ea82dcfb04bb3b0b1a0c200360))
+
+- An empty list is a list ([`89981e4`](https://github.com/nark/WiredSwift/commit/89981e43f4460c098753b3bce9096e7a67743066))
+
+- The socket being opened is set under the lock that abort() takes ([`5b6c5f9`](https://github.com/nark/WiredSwift/commit/5b6c5f9b5b5c09b49ffe4acf796822caf2c49172))
+
+- Option sets seen as collections compile from another module ([`9bbf8fa`](https://github.com/nark/WiredSwift/commit/9bbf8fa674db1f44bcc5eee142b915d23ca406fb))
+
+- A configuration file with Windows line ends is read line by line ([`c441de9`](https://github.com/nark/WiredSwift/commit/c441de93f14532fa620c0e012d8b88f505d1c287))
 
 - An empty list is a list, and files follow their posts ([`d2a6a29`](https://github.com/nark/WiredSwift/commit/d2a6a29bfca1b7fc81417282e011faf366515ca7))
 
@@ -13,17 +72,53 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Documentation
 - The licence covers the present years ([`f173fb0`](https://github.com/nark/WiredSwift/commit/f173fb0ccddae13cccfd6181b64730816e94a9b2))
 
+- The tests also pass from an ordinary account ([`2dbeffa`](https://github.com/nark/WiredSwift/commit/2dbeffa213ce94a26c32d1da500814cdcfbc1f8e))
+
+- The first program that uses the library there ([`d92fab0`](https://github.com/nark/WiredSwift/commit/d92fab0f61355605fbec10b7069018d2bec89cb3))
+
 - Files can be added to a post that already has some ([`09eb262`](https://github.com/nark/WiredSwift/commit/09eb2620b58359023b25ba69e51e8e6c5c723230))
 
 
 ### Features
 - The licences open from the Help menu ([`aa49c05`](https://github.com/nark/WiredSwift/commit/aa49c057176cf2825a80f205477a935cf8fa2208))
 
+- A connection being established can be given up from any thread; an identity just accepted is taken as such ([`0b2ab9e`](https://github.com/nark/WiredSwift/commit/0b2ab9e4c2a21d1ccfbcd23959f927b870965d38))
+
+- A program that does not run the main queue gives a queue of its own ([`e652229`](https://github.com/nark/WiredSwift/commit/e65222989d26db064ac207ebadf28786acb3af6b))
+
+- The recorded identity of a server can be forgotten on request ([`d37e1e3`](https://github.com/nark/WiredSwift/commit/d37e1e35c6055e706c26d90d55df902772f26323))
+
+- Listen_address restricts the server to one address ([`fac6572`](https://github.com/nark/WiredSwift/commit/fac657205b1654d431d32ce39d4601d262a185fb))
+
+- Applications can write files for the user alone ([`a94c0c1`](https://github.com/nark/WiredSwift/commit/a94c0c158735fa9638652f282f603cffa9878915))
+
+- DEFLATE and LZ4 without the libraries of the system, for Windows ([`c773a99`](https://github.com/nark/WiredSwift/commit/c773a991e781b3c4b4b8b0c63ac89920ea84c128))
+
+- Private files and names from the network, with the rules of Windows ([`c56b031`](https://github.com/nark/WiredSwift/commit/c56b031eb7010d448cf82f7cf7ea482b7c791e5e))
+
+- Sockets, private files and random numbers behind a small C layer ([`64fb68a`](https://github.com/nark/WiredSwift/commit/64fb68a118d15247640dad4ebf97b2bbbd56acf4))
+
 - The files of a chat are kept for a day, within a space the administrator sets ([`afff050`](https://github.com/nark/WiredSwift/commit/afff050efdff80ee6611270c13ef6a34cd96af77))
 
 
+### Refactoring
+- Every system call of the sockets goes through one place, with a Windows version ([`17d6779`](https://github.com/nark/WiredSwift/commit/17d6779a3862a22efdf735a753eb45719e17443d))
+
+
 ### Testing
+- The simulation leaves out the one test that needs a real Windows ([`d170c63`](https://github.com/nark/WiredSwift/commit/d170c63833b224d0f8022608026b505e4b8e28ad))
+
+- An address to listen to that cannot be read stops the start ([`990f2f0`](https://github.com/nark/WiredSwift/commit/990f2f0c417f7aba021570d73cd6ab89d810ed2b))
+
 - A file added by editing a thread or a post is shown (#121) ([`c2c951d`](https://github.com/nark/WiredSwift/commit/c2c951dd472cffa2561731439e0dd0168476c5f8))
+
+- The check of private files runs from an ordinary account ([`234d438`](https://github.com/nark/WiredSwift/commit/234d438c25df9dee76ab696989886039bf2e9aab))
+
+- The test of the delivery queue waits without usleep, which Windows does not have ([`b9e5099`](https://github.com/nark/WiredSwift/commit/b9e50998f31cf13047c340bde050a2b84c089c8c))
+
+- Leaks are looked for with the count of handles of the system ([`cb228c3`](https://github.com/nark/WiredSwift/commit/cb228c3b7579eaccaf19fcdd2c8e0b1532f7f0f9))
+
+- Sockets are counted there too, and the bundled specification is found ([`852db8d`](https://github.com/nark/WiredSwift/commit/852db8d4b9883ebcc742cdb48bf8332eb1439433))
 
 - A file can be added beside the one a post has ([`3fe575d`](https://github.com/nark/WiredSwift/commit/3fe575d87a201aa492ec4e31fa0cb8d9aa86133c))
 
