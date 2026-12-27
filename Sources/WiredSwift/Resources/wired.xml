@@ -443,6 +443,27 @@
             </p7:documentation>
         </p7:field>
 
+        <p7:field name="wired.report.reason" type="enum" id="5030" version="3.6">
+            <p7:documentation>
+                Why something is reported to those who look after the server.
+            </p7:documentation>
+            <p7:enum name="wired.report.reason.other" value="0" version="3.6" />
+            <p7:enum name="wired.report.reason.spam" value="1" version="3.6" />
+            <p7:enum name="wired.report.reason.harassment" value="2" version="3.6" />
+            <p7:enum name="wired.report.reason.hate_or_violence" value="3" version="3.6" />
+            <p7:enum name="wired.report.reason.sexual_content" value="4" version="3.6" />
+            <p7:enum name="wired.report.reason.illegal_content" value="5" version="3.6" />
+        </p7:field>
+        <p7:field name="wired.report.comment" type="string" id="5031" version="3.6">
+            <p7:documentation>
+                What the person who reports adds, in their own words.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.report.quote" type="string" id="5032" version="3.6">
+            <p7:documentation>
+                The text reported, as the client received it. Ignored when the server holds the text itself.
+            </p7:documentation>
+        </p7:field>
         <p7:field name="wired.user.kem_public_key" type="data" id="5020" version="3.4">
             <p7:documentation>
                 ML-KEM-768 public key of a device (raw 1184-byte representation), beside its X25519 key.
@@ -2679,6 +2700,31 @@
             </p7:documentation>
             <p7:parameter field="wired.transaction" version="3.3" />
             <p7:parameter field="wired.message.offline.id" use="required" version="3.3" />
+        </p7:message>
+
+        <p7:message name="wired.report.send" id="5020" version="3.6">
+            <p7:documentation>
+                Report a person or what they wrote to those who may ban users. Any user may send one.
+                The server gives it to them as a message of [message:wired.message.offline_message],
+                in clear, or keeps it until they connect. The person reported never receives it.
+
+                [field:wired.user.nick] is the nickname as shown to the reporter, and
+                [field:wired.user.id] is given when that person is connected. For what is on the boards,
+                [field:wired.board.thread], with [field:wired.board.post] for a reply, name it, and the
+                server reads the text and the author itself.
+
+                The reply is [message:wired.okay], or an error: [enum:wired.error.user_not_found] when
+                nobody can receive it, [enum:wired.error.permission_denied] when too many were sent.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.report.reason" use="required" version="3.6" />
+            <p7:parameter field="wired.user.nick" use="required" version="3.6" />
+            <p7:parameter field="wired.user.id" version="3.6" />
+            <p7:parameter field="wired.chat.id" version="3.6" />
+            <p7:parameter field="wired.board.thread" version="3.6" />
+            <p7:parameter field="wired.board.post" version="3.6" />
+            <p7:parameter field="wired.report.quote" version="3.6" />
+            <p7:parameter field="wired.report.comment" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.board.get_boards" id="6000" version="2.0">

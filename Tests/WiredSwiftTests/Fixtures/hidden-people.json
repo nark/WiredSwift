@@ -1,0 +1,16 @@
+{
+  "comment": "Whether hiding `hidden` hides what `nick` writes. For the clients that are not written in Swift too.",
+  "cases": [
+    { "hidden": "Rude", "nick": "Rude", "hides": true },
+    { "hidden": "Rude", "nick": "rUDE", "hides": true, "why": "the case does not count" },
+    { "hidden": " Rude ", "nick": "Rude", "hides": true, "why": "spaces around do not count" },
+    { "hidden": "Rude", "nick": "Rude2", "hides": false },
+    { "hidden": "Rude", "nick": "Mr Rude", "hides": false, "why": "the whole nickname, not a part" },
+    { "hidden": "René", "nick": "Rene", "hides": false, "why": "accents count" },
+    { "hidden": "René", "nick": "René", "hides": true, "why": "the same accent, written apart" },
+    { "hidden": "ÉLAN", "nick": "élan", "hides": true },
+    { "hidden": "たろう", "nick": "たろう", "hides": true },
+    { "hidden": "   ", "nick": "   ", "hides": false, "why": "nothing to hide" },
+    { "hidden": "Rude", "nick": "", "hides": false }
+  ]
+}

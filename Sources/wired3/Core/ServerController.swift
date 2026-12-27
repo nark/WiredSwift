@@ -99,6 +99,8 @@ public class ServerController: ServerDelegate {
     var broadcastTimestamps: [UInt32: [Date]] = [:]
     let broadcastRateLock = NSLock()
 
+    let reportLimiter = ReportLimiter()
+
     // MARK: - Config helpers (used by init and reloadConfig)
 
     private func resolvedConfigPath(_ path: String) -> String {
@@ -831,6 +833,8 @@ public class ServerController: ServerDelegate {
             self.receiveMessageSendOfflineCopies(client: client, message: message)
         } else if message.name == "wired.message.offline_received" {
             self.receiveMessageOfflineReceived(client: client, message: message)
+        } else if message.name == "wired.report.send" {
+            self.receiveReportSend(client: client, message: message)
         } else if message.name == "wired.message.send_broadcast" {
             self.receiveMessageSendBroadcast(client: client, message: message)
         } else if message.name == "wired.attachment.create" {

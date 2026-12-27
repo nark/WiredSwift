@@ -48,7 +48,7 @@ or `security.require_post_quantum = yes` (refuses peers older than 1.5).
 | Wired 3.3 | Offline messages delivered to every device of an account | beta 25 |
 | Wired 3.4 | Post-quantum key published by a device for its offline messages | beta 25 |
 | Wired 3.5 | A file search may be limited to a directory (`wired.file.path` in `wired.file.search`); the text of a new thread comes with its announcement (`wired.board.text` in `wired.board.thread_added`) | beta 29 |
-| Wired 3.6 | Links between servers (`wired.federation.*`, 12000 and up): invitations, boards shared for reading, `wired.federation.origin` and `wired.federation.available` on a board that comes from another server, `wired.federation.author` on what its users wrote | not yet |
+| Wired 3.6 | Links between servers (`wired.federation.*`, 12000 and up): invitations, boards shared for reading, `wired.federation.origin` and `wired.federation.available` on a board that comes from another server, `wired.federation.author` on what its users wrote; `wired.federation.shared_with` on a board that other servers read; reporting a person or what they wrote to those who may ban users (`wired.report.send`) | not yet |
 | P7 1.3 | Persistent server identity | beta 8 |
 | P7 1.4 | Keys per direction | beta 25 |
 | P7 1.5 | Hybrid key exchange, post-quantum server identity | beta 25 |
