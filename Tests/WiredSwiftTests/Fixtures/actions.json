@@ -1,5 +1,5 @@
 {
- "comment": "The actions of the clients: their menu, their default shortcut on each system, their titles. Every client builds its menus, its list of shortcuts in Settings and its conflict check from this file. Keys: modifiers among ctrl, alt (Option on the Mac), shift, cmd, joined by + before the key. scope: global, or the section where the action works; two actions may share a shortcut only in two different sections. reserved: shortcuts of the system or of text editing, never given to an action by the user.",
+ "comment": "The actions of the clients: their menu, their default shortcut on each system, their titles. Every client builds its menus, its list of shortcuts in Settings and its conflict check from this file. Keys: modifiers among ctrl, alt (Option on the Mac), shift, cmd, joined by + before the key. scope: global, or the section where the action works; two actions may share a shortcut only in two different sections. reserved: shortcuts of the system or of text editing, never given to an action by the user. submenu: the action is a submenu listing items (favorites), not a single command, and has no shortcut.",
  "version": 1,
  "reserved": {
   "mac": [
@@ -200,6 +200,30 @@
    "windows": "ctrl+N"
   },
   {
+   "id": "connection.open_bookmark",
+   "menu": "connection",
+   "group": 0,
+   "title": {
+    "en": "Open Favorite",
+    "fr": "Ouvrir un favori",
+    "de": "Favorit öffnen"
+   },
+   "scope": "global",
+   "submenu": "favorites"
+  },
+  {
+   "id": "connection.open_bookmark_new_window",
+   "menu": "connection",
+   "group": 0,
+   "title": {
+    "en": "Open Favorite in New Window",
+    "fr": "Ouvrir un favori dans une nouvelle fenêtre",
+    "de": "Favorit in neuem Fenster öffnen"
+   },
+   "scope": "global",
+   "submenu": "favorites"
+  },
+  {
    "id": "connection.connect",
    "menu": "connection",
    "group": 1,
@@ -254,7 +278,7 @@
    "menu": "connection",
    "group": 2,
    "title": {
-    "en": "Add to Bookmarks",
+    "en": "Add to Favorites",
     "fr": "Ajouter aux favoris",
     "de": "Zu Favoriten hinzufügen"
    },
