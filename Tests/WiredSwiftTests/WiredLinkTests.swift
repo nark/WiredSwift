@@ -59,4 +59,15 @@ final class WiredLinkTests: XCTestCase {
         let link = try XCTUnwrap(WiredLink("wired3://example.org:4871/Files/a.zip"))
         XCTAssertEqual(link.onItsServer.string, "wired3:///Files/a.zip")
     }
+
+    func testAFileNameWithAPlusIsSharedWholeAndComesBackTheSame() throws {
+        let link = WiredLink(.file(path: "/Upload/wired3-3.0.beta18+33-1.x86_64.rpm"))
+        let line = WiredLink.line(title: "wired3-3.0.beta18+33-1.x86_64.rpm", link: link)
+        let message = "Test inaccessible\n" + line
+        let pieces = WiredLink.pieces(of: message)
+        XCTAssertEqual(WiredLink(link.string), link)
+        guard case let .shared(title, parsed)? = pieces.last else { return XCTFail("no card: \(pieces)") }
+        XCTAssertEqual(title, "wired3-3.0.beta18+33-1.x86_64.rpm")
+        XCTAssertEqual(parsed, link)
+    }
 }

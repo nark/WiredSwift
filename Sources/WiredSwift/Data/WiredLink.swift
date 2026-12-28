@@ -128,13 +128,14 @@ public struct WiredLink: Hashable, Sendable {
 
     private static func sharedLine(_ line: String) -> (title: String?, link: WiredLink)? {
         let line = line.trimmingCharacters(in: .whitespaces)
-        guard let start = line.range(of: "wired", options: [.caseInsensitive, .backwards]) else { return nil }
-        let address = String(line[start.lowerBound...])
+        // The link is the whole line, or what follows the last dash: a link has no spaces, so no
+        // dash, while a title or a file name may hold "wired" anywhere.
+        let separator = " \(dash) "
+        let split = line.range(of: separator, options: .backwards)
+        let address = split.map { String(line[$0.upperBound...]) } ?? line
         guard !address.contains(where: { $0.isWhitespace }), let link = WiredLink(address) else { return nil }
-        let before = line[..<start.lowerBound].trimmingCharacters(in: .whitespaces)
-        if before.isEmpty { return (nil, link) }
-        guard before.hasSuffix(dash) else { return nil }
-        let title = before.dropLast(dash.count).trimmingCharacters(in: .whitespaces)
+        guard let split else { return (nil, link) }
+        let title = line[..<split.lowerBound].trimmingCharacters(in: .whitespaces)
         return (title.isEmpty ? nil : title, link)
     }
 

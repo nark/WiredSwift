@@ -37,6 +37,8 @@
     {"title": "", "link": "wired3:///a.pdf", "line": "wired3:///a.pdf"}
   ],
   "pieces": [
+    {"message": "A file named after Wired\nwired3-3.0.beta18+33-1.x86_64.rpm — wired3:///Upload/wired3-3.0.beta18%2B33-1.x86_64.rpm",
+     "pieces": [{"text": "A file named after Wired"}, {"title": "wired3-3.0.beta18+33-1.x86_64.rpm", "link": "wired3:///Upload/wired3-3.0.beta18%2B33-1.x86_64.rpm"}]},
     {"message": "Hello, no link here", "pieces": [{"text": "Hello, no link here"}]},
     {"message": "@Léa what do you think?\nMac SE : avant et après — wired3:///?board=Restoration&thread=1F2E3D4C-0000-4000-8000-000000000001",
      "pieces": [{"text": "@Léa what do you think?"},
