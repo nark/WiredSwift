@@ -54,7 +54,10 @@ public struct WiredLink: Hashable, Sendable {
             guard Self.isIdentifier(thread) else { return nil }
             let post = value("post")
             if let post, !Self.isIdentifier(post) { return nil }
-            let board = value("board").map(Self.normalizedPath)
+            // Boards are named without a leading slash: "Old Macs/Classic".
+            let board = value("board")
+                .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "/")) }
+                .flatMap { $0.isEmpty ? nil : $0 }
             self.init(.thread(board: board, thread: thread.uppercased(), post: post?.uppercased()), server: server)
             return
         }
@@ -70,7 +73,7 @@ public struct WiredLink: Hashable, Sendable {
         switch target {
         case let .thread(board, thread, post):
             var query: [String] = []
-            if let board { query.append("board=" + Self.encoded(board.hasPrefix("/") ? String(board.dropFirst()) : board)) }
+            if let board { query.append("board=" + Self.encoded(board)) }
             query.append("thread=" + thread)
             if let post { query.append("post=" + post) }
             return start + "/?" + query.joined(separator: "&")
