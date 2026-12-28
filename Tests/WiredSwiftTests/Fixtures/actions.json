@@ -1,0 +1,1012 @@
+{
+ "comment": "The actions of the clients: their menu, their default shortcut on each system, their titles. Every client builds its menus, its list of shortcuts in Settings and its conflict check from this file. Keys: modifiers among ctrl, alt (Option on the Mac), shift, cmd, joined by + before the key. scope: global, or the section where the action works; two actions may share a shortcut only in two different sections. reserved: shortcuts of the system or of text editing, never given to an action by the user.",
+ "version": 1,
+ "reserved": {
+  "mac": [
+   "cmd+Q",
+   "cmd+H",
+   "alt+cmd+H",
+   "cmd+M",
+   "cmd+,",
+   "cmd+Tab",
+   "cmd+Space",
+   "cmd+Z",
+   "shift+cmd+Z",
+   "cmd+X",
+   "cmd+C",
+   "cmd+V",
+   "cmd+A",
+   "cmd+W",
+   "ctrl+cmd+Q",
+   "ctrl+cmd+Space",
+   "cmd+`"
+  ],
+  "windows": [
+   "alt+F4",
+   "alt+Tab",
+   "ctrl+Z",
+   "ctrl+Y",
+   "ctrl+X",
+   "ctrl+C",
+   "ctrl+V",
+   "ctrl+A",
+   "ctrl+Escape",
+   "ctrl+alt+Delete",
+   "ctrl+,",
+   "ctrl+W"
+  ]
+ },
+ "menus": [
+  {
+   "id": "app",
+   "title": {
+    "en": "Wired Client",
+    "fr": "Wired Client",
+    "de": "Wired Client"
+   },
+   "platforms": [
+    "mac"
+   ]
+  },
+  {
+   "id": "connection",
+   "title": {
+    "en": "Connection",
+    "fr": "Connexion",
+    "de": "Verbindung"
+   }
+  },
+  {
+   "id": "edit",
+   "title": {
+    "en": "Edit",
+    "fr": "Édition",
+    "de": "Bearbeiten"
+   }
+  },
+  {
+   "id": "view",
+   "title": {
+    "en": "View",
+    "fr": "Présentation",
+    "de": "Darstellung"
+   },
+   "windowsTitle": {
+    "en": "View",
+    "fr": "Affichage",
+    "de": "Ansicht"
+   }
+  },
+  {
+   "id": "chats",
+   "title": {
+    "en": "Chats",
+    "fr": "Discussions",
+    "de": "Chats"
+   }
+  },
+  {
+   "id": "messages",
+   "title": {
+    "en": "Messages",
+    "fr": "Messages",
+    "de": "Nachrichten"
+   }
+  },
+  {
+   "id": "boards",
+   "title": {
+    "en": "Boards",
+    "fr": "Forums",
+    "de": "Foren"
+   }
+  },
+  {
+   "id": "files",
+   "title": {
+    "en": "Files",
+    "fr": "Fichiers",
+    "de": "Dateien"
+   }
+  },
+  {
+   "id": "window",
+   "title": {
+    "en": "Window",
+    "fr": "Fenêtre",
+    "de": "Fenster"
+   },
+   "platforms": [
+    "mac"
+   ]
+  },
+  {
+   "id": "help",
+   "title": {
+    "en": "Help",
+    "fr": "Aide",
+    "de": "Hilfe"
+   }
+  }
+ ],
+ "actions": [
+  {
+   "id": "app.about",
+   "menu": "app",
+   "group": 0,
+   "title": {
+    "en": "About Wired Client",
+    "fr": "À propos de Wired Client",
+    "de": "Über Wired Client"
+   },
+   "scope": "global",
+   "platforms": [
+    "mac"
+   ]
+  },
+  {
+   "id": "app.check_updates",
+   "menu": "app",
+   "group": 0,
+   "title": {
+    "en": "Check for Updates…",
+    "fr": "Rechercher les mises à jour…",
+    "de": "Nach Updates suchen…"
+   },
+   "scope": "global",
+   "platforms": [
+    "mac"
+   ]
+  },
+  {
+   "id": "app.settings",
+   "menu": "app",
+   "group": 1,
+   "title": {
+    "en": "Settings…",
+    "fr": "Réglages…",
+    "de": "Einstellungen…"
+   },
+   "scope": "global",
+   "mac": "cmd+,",
+   "platforms": [
+    "mac"
+   ]
+  },
+  {
+   "id": "connection.new",
+   "menu": "connection",
+   "group": 0,
+   "title": {
+    "en": "New Connection…",
+    "fr": "Nouvelle connexion…",
+    "de": "Neue Verbindung…"
+   },
+   "scope": "global",
+   "mac": "cmd+K",
+   "windows": "ctrl+K"
+  },
+  {
+   "id": "connection.new_window",
+   "menu": "connection",
+   "group": 0,
+   "title": {
+    "en": "New Window",
+    "fr": "Nouvelle fenêtre",
+    "de": "Neues Fenster"
+   },
+   "scope": "global",
+   "mac": "cmd+N",
+   "windows": "ctrl+N"
+  },
+  {
+   "id": "connection.connect",
+   "menu": "connection",
+   "group": 1,
+   "title": {
+    "en": "Connect / Reconnect",
+    "fr": "Se connecter / Reconnecter",
+    "de": "Verbinden / Neu verbinden"
+   },
+   "scope": "global",
+   "mac": "shift+cmd+K",
+   "windows": "ctrl+shift+K"
+  },
+  {
+   "id": "connection.disconnect",
+   "menu": "connection",
+   "group": 1,
+   "title": {
+    "en": "Disconnect",
+    "fr": "Se déconnecter",
+    "de": "Trennen"
+   },
+   "scope": "global",
+   "mac": "cmd+D",
+   "windows": "ctrl+D"
+  },
+  {
+   "id": "connection.server_info",
+   "menu": "connection",
+   "group": 2,
+   "title": {
+    "en": "Server Info",
+    "fr": "Infos du serveur",
+    "de": "Server-Infos"
+   },
+   "scope": "global",
+   "mac": "cmd+I",
+   "windows": "ctrl+I"
+  },
+  {
+   "id": "connection.change_password",
+   "menu": "connection",
+   "group": 2,
+   "title": {
+    "en": "Change Password…",
+    "fr": "Changer de mot de passe…",
+    "de": "Passwort ändern…"
+   },
+   "scope": "global"
+  },
+  {
+   "id": "connection.add_bookmark",
+   "menu": "connection",
+   "group": 2,
+   "title": {
+    "en": "Add to Bookmarks",
+    "fr": "Ajouter aux favoris",
+    "de": "Zu Favoriten hinzufügen"
+   },
+   "scope": "global"
+  },
+  {
+   "id": "connection.copy_address",
+   "menu": "connection",
+   "group": 2,
+   "title": {
+    "en": "Copy Address",
+    "fr": "Copier l’adresse",
+    "de": "Adresse kopieren"
+   },
+   "scope": "global"
+  },
+  {
+   "id": "connection.next_server",
+   "menu": "connection",
+   "group": 3,
+   "title": {
+    "en": "Next Server",
+    "fr": "Serveur suivant",
+    "de": "Nächster Server"
+   },
+   "scope": "global",
+   "mac": "alt+cmd+Down",
+   "windows": "ctrl+Tab"
+  },
+  {
+   "id": "connection.previous_server",
+   "menu": "connection",
+   "group": 3,
+   "title": {
+    "en": "Previous Server",
+    "fr": "Serveur précédent",
+    "de": "Vorheriger Server"
+   },
+   "scope": "global",
+   "mac": "alt+cmd+Up",
+   "windows": "ctrl+shift+Tab"
+  },
+  {
+   "id": "connection.settings",
+   "menu": "connection",
+   "group": 4,
+   "title": {
+    "en": "Settings…",
+    "fr": "Réglages…",
+    "de": "Einstellungen…"
+   },
+   "scope": "global",
+   "windows": "ctrl+,",
+   "platforms": [
+    "windows"
+   ]
+  },
+  {
+   "id": "connection.close_window",
+   "menu": "connection",
+   "group": 4,
+   "title": {
+    "en": "Close Window",
+    "fr": "Fermer la fenêtre",
+    "de": "Fenster schließen"
+   },
+   "scope": "global",
+   "mac": "cmd+W",
+   "windows": "ctrl+W"
+  },
+  {
+   "id": "connection.quit",
+   "menu": "connection",
+   "group": 4,
+   "title": {
+    "en": "Exit",
+    "fr": "Quitter",
+    "de": "Beenden"
+   },
+   "scope": "global",
+   "windows": "alt+F4",
+   "platforms": [
+    "windows"
+   ]
+  },
+  {
+   "id": "edit.copy_link",
+   "menu": "edit",
+   "group": 1,
+   "title": {
+    "en": "Copy Link",
+    "fr": "Copier le lien",
+    "de": "Link kopieren"
+   },
+   "scope": "global",
+   "mac": "alt+cmd+C",
+   "windows": "ctrl+alt+C"
+  },
+  {
+   "id": "edit.chat_about",
+   "menu": "edit",
+   "group": 1,
+   "title": {
+    "en": "Chat…",
+    "fr": "Discuter…",
+    "de": "Chatten…"
+   },
+   "scope": "global",
+   "mac": "shift+cmd+D",
+   "windows": "ctrl+shift+D"
+  },
+  {
+   "id": "edit.find",
+   "menu": "edit",
+   "group": 2,
+   "title": {
+    "en": "Find",
+    "fr": "Rechercher",
+    "de": "Suchen"
+   },
+   "scope": "global",
+   "mac": "cmd+F",
+   "windows": "ctrl+F"
+  },
+  {
+   "id": "view.section.chats",
+   "menu": "view",
+   "group": 0,
+   "title": {
+    "en": "Chats",
+    "fr": "Discussions",
+    "de": "Chats"
+   },
+   "scope": "global",
+   "mac": "cmd+1",
+   "windows": "ctrl+1"
+  },
+  {
+   "id": "view.section.messages",
+   "menu": "view",
+   "group": 0,
+   "title": {
+    "en": "Messages",
+    "fr": "Messages",
+    "de": "Nachrichten"
+   },
+   "scope": "global",
+   "mac": "cmd+2",
+   "windows": "ctrl+2"
+  },
+  {
+   "id": "view.section.boards",
+   "menu": "view",
+   "group": 0,
+   "title": {
+    "en": "Boards",
+    "fr": "Forums",
+    "de": "Foren"
+   },
+   "scope": "global",
+   "mac": "cmd+3",
+   "windows": "ctrl+3"
+  },
+  {
+   "id": "view.section.files",
+   "menu": "view",
+   "group": 0,
+   "title": {
+    "en": "Files",
+    "fr": "Fichiers",
+    "de": "Dateien"
+   },
+   "scope": "global",
+   "mac": "cmd+4",
+   "windows": "ctrl+4"
+  },
+  {
+   "id": "view.section.administration",
+   "menu": "view",
+   "group": 0,
+   "title": {
+    "en": "Administration",
+    "fr": "Administration",
+    "de": "Administration"
+   },
+   "scope": "global",
+   "mac": "cmd+5",
+   "windows": "ctrl+5"
+  },
+  {
+   "id": "view.section.info",
+   "menu": "view",
+   "group": 0,
+   "title": {
+    "en": "Info",
+    "fr": "Infos",
+    "de": "Infos"
+   },
+   "scope": "global",
+   "mac": "cmd+6",
+   "windows": "ctrl+6"
+  },
+  {
+   "id": "view.toggle_sections",
+   "menu": "view",
+   "group": 1,
+   "title": {
+    "en": "Show or Hide Sections",
+    "fr": "Afficher ou masquer les sections",
+    "de": "Bereiche ein- oder ausblenden"
+   },
+   "scope": "global",
+   "mac": "ctrl+cmd+S",
+   "windows": "ctrl+shift+S"
+  },
+  {
+   "id": "view.toggle_users",
+   "menu": "view",
+   "group": 1,
+   "title": {
+    "en": "Show or Hide Users",
+    "fr": "Afficher ou masquer la liste des présents",
+    "de": "Benutzerliste ein- oder ausblenden"
+   },
+   "scope": "global",
+   "mac": "alt+cmd+U",
+   "windows": "ctrl+alt+U"
+  },
+  {
+   "id": "view.transfers",
+   "menu": "view",
+   "group": 2,
+   "title": {
+    "en": "Transfers",
+    "fr": "Transferts",
+    "de": "Übertragungen"
+   },
+   "scope": "global",
+   "mac": "alt+cmd+L",
+   "windows": "ctrl+alt+L"
+  },
+  {
+   "id": "view.chat_history",
+   "menu": "view",
+   "group": 2,
+   "title": {
+    "en": "Chat History",
+    "fr": "Historique des discussions",
+    "de": "Chatverlauf"
+   },
+   "scope": "global",
+   "mac": "shift+cmd+H",
+   "windows": "ctrl+shift+H"
+  },
+  {
+   "id": "view.errors",
+   "menu": "view",
+   "group": 2,
+   "title": {
+    "en": "What Went Wrong",
+    "fr": "Ce qui n’a pas marché",
+    "de": "Was schiefging"
+   },
+   "scope": "global",
+   "mac": "shift+cmd+E",
+   "windows": "ctrl+shift+E"
+  },
+  {
+   "id": "view.full_screen",
+   "menu": "view",
+   "group": 3,
+   "title": {
+    "en": "Full Screen",
+    "fr": "Plein écran",
+    "de": "Vollbild"
+   },
+   "scope": "global",
+   "mac": "ctrl+cmd+F",
+   "windows": "F11"
+  },
+  {
+   "id": "chats.new_public",
+   "menu": "chats",
+   "group": 0,
+   "title": {
+    "en": "New Public Chat…",
+    "fr": "Nouveau chat public…",
+    "de": "Neuer öffentlicher Chat…"
+   },
+   "scope": "global"
+  },
+  {
+   "id": "chats.new_private",
+   "menu": "chats",
+   "group": 0,
+   "title": {
+    "en": "New Private Chat…",
+    "fr": "Nouvelle discussion privée…",
+    "de": "Neuer privater Chat…"
+   },
+   "scope": "global"
+  },
+  {
+   "id": "chats.invite",
+   "menu": "chats",
+   "group": 0,
+   "title": {
+    "en": "Invite to Chat…",
+    "fr": "Inviter dans la discussion…",
+    "de": "In den Chat einladen…"
+   },
+   "scope": "chats"
+  },
+  {
+   "id": "chats.leave",
+   "menu": "chats",
+   "group": 0,
+   "title": {
+    "en": "Leave Chat",
+    "fr": "Quitter la discussion",
+    "de": "Chat verlassen"
+   },
+   "scope": "chats"
+  },
+  {
+   "id": "chats.topic",
+   "menu": "chats",
+   "group": 1,
+   "title": {
+    "en": "Set Topic…",
+    "fr": "Changer le sujet…",
+    "de": "Thema ändern…"
+   },
+   "scope": "global",
+   "mac": "shift+cmd+T",
+   "windows": "ctrl+shift+T"
+  },
+  {
+   "id": "chats.next_mention",
+   "menu": "chats",
+   "group": 1,
+   "title": {
+    "en": "Next Mention",
+    "fr": "Mention suivante",
+    "de": "Nächste Erwähnung"
+   },
+   "scope": "global",
+   "mac": "shift+cmd+M",
+   "windows": "ctrl+shift+M"
+  },
+  {
+   "id": "chats.broadcast",
+   "menu": "chats",
+   "group": 2,
+   "title": {
+    "en": "Broadcast to the Server…",
+    "fr": "Annonce à tout le serveur…",
+    "de": "Rundsendung an den Server…"
+   },
+   "scope": "global",
+   "mac": "shift+cmd+B",
+   "windows": "ctrl+shift+B"
+  },
+  {
+   "id": "messages.new",
+   "menu": "messages",
+   "group": 0,
+   "title": {
+    "en": "New Message…",
+    "fr": "Nouveau message…",
+    "de": "Neue Nachricht…"
+   },
+   "scope": "messages",
+   "mac": "alt+cmd+N",
+   "windows": "ctrl+alt+N"
+  },
+  {
+   "id": "messages.reply",
+   "menu": "messages",
+   "group": 0,
+   "title": {
+    "en": "Reply",
+    "fr": "Répondre",
+    "de": "Antworten"
+   },
+   "scope": "messages",
+   "mac": "cmd+R",
+   "windows": "ctrl+R"
+  },
+  {
+   "id": "messages.mark_all_read",
+   "menu": "messages",
+   "group": 1,
+   "title": {
+    "en": "Mark All as Read",
+    "fr": "Tout marquer comme lu",
+    "de": "Alle als gelesen markieren"
+   },
+   "scope": "messages"
+  },
+  {
+   "id": "messages.delete_conversation",
+   "menu": "messages",
+   "group": 1,
+   "title": {
+    "en": "Delete Conversation",
+    "fr": "Supprimer la conversation",
+    "de": "Unterhaltung löschen"
+   },
+   "scope": "messages",
+   "mac": "cmd+Backspace",
+   "windows": "Delete"
+  },
+  {
+   "id": "boards.new_thread",
+   "menu": "boards",
+   "group": 0,
+   "title": {
+    "en": "New Thread…",
+    "fr": "Nouveau sujet…",
+    "de": "Neues Thema…"
+   },
+   "scope": "boards",
+   "mac": "alt+cmd+N",
+   "windows": "ctrl+alt+N"
+  },
+  {
+   "id": "boards.reply",
+   "menu": "boards",
+   "group": 0,
+   "title": {
+    "en": "Reply",
+    "fr": "Répondre",
+    "de": "Antworten"
+   },
+   "scope": "boards",
+   "mac": "cmd+R",
+   "windows": "ctrl+R"
+  },
+  {
+   "id": "boards.quote",
+   "menu": "boards",
+   "group": 0,
+   "title": {
+    "en": "Quote",
+    "fr": "Citer",
+    "de": "Zitieren"
+   },
+   "scope": "boards"
+  },
+  {
+   "id": "boards.edit",
+   "menu": "boards",
+   "group": 1,
+   "title": {
+    "en": "Edit…",
+    "fr": "Modifier…",
+    "de": "Bearbeiten…"
+   },
+   "scope": "boards"
+  },
+  {
+   "id": "boards.move",
+   "menu": "boards",
+   "group": 1,
+   "title": {
+    "en": "Move…",
+    "fr": "Déplacer…",
+    "de": "Verschieben…"
+   },
+   "scope": "boards"
+  },
+  {
+   "id": "boards.delete",
+   "menu": "boards",
+   "group": 1,
+   "title": {
+    "en": "Delete",
+    "fr": "Supprimer",
+    "de": "Löschen"
+   },
+   "scope": "boards",
+   "mac": "cmd+Backspace",
+   "windows": "Delete"
+  },
+  {
+   "id": "boards.mark_all_read",
+   "menu": "boards",
+   "group": 2,
+   "title": {
+    "en": "Mark All as Read",
+    "fr": "Tout marquer comme lu",
+    "de": "Alle als gelesen markieren"
+   },
+   "scope": "boards"
+  },
+  {
+   "id": "boards.new_board",
+   "menu": "boards",
+   "group": 3,
+   "title": {
+    "en": "New Board…",
+    "fr": "Nouveau forum…",
+    "de": "Neues Forum…"
+   },
+   "scope": "boards"
+  },
+  {
+   "id": "boards.permissions",
+   "menu": "boards",
+   "group": 3,
+   "title": {
+    "en": "Board Permissions…",
+    "fr": "Permissions du forum…",
+    "de": "Forenberechtigungen…"
+   },
+   "scope": "boards"
+  },
+  {
+   "id": "files.download",
+   "menu": "files",
+   "group": 0,
+   "title": {
+    "en": "Download",
+    "fr": "Télécharger",
+    "de": "Laden"
+   },
+   "scope": "files"
+  },
+  {
+   "id": "files.upload",
+   "menu": "files",
+   "group": 0,
+   "title": {
+    "en": "Upload Files…",
+    "fr": "Envoyer des fichiers…",
+    "de": "Dateien senden…"
+   },
+   "scope": "files"
+  },
+  {
+   "id": "files.new_folder",
+   "menu": "files",
+   "group": 0,
+   "title": {
+    "en": "New Folder…",
+    "fr": "Nouveau dossier…",
+    "de": "Neuer Ordner…"
+   },
+   "scope": "files",
+   "mac": "alt+cmd+N",
+   "windows": "ctrl+alt+N"
+  },
+  {
+   "id": "files.rename",
+   "menu": "files",
+   "group": 1,
+   "title": {
+    "en": "Rename",
+    "fr": "Renommer",
+    "de": "Umbenennen"
+   },
+   "scope": "files",
+   "mac": "Return",
+   "windows": "F2"
+  },
+  {
+   "id": "files.get_info",
+   "menu": "files",
+   "group": 1,
+   "title": {
+    "en": "Get Info",
+    "fr": "Lire les infos",
+    "de": "Informationen"
+   },
+   "scope": "files",
+   "mac": "alt+cmd+I",
+   "windows": "alt+Enter"
+  },
+  {
+   "id": "files.quick_look",
+   "menu": "files",
+   "group": 1,
+   "title": {
+    "en": "Quick Look",
+    "fr": "Coup d’œil",
+    "de": "Übersicht"
+   },
+   "scope": "files",
+   "mac": "Space",
+   "windows": "Space"
+  },
+  {
+   "id": "files.delete",
+   "menu": "files",
+   "group": 1,
+   "title": {
+    "en": "Delete",
+    "fr": "Supprimer",
+    "de": "Löschen"
+   },
+   "scope": "files",
+   "mac": "cmd+Backspace",
+   "windows": "Delete"
+  },
+  {
+   "id": "files.back",
+   "menu": "files",
+   "group": 2,
+   "title": {
+    "en": "Back",
+    "fr": "Précédent",
+    "de": "Zurück"
+   },
+   "scope": "files",
+   "mac": "cmd+[",
+   "windows": "alt+Left"
+  },
+  {
+   "id": "files.forward",
+   "menu": "files",
+   "group": 2,
+   "title": {
+    "en": "Forward",
+    "fr": "Suivant",
+    "de": "Vorwärts"
+   },
+   "scope": "files",
+   "mac": "cmd+]",
+   "windows": "alt+Right"
+  },
+  {
+   "id": "files.parent",
+   "menu": "files",
+   "group": 2,
+   "title": {
+    "en": "Enclosing Folder",
+    "fr": "Dossier parent",
+    "de": "Übergeordneter Ordner"
+   },
+   "scope": "files",
+   "mac": "cmd+Up",
+   "windows": "alt+Up"
+  },
+  {
+   "id": "files.reload",
+   "menu": "files",
+   "group": 2,
+   "title": {
+    "en": "Reload",
+    "fr": "Actualiser",
+    "de": "Aktualisieren"
+   },
+   "scope": "files",
+   "mac": "cmd+R",
+   "windows": "F5"
+  },
+  {
+   "id": "files.as_columns",
+   "menu": "files",
+   "group": 3,
+   "title": {
+    "en": "As Columns",
+    "fr": "Par colonnes",
+    "de": "Als Spalten"
+   },
+   "scope": "files"
+  },
+  {
+   "id": "files.as_list",
+   "menu": "files",
+   "group": 3,
+   "title": {
+    "en": "As List",
+    "fr": "En liste",
+    "de": "Als Liste"
+   },
+   "scope": "files"
+  },
+  {
+   "id": "help.help",
+   "menu": "help",
+   "group": 0,
+   "title": {
+    "en": "Wired Client Help",
+    "fr": "Aide de Wired Client",
+    "de": "Wired Client-Hilfe"
+   },
+   "scope": "global",
+   "mac": "shift+cmd+/",
+   "windows": "F1"
+  },
+  {
+   "id": "help.shortcuts",
+   "menu": "help",
+   "group": 0,
+   "title": {
+    "en": "Keyboard Shortcuts",
+    "fr": "Raccourcis clavier",
+    "de": "Tastenkürzel"
+   },
+   "scope": "global"
+  },
+  {
+   "id": "help.report_problem",
+   "menu": "help",
+   "group": 1,
+   "title": {
+    "en": "Report a Problem…",
+    "fr": "Signaler un problème…",
+    "de": "Problem melden…"
+   },
+   "scope": "global"
+  },
+  {
+   "id": "help.licenses",
+   "menu": "help",
+   "group": 1,
+   "title": {
+    "en": "Licenses",
+    "fr": "Licences",
+    "de": "Lizenzen"
+   },
+   "scope": "global"
+  },
+  {
+   "id": "help.check_updates",
+   "menu": "help",
+   "group": 2,
+   "title": {
+    "en": "Check for Updates…",
+    "fr": "Rechercher les mises à jour…",
+    "de": "Nach Updates suchen…"
+   },
+   "scope": "global",
+   "platforms": [
+    "windows"
+   ]
+  },
+  {
+   "id": "help.about",
+   "menu": "help",
+   "group": 2,
+   "title": {
+    "en": "About Wired Client",
+    "fr": "À propos de Wired Client",
+    "de": "Über Wired Client"
+   },
+   "scope": "global",
+   "platforms": [
+    "windows"
+   ]
+  }
+ ]
+}
