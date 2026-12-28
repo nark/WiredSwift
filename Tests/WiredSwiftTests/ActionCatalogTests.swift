@@ -70,6 +70,8 @@ final class ActionCatalogTests: XCTestCase {
         }
         for action in catalog.actions {
             XCTAssertFalse(action.windows?.contains("cmd") ?? false, "\(action.id): no ⌘ on Windows")
+            let parts = Set(action.windows?.split(separator: "+").map(String.init) ?? [])
+            XCTAssertFalse(parts.isSuperset(of: ["ctrl", "alt"]), "\(action.id): Ctrl+Alt is AltGr on Windows")
         }
     }
 
@@ -101,7 +103,8 @@ final class ActionCatalogTests: XCTestCase {
         ]
         for action in try catalog().actions {
             guard let mac = action.mac, let windows = action.windows, !habits.contains(action.id) else { continue }
-            let translated = mac.split(separator: "+").map { $0 == "cmd" ? "ctrl" : String($0) }
+            // ⌘ becomes Ctrl; ⌥ becomes Shift, since Ctrl+Alt is AltGr on Windows.
+            let translated = mac.split(separator: "+").map { $0 == "cmd" ? "ctrl" : $0 == "alt" ? "shift" : String($0) }
             let mods = Set(translated.dropLast()), key = translated.last
             let theirs = windows.split(separator: "+").map(String.init)
             XCTAssertEqual(mods, Set(theirs.dropLast()), action.id)

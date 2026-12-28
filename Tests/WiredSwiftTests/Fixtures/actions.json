@@ -1,5 +1,5 @@
 {
- "comment": "The actions of the clients: their menu, their default shortcut on each system, their titles. Every client builds its menus, its list of shortcuts in Settings and its conflict check from this file. Keys: modifiers among ctrl, alt (Option on the Mac), shift, cmd, joined by + before the key. scope: global, or the section where the action works; two actions may share a shortcut only in two different sections. reserved: shortcuts of the system or of text editing, never given to an action by the user. submenu: the action is a submenu listing items (favorites), not a single command, and has no shortcut.",
+ "comment": "The actions of the clients: their menu, their default shortcut on each system, their titles. Every client builds its menus, its list of shortcuts in Settings and its conflict check from this file. Keys: modifiers among ctrl, alt (Option on the Mac), shift, cmd, joined by + before the key. scope: global, or the section where the action works; two actions may share a shortcut only in two different sections. reserved: shortcuts of the system or of text editing, never given to an action by the user. submenu: the action is a submenu listing items (favorites), not a single command, and has no shortcut. On Windows, Ctrl+Alt is AltGr, which types letters on many keyboards: never a default there; Mac ⌥⌘ becomes Ctrl+Shift.",
  "version": 1,
  "reserved": {
   "mac": [
@@ -375,7 +375,7 @@
    },
    "scope": "global",
    "mac": "alt+cmd+C",
-   "windows": "ctrl+alt+C"
+   "windows": "ctrl+shift+C"
   },
   {
    "id": "edit.chat_about",
@@ -503,9 +503,9 @@
     "fr": "Afficher ou masquer la liste des présents",
     "de": "Benutzerliste ein- oder ausblenden"
    },
-   "scope": "global",
+   "scope": "chats",
    "mac": "alt+cmd+U",
-   "windows": "ctrl+alt+U"
+   "windows": "ctrl+shift+U"
   },
   {
    "id": "view.transfers",
@@ -518,7 +518,7 @@
    },
    "scope": "global",
    "mac": "alt+cmd+L",
-   "windows": "ctrl+alt+L"
+   "windows": "ctrl+shift+L"
   },
   {
    "id": "view.chat_history",
@@ -653,7 +653,7 @@
    },
    "scope": "messages",
    "mac": "alt+cmd+N",
-   "windows": "ctrl+alt+N"
+   "windows": "ctrl+shift+N"
   },
   {
    "id": "messages.reply",
@@ -703,7 +703,7 @@
    },
    "scope": "boards",
    "mac": "alt+cmd+N",
-   "windows": "ctrl+alt+N"
+   "windows": "ctrl+shift+N"
   },
   {
    "id": "boards.reply",
@@ -830,7 +830,7 @@
    },
    "scope": "files",
    "mac": "alt+cmd+N",
-   "windows": "ctrl+alt+N"
+   "windows": "ctrl+shift+N"
   },
   {
    "id": "files.rename",
