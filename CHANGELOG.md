@@ -2,6 +2,17 @@
 
 All notable changes to WiredSwift are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+## [3.0-beta.30+57] — 2026-12-28
+
+### Bug Fixes
+- An account keeps its last login and the totals of its transfers ([`225dff8`](https://github.com/nark/WiredSwift/commit/225dff89f16cc949306eb97d57f14fd5f76fd05c))
+
+- A wrong password refused in the key exchange counts toward the ban, and is recorded ([`ebb7d8e`](https://github.com/nark/WiredSwift/commit/ebb7d8ecf218f7e52b0beded49bfa841654c62a4))
+
+
+### Documentation
+- Notes of 3.0 beta 30 ([`96088c6`](https://github.com/nark/WiredSwift/commit/96088c6b0bcf60ae457354174edd9206af9b10be))
+
 ## [3.0-beta.29+56] — 2026-12-27
 
 ### Bug Fixes
