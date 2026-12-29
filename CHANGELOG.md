@@ -2,6 +2,25 @@
 
 All notable changes to WiredSwift are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+## [3.0-beta.31+58] — 2026-12-29
+
+### Bug Fixes
+- A shared file whose name has "wired" in it is still a card ([`e2785fa`](https://github.com/nark/WiredSwift/commit/e2785fad9c4810e83b58cff2051eef947a51eb53))
+
+- A shared link names its board as Wired does, without a leading slash ([`cf02728`](https://github.com/nark/WiredSwift/commit/cf027280d453a6eaf47012b9c294d7071e2f0533))
+
+
+### Features
+- Links to what is shared in a chat, one rule for every client ([`caffec4`](https://github.com/nark/WiredSwift/commit/caffec496750ab53a9a6fc1ed39817087b389ad9))
+
+
+### Testing
+- No Ctrl+Alt default on Windows, it is AltGr there ([`267a30c`](https://github.com/nark/WiredSwift/commit/267a30ca113ab425611cc9bb2de0e4cab7976139))
+
+- Open a favorite, in this window or a new one ([`3cf151d`](https://github.com/nark/WiredSwift/commit/3cf151d4e01ed2100f1b313ddf216cf29699b6c1))
+
+- One list of the clients' actions, menus and shortcuts ([`12a43b4`](https://github.com/nark/WiredSwift/commit/12a43b43edcef81316079d93462dcb79da21b741))
+
 ## [3.0-beta.30+57] — 2026-12-28
 
 ### Bug Fixes
