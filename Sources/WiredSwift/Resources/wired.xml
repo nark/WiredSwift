@@ -1770,13 +1770,13 @@
         </p7:field>
         <p7:field name="wired.federation.origin" type="string" id="12021" version="3.6">
             <p7:documentation>
-                Set on a board that comes from a linked server: the name of that server. Such a board can be
-                read, not written to.
+                Set on a board, a file or a folder that comes from a linked server: the name of that server. Such
+                a board can be read, not written to; such files can be listed and downloaded, not changed.
             </p7:documentation>
         </p7:field>
         <p7:field name="wired.federation.available" type="bool" id="12022" version="3.6">
             <p7:documentation>
-                Whether the linked server a board comes from can be reached at the moment.
+                Whether the linked server a board or a folder comes from can be reached at the moment.
             </p7:documentation>
         </p7:field>
         <p7:field name="wired.federation.author" type="string" id="12023" version="3.6">
@@ -1813,6 +1813,54 @@
                 Set on a board of this server that linked servers can read: their names, sorted. What is written
                 there may be read by their users. A board below a shared one has it too, unless it stays out. A
                 server that is away counts. Absent when no other server can read the board.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.share" type="uuid" id="12200" version="3.6">
+            <p7:documentation>
+                Identifier of a shared folder, for one link. It stays when the folder is renamed or moved.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.folder_ids" type="list" listtype="string" id="12201" version="3.6">
+            <p7:documentation>
+                Identifiers of the folders of [field:wired.federation.folder_names], in the same order.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.folder_names" type="list" listtype="string" id="12202" version="3.6">
+            <p7:documentation>
+                Names of the shared folders. Where they are on their server is not told.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.shared_folders" type="list" listtype="string" id="12203" version="3.6">
+            <p7:documentation>
+                Paths of the folders of this server that are shared with a linked one.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.offered_folders" type="list" listtype="string" id="12204" version="3.6">
+            <p7:documentation>
+                Names of the folders a linked server shares. Empty when they are not known, like
+                [field:wired.federation.offered_boards].
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.offered_folder_count" type="uint32" id="12205" version="3.6">
+            <p7:documentation>
+                How many folders a linked server shares, shown to the users or not.
+                [field:wired.federation.offered] counts its boards.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.branch" type="string" id="12206" version="3.6">
+            <p7:documentation>
+                Name of the board, and of the folder at the top of the files, that hold what a linked server
+                shares.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.downloads" type="uint64" id="12207" version="3.6">
+            <p7:documentation>
+                How many files of this server a linked one has downloaded for its users.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.downloaded" type="uint64" id="12208" version="3.6">
+            <p7:documentation>
+                How many bytes of files of this server a linked one has downloaded for its users.
             </p7:documentation>
         </p7:field>
     </p7:fields>
@@ -3314,6 +3362,8 @@
             <p7:parameter field="wired.file.sync.max_file_size_bytes" version="2.0" />
             <p7:parameter field="wired.file.sync.max_tree_size_bytes" version="2.0" />
             <p7:parameter field="wired.file.sync.exclude_patterns" version="2.0" />
+            <p7:parameter field="wired.federation.origin" version="3.6" />
+            <p7:parameter field="wired.federation.available" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.file.file_list.done" id="7002" version="2.0">
@@ -3377,6 +3427,8 @@
             <p7:parameter field="wired.file.sync.max_file_size_bytes" version="2.0" />
             <p7:parameter field="wired.file.sync.max_tree_size_bytes" version="2.0" />
             <p7:parameter field="wired.file.sync.exclude_patterns" version="2.0" />
+            <p7:parameter field="wired.federation.origin" version="3.6" />
+            <p7:parameter field="wired.federation.available" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.file.move" id="7005" version="2.0">
@@ -4540,6 +4592,12 @@
             <p7:parameter field="wired.federation.created" use="required" version="3.6" />
             <p7:parameter field="wired.federation.shared_boards" version="3.6" />
             <p7:parameter field="wired.federation.offered_boards" version="3.6" />
+            <p7:parameter field="wired.federation.shared_folders" version="3.6" />
+            <p7:parameter field="wired.federation.offered_folders" version="3.6" />
+            <p7:parameter field="wired.federation.offered_folder_count" version="3.6" />
+            <p7:parameter field="wired.federation.branch" version="3.6" />
+            <p7:parameter field="wired.federation.downloads" version="3.6" />
+            <p7:parameter field="wired.federation.downloaded" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.federation.link_list.done" id="12024" version="3.6">
@@ -4566,11 +4624,13 @@
 
         <p7:message name="wired.federation.get_shares" id="12027" version="3.6">
             <p7:documentation>
-                Asks which linked servers a board is shared with. Replied to with
-                [message:wired.federation.board_shares].
+                Asks which linked servers a board is shared with, or a folder: one of [field:wired.board.board] and
+                [field:wired.file.path]. Replied to with [message:wired.federation.board_shares] or
+                [message:wired.federation.folder_shares].
             </p7:documentation>
             <p7:parameter field="wired.transaction" version="3.6" />
-            <p7:parameter field="wired.board.board" use="required" version="3.6" />
+            <p7:parameter field="wired.board.board" version="3.6" />
+            <p7:parameter field="wired.file.path" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.federation.board_shares" id="12028" version="3.6">
@@ -4584,10 +4644,97 @@
 
         <p7:message name="wired.federation.set_shares" id="12029" version="3.6">
             <p7:documentation>
-                Shares a board with these linked servers, and with no other.
+                Shares a board or a folder with these linked servers, and with no other: one of
+                [field:wired.board.board] and [field:wired.file.path]. A folder is shared for reading.
             </p7:documentation>
             <p7:parameter field="wired.transaction" version="3.6" />
-            <p7:parameter field="wired.board.board" use="required" version="3.6" />
+            <p7:parameter field="wired.board.board" version="3.6" />
+            <p7:parameter field="wired.federation.links" use="required" version="3.6" />
+            <p7:parameter field="wired.file.path" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.folders" id="12200" version="3.6">
+            <p7:documentation>
+                Between servers. All the folders shared with the server that reads, at each connection and each
+                change: one that is not named is not shared any more.
+            </p7:documentation>
+            <p7:parameter field="wired.federation.folder_ids" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.folder_names" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.list_directory" id="12201" version="3.6">
+            <p7:documentation>
+                Between servers. Asks what a shared folder holds. [field:wired.file.path] is relative to it:
+                empty for the folder itself, without "/" in front. Without [field:wired.federation.share], asks
+                for the shared folders themselves.
+
+                Replied to with [message:wired.federation.file_list] for each file and
+                [message:wired.federation.file_list.done], or [message:wired.error].
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.share" version="3.6" />
+            <p7:parameter field="wired.file.path" version="3.6" />
+            <p7:parameter field="wired.file.recursive" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.file_list" id="12202" version="3.6">
+            <p7:documentation>
+                Between servers. A file or a folder. [field:wired.file.path] is relative to the shared folder; for
+                a shared folder itself it is its name, with [field:wired.federation.share].
+                [field:wired.file.type] is [enum:wired.file.type.file] or [enum:wired.file.type.directory] only.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.share" version="3.6" />
+            <p7:parameter collection="wired.file.info" use="required" version="3.6" />
+            <p7:parameter field="wired.file.data_size" version="3.6" />
+            <p7:parameter field="wired.file.rsrc_size" version="3.6" />
+            <p7:parameter field="wired.file.directory_count" version="3.6" />
+            <p7:parameter field="wired.file.comment" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.file_list.done" id="12203" version="3.6">
+            <p7:documentation>
+                Between servers. End of an answer.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.get_info" id="12204" version="3.6">
+            <p7:documentation>
+                Between servers. Asks about one file or folder. Replied to like
+                [message:wired.federation.list_directory], with one [message:wired.federation.file_list], which has
+                [field:wired.file.comment].
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.share" use="required" version="3.6" />
+            <p7:parameter field="wired.file.path" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.download_file" id="12205" version="3.6">
+            <p7:documentation>
+                Between servers. First message of a session of its own, opened as the one of
+                [message:wired.federation.hello], to download one file. The signatures cover the link, the share,
+                the path and the offset.
+
+                Replied to like [message:wired.transfer.download_file]: [message:wired.transfer.queue] as long as
+                it waits, then [message:wired.transfer.download] followed by the file, or [message:wired.error].
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.identity_key" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.identity_pq_key" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.identity_sig" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.identity_pq_sig" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.share" use="required" version="3.6" />
+            <p7:parameter field="wired.file.path" use="required" version="3.6" />
+            <p7:parameter field="wired.transfer.data_offset" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.folder_shares" id="12206" version="3.6">
+            <p7:documentation>
+                The linked servers a folder is itself shared with.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.file.path" use="required" version="3.6" />
             <p7:parameter field="wired.federation.links" use="required" version="3.6" />
         </p7:message>
 
@@ -6657,6 +6804,7 @@
             </p7:documentation>
             <p7:or>
                 <p7:reply message="wired.federation.board_shares" count="1" use="required" version="3.6" />
+                <p7:reply message="wired.federation.folder_shares" count="1" use="required" version="3.6" />
                 <p7:reply message="wired.error" count="1" use="required" version="3.6" />
             </p7:or>
         </p7:transaction>
