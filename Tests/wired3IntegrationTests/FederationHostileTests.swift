@@ -198,4 +198,229 @@ final class FederationHostileTests: SerializedIntegrationTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 20)
         XCTAssertEqual(try gardener.threads(in: "Local").count, 301)
     }
+
+    // MARK: - Folders
+
+    private func file(_ path: String, _ request: P7Message, directory: Bool = false, size: UInt64 = 1, share: String? = nil) -> P7Message {
+        let message = message("wired.federation.file_list", ["wired.transaction": request.uint32(forField: "wired.transaction") ?? 0])
+        var file = SharedFile(path: path, isDirectory: directory)
+        file.size = size
+        file.write(to: message, path: path)
+        if let share { message.addParameter(field: "wired.federation.share", value: share) }
+        return message
+    }
+
+    private func done(_ request: P7Message) -> P7Message {
+        message("wired.federation.file_list.done", ["wired.transaction": request.uint32(forField: "wired.transaction") ?? 0])
+    }
+
+    private func offer(_ names: [String], ids: [String]? = nil, on socket: P7Socket) {
+        _ = socket.write(message("wired.federation.folders", ["wired.federation.folder_ids": ids ?? names.map { _ in UUID().uuidString },
+                                                              "wired.federation.folder_names": names]))
+        announce([], on: socket)
+    }
+
+    /// Answers the questions about files until the connection ends.
+    private func serve(_ socket: P7Socket, _ body: @escaping (P7Message) -> Void) {
+        DispatchQueue.global().async {
+            while let message = try? socket.readMessage(timeout: 20, enforceDeadline: true) {
+                if message.name == "wired.send_ping" { _ = socket.write(self.message("wired.ping")) }
+                if message.name == "wired.federation.list_directory" || message.name == "wired.federation.get_info" { body(message) }
+            }
+        }
+    }
+
+    private func list(_ path: String, recursive: Bool = false) throws -> [String] {
+        try gardener.ask("wired.file.list_directory", ["wired.file.path": path, "wired.file.recursive": recursive])
+            .compactMap { $0.string(forField: "wired.file.path") }
+    }
+
+    func testNamesOfFoldersThatLeadElsewhere() throws {
+        let socket = try acceptConnection()
+        defer { socket.disconnect() }
+        offer(["..", ".", "", "a/b", "/etc", ".hidden", "Good", "good", "line\nbreak", String(repeating: "x", count: 3000), "../../Private"], on: socket)
+        try eventually("the good one is there") { try list("/").contains("/" + branch) }
+        serve(socket) { request in
+            for name in ["../..", "Good", "/etc"] { _ = socket.write(self.file(name, request, directory: true, share: UUID().uuidString)) }
+            _ = socket.write(self.done(request))
+        }
+        XCTAssertEqual(try list("/" + branch), ["/\(branch)/Good"])
+    }
+
+    func testAListThatSaysMoreThanWasAsked() throws {
+        let socket = try acceptConnection()
+        defer { socket.disconnect() }
+        offer(["Good"], on: socket)
+        try eventually("the folder is there") { try list("/").contains("/" + branch) }
+        serve(socket) { request in
+            let names = ["../x", "/etc/passwd", "..", ".", "", "a//b", ".wired", "Sub/b.txt", "Sub", "Sub/a.txt", "Sub/a.txt", "a.txt", "Else/where.txt",
+                         "Sub/../../x", "new\nline", "Good", "x/"]
+            for name in names { _ = socket.write(self.file(name, request, directory: name == "Sub", size: .max)) }
+            // Answers to questions that nobody asked.
+            _ = socket.write(self.message("wired.federation.file_list.done", ["wired.transaction": UInt32(0x8000_FFFF)]))
+            _ = socket.write(self.message("wired.federation.file_list.done", ["wired.transaction": UInt32(3)]))
+            _ = socket.write(self.message("wired.file.file_list", ["wired.file.path": "/x"]))
+            _ = socket.write(self.done(request))
+        }
+        let root = "/\(branch)/Good/"
+        XCTAssertEqual(try list(root, recursive: true), ["Sub", "Sub/a.txt", "a.txt", "Good"].map { root + $0 })
+        XCTAssertEqual(try list(root), ["Sub", "a.txt", "Good"].map { root + $0 })
+        XCTAssertEqual(try list(root + "Sub"), ["Sub/b.txt", "Sub/a.txt"].map { root + $0 })
+        // Another file than the one that was asked for.
+        XCTAssertEqual(try gardener.refusal("wired.file.get_info", ["wired.file.path": root + "other.txt"]), "internal_error")
+        XCTAssertEqual(try gardener.ask("wired.file.get_info", ["wired.file.path": root + "a.txt"]).first?.uint64(forField: "wired.file.data_size"),
+                       UInt64(Int64.max))
+    }
+
+    func testAListThatDoesNotEnd() throws {
+        let socket = try acceptConnection()
+        defer { socket.disconnect() }
+        offer(["Good"], on: socket)
+        try eventually("the folder is there") { try list("/").contains("/" + branch) }
+        serve(socket) { request in
+            // The first is never answered.
+            guard request.string(forField: "wired.file.path") == "long" else { return }
+            for number in 0...LinkLimits.listedFiles { _ = socket.write(self.file("long/\(number)", request)) }
+        }
+        let start = Date()
+        XCTAssertEqual(try gardener.refusal("wired.file.list_directory", ["wired.file.path": "/\(branch)/Good/never"]), "link_unreachable")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 4)
+        XCTAssertEqual(try gardener.refusal("wired.file.list_directory", ["wired.file.path": "/\(branch)/Good/long"]), "internal_error")
+        XCTAssertEqual(try list("/" + branch), ["/\(branch)/Good"])
+    }
+
+    /// Opens a session as the hostile server would to download a file, and returns the answer.
+    private func ask(_ share: String, _ path: String, from offset: UInt64 = 0, signed: [String]? = nil, purpose: LinkStatement.Purpose = .download,
+                     with identity: ServerIdentity? = nil) throws -> (socket: P7Socket, answer: P7Message) {
+        let own = try XCTUnwrap(App.serverController.serverIdentity?.fingerprints), identity = identity ?? self.identity!
+        let socket = try LinkConnection.open(XCTUnwrap(ServerAddress("127.0.0.1:\(garden.port)")), as: .peer(server.id), password: server.password,
+                                             expecting: own, spec: App.spec)
+        let statement = try XCTUnwrap(LinkStatement(purpose, from: XCTUnwrap(identity.fingerprints), to: own, session: socket,
+                                                    details: signed ?? [server.id, share, path, String(offset)]))
+        let request = message("wired.federation.download_file", ["wired.federation.share": share, "wired.file.path": path, "wired.transfer.data_offset": offset])
+        request.add(try XCTUnwrap(identity.linkProof(for: statement)))
+        XCTAssertTrue(socket.write(request))
+        return (socket, try socket.readMessage(timeout: 10, enforceDeadline: true))
+    }
+
+    func testDownloadingWhatIsNotShared() throws {
+        let files = garden.filesURL
+        for (path, text) in [("Shared/a.txt", "good"), ("Private/secret.txt", "secret"), ("Shared/.hidden", "secret")] {
+            try FileManager.default.createDirectory(at: files.appendingPathComponent(path).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: files.appendingPathComponent(path))
+        }
+        try FileManager.default.createSymbolicLink(at: files.appendingPathComponent("Shared/way"), withDestinationURL: files.appendingPathComponent("Private"))
+        try gardener.ask("wired.federation.set_shares", ["wired.file.path": "/Shared", "wired.federation.links": [server.id]])
+        let share = App.federationController.folderShares(with: server.id)[0].id
+
+        func refusal(_ share: String, _ path: String) throws -> String? {
+            let (socket, answer) = try ask(share, path)
+            defer { socket.disconnect() }
+            return answer.errorName
+        }
+        for path in ["../Private/secret.txt", "way/secret.txt", "way", ".hidden", "", "..", "/Private/secret.txt", "a.txt/", "./a.txt",
+                     files.path + "/Private/secret.txt", "nothing"] {
+            XCTAssertEqual(try refusal(share, path), "wired.error.file_not_found", path)
+        }
+        XCTAssertEqual(try refusal(UUID().uuidString.lowercased(), "a.txt"), "wired.error.file_not_found")
+
+        let (socket, answer) = try ask(share, "a.txt")
+        XCTAssertEqual(answer.name, "wired.transfer.download")
+        // Where it is on this server is not said.
+        XCTAssertEqual(answer.string(forField: "wired.file.path"), "a.txt")
+        XCTAssertEqual(try socket.readOOB(timeout: 5), Data("good".utf8))
+        socket.disconnect()
+
+        // A signature of something else, or by someone else.
+        for signed in [[server.id, share, "b.txt", "0"], [server.id, share, "a.txt", "1"], [server.id]] {
+            let (socket, answer) = try ask(share, "a.txt", signed: signed)
+            XCTAssertEqual(answer.errorName, "wired.error.permission_denied")
+            socket.disconnect()
+        }
+        let (other, refused) = try ask(share, "a.txt", signed: [server.id], purpose: .hello)
+        XCTAssertEqual(refused.errorName, "wired.error.permission_denied")
+        other.disconnect()
+        let folder = garden.rootURL.appendingPathComponent("thief")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let (thief, mismatch) = try ask(share, "a.txt", with: XCTUnwrap(ServerIdentity(workingDirectory: folder.path)))
+        XCTAssertEqual(mismatch.errorName, "wired.error.link_identity_mismatch")
+        thief.disconnect()
+
+        try gardener.ask("wired.federation.set_shares", ["wired.file.path": "/Shared", "wired.federation.links": [String]()])
+        XCTAssertEqual(try refusal(share, "a.txt"), "wired.error.file_not_found")
+    }
+
+    /// Downloads that are opened and never read are bounded, and end with the share.
+    func testManyDownloadsThatAreNeverRead() throws {
+        let files = garden.filesURL.appendingPathComponent("Shared")
+        try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+        try Data(count: 0).write(to: files.appendingPathComponent("a.bin"))
+        XCTAssertEqual(truncate(files.appendingPathComponent("a.bin").path, 2_000_000_000), 0)
+        try gardener.ask("wired.federation.set_shares", ["wired.file.path": "/Shared", "wired.federation.links": [server.id]])
+        let share = App.federationController.folderShares(with: server.id)[0].id
+        var sockets: [P7Socket] = []
+        defer { sockets.forEach { $0.disconnect() } }
+        for _ in 0..<LinkLimits.downloads * 2 {
+            let (socket, answer) = try ask(share, "a.bin")
+            XCTAssertEqual(answer.name, "wired.transfer.download")
+            sockets.append(socket)
+        }
+        let (extra, refused) = try ask(share, "a.bin")
+        XCTAssertEqual(refused.errorName, "wired.error.internal_error")
+        extra.disconnect()
+        try gardener.ask("wired.federation.set_shares", ["wired.file.path": "/Shared", "wired.federation.links": [String]()])
+        eventually("all are over") { App.transfersController.transfers.isEmpty }
+    }
+
+    /// Plays the part of the server that sends a file.
+    private func send(_ announced: UInt64, _ body: @escaping (P7Socket) -> Void) throws -> Result<Data, TestClient.Refusal> {
+        let user = try TestClient(port: garden.port, username: "gardener", password: "secret")
+        defer { user.close() }
+        let request = message("wired.transfer.download_file", ["wired.transaction": UInt32(7), "wired.file.path": "/\(branch)/Good/a.bin",
+                                                              "wired.transfer.data_offset": UInt64(0), "wired.transfer.rsrc_offset": UInt64(0)])
+        DispatchQueue.global().async { [listener, identity, server] in
+            guard let native = try? listener?.accept(), let server else { return }
+            let socket = P7Socket(socket: native, spec: App.spec)
+            let secret = Secret(server.password.sha256())
+            socket.passwordProvider = secret
+            socket.identityProvider = identity
+            guard (try? socket.accept(compression: .ALL, cipher: .SECURE_ONLY, checksum: .SECURE_ONLY)) != nil,
+                  (try? socket.readMessage(timeout: 5, enforceDeadline: true))?.name == "wired.federation.download_file" else { return XCTFail("No request") }
+            _ = socket.write(self.message("wired.transfer.download", ["wired.file.path": "/elsewhere", "wired.transfer.data": announced,
+                                                                      "wired.transfer.rsrc": UInt64(0), "wired.transfer.finderinfo": Data(count: 100_000)]))
+            body(socket)
+            socket.disconnect()
+            withExtendedLifetime(secret) {}
+        }
+        XCTAssertTrue(user.socket.write(request))
+        while true {
+            let answer = try user.socket.readMessage(timeout: 20, enforceDeadline: true)
+            guard answer.uint32(forField: "wired.transaction") == 7 else { continue }
+            guard answer.name == "wired.transfer.download" else { return .failure(TestClient.Refusal(name: answer.errorName ?? "?")) }
+            XCTAssertEqual(answer.string(forField: "wired.file.path"), "/\(branch)/Good/a.bin")
+            XCTAssertLessThan(answer.data(forField: "wired.transfer.finderinfo")?.count ?? 0, 100)
+            break
+        }
+        var data = Data()
+        while data.count < Int(announced), let block = try? user.socket.readOOB(timeout: 10) { data += block }
+        return .success(data)
+    }
+
+    func testAFileThatIsNotWhatWasAnnounced() throws {
+        let control = try acceptConnection()
+        defer { control.disconnect() }
+        serve(control) { _ in }
+        offer(["Good"], on: control)
+        try eventually("the folder is there") { try list("/").contains("/" + branch) }
+        // Longer than announced.
+        XCTAssertEqual(try send(10) { try? $0.writeOOB(data: Data(count: 1000), timeout: 5) }.get(), Data())
+        // Shorter.
+        XCTAssertEqual(try send(10) { try? $0.writeOOB(data: Data(count: 4), timeout: 5) }.get(), Data(count: 4))
+        // A small message that would fill the memory once decompressed.
+        XCTAssertEqual(try send(1_000_000_000) { try? $0.writeOOB(data: Data(count: 200_000_000), timeout: 5) }.get(), Data())
+        // An impossible size.
+        XCTAssertEqual(try send(.max) { _ in }, .failure(TestClient.Refusal(name: "wired.error.internal_error")))
+        eventually("nothing remains") { App.transfersController.transfers.isEmpty && App.federationController.link(self.server.id)?.folders.relays.isEmpty == true }
+        XCTAssertEqual(try list("/" + branch), ["/\(branch)/Good"])
+    }
 }

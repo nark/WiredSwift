@@ -69,11 +69,11 @@ extension FederationController {
     /// Sends one file to a linked server, for one of its users, whom it does not name. It goes through the same
     /// queue and the same limits as the others.
     func serveDownload(_ message: P7Message, link id: String, socket: P7Socket) {
-        let share = message.uuid(forField: "wired.federation.share") ?? "", path = message.string(forField: "wired.file.path") ?? ""
+        let share = LinkLimits.uuid(message.uuid(forField: "wired.federation.share")) ?? "", path = message.string(forField: "wired.file.path") ?? ""
         let offset = message.uint64(forField: "wired.transfer.data_offset") ?? 0
         guard let server = recognized(message, .download, link: id, details: [id, share, path, String(offset)], socket: socket) else { return }
         func refuse(_ error: String) { _ = socket.write(Self.error(error, spec: socket.spec)) }
-        guard let transfers = App?.transfersController, let users = App?.usersController, let share = LinkLimits.uuid(share),
+        guard let transfers = App?.transfersController, let users = App?.usersController,
               LinkLimits.fileNames(path) != nil else { return refuse("wired.error.file_not_found") }
 
         let source = SharedFileSource(controller: self, link: id, share: share, path: path)

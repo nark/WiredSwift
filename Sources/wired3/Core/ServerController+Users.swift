@@ -229,7 +229,13 @@ extension ServerController {
         }
 
         guard let userID = message.uint32(forField: "wired.user.id") else { return }
-        guard let client = App.clientsController.user(withID: userID) else { return }
+        guard let client = App.clientsController.user(withID: userID) else {
+            // A linked server is listed for its downloads, and has nothing more to say.
+            if App.federationController?.downloadingClients.contains(where: { $0.userID == userID }) == true {
+                self.replyError(client: fromClient, error: "wired.error.user_not_found", message: message)
+            }
+            return
+        }
 
         let response = P7Message(withName: "wired.user.info", spec: self.spec)
 
