@@ -320,10 +320,9 @@ extension FederationController {
 
     /// A user has other groups, or another account of the same name: the chats they may not see any more go, and
     /// those they may see now come.
-    func userChanged(_ client: Client, from former: User) {
+    func userChanged(_ client: Client, from former: User, to user: User) {
         guard !currentLinks.isEmpty else { return }
         work.async {
-            guard let user = client.user else { return }
             for offer in self.read({ Array($0.chat.offers.values) }) {
                 let could = self.canSee(offer, former), can = self.canSee(offer, user)
                 guard could != can else { continue }
