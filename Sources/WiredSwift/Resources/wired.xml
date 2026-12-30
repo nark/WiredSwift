@@ -2711,7 +2711,11 @@
                 [field:wired.user.nick] is the nickname as shown to the reporter, and
                 [field:wired.user.id] is given when that person is connected. For what is on the boards,
                 [field:wired.board.thread], with [field:wired.board.post] for a reply, name it, and the
-                server reads the text and the author itself.
+                server reads the text and the author itself. This goes for the boards of linked servers too:
+                [field:wired.report.quote] only serves when that server is away.
+
+                [field:wired.federation.author] is given with somebody of a linked server, as it was received
+                with what they wrote. The report goes to those who look after the server it is sent to.
 
                 The reply is [message:wired.okay], or an error: [enum:wired.error.user_not_found] when
                 nobody can receive it, [enum:wired.error.permission_denied] when too many were sent.
@@ -2725,6 +2729,7 @@
             <p7:parameter field="wired.board.post" version="3.6" />
             <p7:parameter field="wired.report.quote" version="3.6" />
             <p7:parameter field="wired.report.comment" version="3.6" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.board.get_boards" id="6000" version="2.0">

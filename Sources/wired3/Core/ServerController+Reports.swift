@@ -39,6 +39,8 @@ struct Report {
     var reporterLogin: String
     var nick: String
     var login: String?
+    /// Name of the linked server the person comes from.
+    var origin: String?
     var place: String
     /// False when only the reporter says what was written: the server does not keep it.
     var isQuoteFromServer: Bool
@@ -46,7 +48,9 @@ struct Report {
     var comment: String
 
     var text: String {
-        var lines = ["Report: \(reason)", "", "About: \(Self.line(nick))" + (login.map { " (account \(Self.line($0)))" } ?? ""),
+        let server = origin.map { ", of linked server \(Self.line($0))" } ?? ""
+        let account = login.map { " (account \(Self.line($0)))" } ?? ""
+        var lines = ["Report: \(reason)", "", "About: \(Self.line(nick))\(server)\(account)",
                      "Where: \(Self.line(place))", "Sent by: \(Self.line(reporter)) (account \(Self.line(reporterLogin)))"]
         if !quote.isEmpty {
             lines += ["", isQuoteFromServer ? "What was written:" : "What was written, as sent by the person who reports:"]
@@ -93,6 +97,8 @@ extension ServerController {
                             comment: message.string(forField: "wired.report.comment") ?? "")
 
         if let threadID = message.uuid(forField: "wired.board.thread") {
+            if let federation = App.federationController,
+               federation.completes(report, onThread: threadID, message, user, then: { self.finishReport($0, client: client, message: message) }) { return }
             // The same rule as for reading: a report must not tell whether a hidden thread exists.
             guard user.hasPrivilege(name: "wired.account.board.read_boards"),
                   let thread = App.boardsController.getThread(uuid: threadID),
@@ -111,7 +117,8 @@ extension ServerController {
                 (report.nick, report.login, report.quote) = (thread.nick, thread.login, thread.text)
             }
         } else {
-            if let userID = message.uint32(forField: "wired.user.id"), let subject = App.clientsController.user(withID: userID) {
+            report.origin = message.string(forField: "wired.federation.author").flatMap { $0.isEmpty ? nil : $0 }
+            if report.origin == nil, let userID = message.uint32(forField: "wired.user.id"), let subject = App.clientsController.user(withID: userID) {
                 report.login = subject.user?.username
                 if let current = subject.nick, current != nick { report.nick = "\(nick), now \(current)" }
             }
@@ -119,6 +126,13 @@ extension ServerController {
                 report.place = App.chatsController.publicChats.first { $0.chatID == chatID }.map { "chat “\($0.name ?? "")”" } ?? "private chat"
             }
         }
+        finishReport(report, client: client, message: message)
+    }
+
+    /// Gives a report to those who may ban. `nil` when what it is about does not exist.
+    private func finishReport(_ report: Report?, client: Client, message: P7Message) {
+        guard let report else { return replyError(client: client, error: "wired.error.post_not_found", message: message) }
+        let reporterLogin = report.reporterLogin
 
         // Several visitors share the guest account: it is not the person reported.
         let recipients = App.usersController.users().filter {

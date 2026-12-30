@@ -1,5 +1,5 @@
 {
-  "comment": "Whether hiding `hidden` hides what `nick` writes. For the clients that are not written in Swift too.",
+  "comment": "Whether hiding `hidden` hides what `nick` writes. For the clients that are not written in Swift too. `hiddenOrigin` and `origin` are the names of the linked servers they come from; absent for people of the server itself.",
   "cases": [
     { "hidden": "Rude", "nick": "Rude", "hides": true },
     { "hidden": "Rude", "nick": "rUDE", "hides": true, "why": "the case does not count" },
@@ -11,6 +11,12 @@
     { "hidden": "ÉLAN", "nick": "élan", "hides": true },
     { "hidden": "たろう", "nick": "たろう", "hides": true },
     { "hidden": "   ", "nick": "   ", "hides": false, "why": "nothing to hide" },
-    { "hidden": "Rude", "nick": "", "hides": false }
+    { "hidden": "Rude", "nick": "", "hides": false },
+    { "hidden": "Paul", "hiddenOrigin": "The Workshop", "nick": "Paul", "origin": "The Workshop", "hides": true },
+    { "hidden": "Paul", "hiddenOrigin": "The Workshop", "nick": "Paul", "hides": false, "why": "the Paul of here is somebody else" },
+    { "hidden": "Paul", "nick": "Paul", "origin": "The Workshop", "hides": false, "why": "the Paul of The Workshop is somebody else" },
+    { "hidden": "Paul", "hiddenOrigin": "The Workshop", "nick": "Paul", "origin": "Garden Exchange", "hides": false },
+    { "hidden": "Paul", "hiddenOrigin": "The Workshop", "nick": "PAUL", "origin": " the workshop ", "hides": true, "why": "names of servers are compared like nicknames" },
+    { "hidden": "Paul", "hiddenOrigin": "", "nick": "Paul", "hides": true, "why": "an empty name is no server" }
   ]
 }

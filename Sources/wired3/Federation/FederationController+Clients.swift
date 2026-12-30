@@ -103,7 +103,7 @@ extension FederationController {
 
     /// `completion` is called with `nil` when the other server cannot be reached. The thread that serves
     /// the client goes on meanwhile.
-    private func read(_ thread: String, in branch: Branch, completion: @escaping (RelayedThread?) -> Void) {
+    func read(_ thread: String, in branch: Branch, completion: @escaping (RelayedThread?) -> Void) {
         let (cached, outgoing) = change { state -> (RelayedThread?, OutgoingLink?) in
             (state.links[branch.id]?.cache.thread(thread), state.links[branch.id]?.outgoing)
         }

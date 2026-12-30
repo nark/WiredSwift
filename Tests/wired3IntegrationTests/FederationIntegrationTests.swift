@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import GRDB
 import WiredSwift
 @testable import wired3Lib
 
@@ -476,6 +477,40 @@ final class FederationIntegrationTests: SerializedIntegrationTestCase {
             XCTAssertEqual(try changes(gardener), ["Seeds: -"])
             XCTAssertNil(try sharedWith("Seeds", gardener))
         }
+    }
+
+    func testReportingWhatAnotherServerShares() throws {
+        let (_, thread) = try share()
+        garden.ensurePrivilegedUser(username: "moderator", password: "secret")
+        try worker.ask("wired.board.add_post", ["wired.board.thread": thread, "wired.board.text": "A bad post"])
+        try eventually("the post is there") { try gardener.texts(thread).count == 2 }
+        let posts = try gardener.ask("wired.board.get_thread", ["wired.board.thread": thread])
+        let post = try XCTUnwrap(posts.last?.uuid(forField: "wired.board.post"))
+        func report(_ fields: [String: Any]) throws -> String? {
+            try gardener.refusal("wired.report.send", fields.merging(["wired.report.reason": UInt32(1), "wired.user.nick": "Somebody",
+                                                                      "wired.report.quote": "as it was seen"]) { $1 })
+        }
+        func last() throws -> String {
+            try XCTUnwrap(App.databaseController.dbQueue.read {
+                try String.fetchOne($0, sql: "SELECT body FROM offline_messages WHERE recipient_login = 'moderator' ORDER BY id DESC LIMIT 1")
+            })
+        }
+        XCTAssertNil(try report(["wired.board.thread": thread, "wired.board.post": post]))
+        XCTAssertTrue(try last().contains("About: Inès, of linked server The Workshop\nWhere: boards, \(branch)/Tools, thread “Lathes”"))
+        XCTAssertTrue(try last().contains("What was written:\n> A bad post"))
+        XCTAssertNil(try report(["wired.board.thread": thread]))
+        XCTAssertTrue(try last().contains("What was written:\n> Which one?"))
+        XCTAssertEqual(try report(["wired.board.thread": thread, "wired.board.post": UUID().uuidString]), "post_not_found")
+
+        // The other server is away: what the client saw is all there is.
+        workshop.stop()
+        try eventually("the server is away") { try state(gardener) == 1 }
+        App.federationController.change { state in state.links.keys.forEach { state.links[$0]?.cache = ThreadCache() } }
+        XCTAssertNil(try report(["wired.board.thread": thread, "wired.board.post": post]))
+        XCTAssertTrue(try last().contains("What was written, as sent by the person who reports:\n> as it was seen"))
+        // Something said in a chat, by somebody of another server.
+        XCTAssertNil(try report(["wired.chat.id": UInt32(1), "wired.federation.author": "The Workshop"]))
+        XCTAssertTrue(try last().contains("About: Somebody, of linked server The Workshop"))
     }
 
     func testAttachedFilesAreNamed() throws {
