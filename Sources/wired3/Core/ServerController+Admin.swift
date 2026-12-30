@@ -43,6 +43,13 @@ extension ServerController {
                 self.reply(client: client, reply: reply, message: message)
             }
 
+            for ban in try App.federationController?.store.bans() ?? [] {
+                let reply = P7Message(withName: "wired.banlist.list", spec: client.socket.spec)
+                reply.addParameter(field: "wired.banlist.ip", value: ban.name)
+                if let end = ban.until { reply.addParameter(field: "wired.banlist.expiration_date", value: end) }
+                self.reply(client: client, reply: reply, message: message)
+            }
+
             let done = P7Message(withName: "wired.banlist.list.done", spec: client.socket.spec)
             self.reply(client: client, reply: done, message: message)
             self.recordEvent(.banlistGotBans, client: client)
@@ -105,7 +112,10 @@ extension ServerController {
         let expirationDate = message.date(forField: "wired.banlist.expiration_date")
 
         do {
-            try App.banListController.deleteBan(ipPattern: ipPattern, expirationDate: expirationDate)
+            // Somebody of another server is in the list by name.
+            if try App.federationController?.store.liftBan(ipPattern, until: expirationDate) != true {
+                try App.banListController.deleteBan(ipPattern: ipPattern, expirationDate: expirationDate)
+            }
             self.replyOK(client: client, message: message)
             self.recordEvent(.banlistDeletedBan, client: client, parameters: [ipPattern])
         } catch let error as BanListError {

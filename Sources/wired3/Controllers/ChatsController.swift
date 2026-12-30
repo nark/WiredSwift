@@ -144,6 +144,16 @@ extension ChatsController {
 
         App.serverController.replyOK(client: client, message: message)
 
+        deliver(string, isSay: isSay, by: client.userID, in: chat, descriptors ?? [])
+
+        if !attachmentIDs.isEmpty {
+            App.attachmentsController.refreshEphemeralAttachmentLifetime(ids: attachmentIDs)
+        }
+    }
+
+    /// Sends something said in a chat to its members, and to the linked servers that follow it.
+    /// - Parameter userID: Number of who said it: a user of this server or not.
+    func deliver(_ string: String, isSay: Bool, by userID: UInt32, in chat: Chat, _ descriptors: [AttachmentDescriptor] = []) {
         // 3.2: stamp a stable message ID on every public-chat say/me so
         // clients can reference it for reactions. Pre-3.2 receivers skip
         // this length-prefixed string field via receiver tolerance.
@@ -157,10 +167,10 @@ extension ChatsController {
         chat.withClients { toClient in
             let messageName = isSay ? "wired.chat.say" : "wired.chat.me"
             let reply = P7Message(withName: messageName, spec: toClient.socket.spec)
-            reply.addParameter(field: "wired.chat.id", value: chatID)
-            reply.addParameter(field: "wired.user.id", value: client.userID)
+            reply.addParameter(field: "wired.chat.id", value: chat.chatID)
+            reply.addParameter(field: "wired.user.id", value: userID)
             reply.addParameter(field: messageName, value: string)
-            if let descriptors, !descriptors.isEmpty {
+            if !descriptors.isEmpty {
                 reply.addParameter(field: "wired.attachment.descriptors", value: App.attachmentsController.descriptorStrings(descriptors))
             }
             if let stampedMessageID {
@@ -168,10 +178,7 @@ extension ChatsController {
             }
             App.serverController.send(message: reply, client: toClient)
         }
-
-        if !attachmentIDs.isEmpty {
-            App.attachmentsController.refreshEphemeralAttachmentLifetime(ids: attachmentIDs)
-        }
+        App.federationController?.relay(string, isSay: isSay, messageID: stampedMessageID, by: userID, chat)
     }
 
     func startTypingCleanupTimer() {
@@ -205,7 +212,11 @@ extension ChatsController {
     }
 
     func broadcastTyping(chatID: UInt32, userID: UInt32, isTyping: Bool, excludingUserID: UInt32? = nil) {
-        guard let chat = self.chat(withID: chatID) else { return }
+        guard let chat = self.chat(withID: chatID) else {
+            App?.federationController?.typingChanged(isTyping, by: userID, inChat: chatID)
+            return
+        }
+        App?.federationController?.relayTyping(isTyping, by: userID, chat)
 
         chat.withClients { toClient in
             if let excludingUserID, toClient.userID == excludingUserID {
@@ -321,15 +332,21 @@ public class ChatsController: TableController {
     ///   - message: The incoming P7 message.
     ///   - client: The requesting client.
     public func getChats(message: P7Message, client: Client) {
+        let federation = App.federationController.flatMap { FederationController.knowsSharedChats(client) ? $0 : nil }
         self.chatsLock.concurrentlyRead {
             for (chat) in self.publicChats {
                 let response = P7Message(withName: "wired.chat.chat_list", spec: client.socket.spec)
                 response.addParameter(field: "wired.chat.id", value: chat.chatID)
                 response.addParameter(field: "wired.chat.name", value: chat.name)
+                if let servers = federation?.servers(readingChat: chat.chatID), !servers.isEmpty {
+                    response.addParameter(field: "wired.federation.shared_with", value: servers)
+                }
                 App.serverController.reply(client: client, reply: response, message: message)
 
             }
         }
+
+        App.federationController?.sendChats(to: client, answering: message)
 
         let response = P7Message(withName: "wired.chat.chat_list.done", spec: client.socket.spec)
         App.serverController.reply(client: client, reply: response, message: message)
@@ -428,6 +445,7 @@ public class ChatsController: TableController {
         }
 
         self.remove(chat: publicChat)
+        App.federationController?.chatDeleted(publicChat.chatID)
 
         let broadcast = P7Message(withName: "wired.chat.public_chat_deleted", spec: message.spec)
         broadcast.addParameter(field: "wired.chat.id", value: publicChat.chatID)
@@ -501,7 +519,9 @@ public class ChatsController: TableController {
         }
 
         guard let peer = App.clientsController.user(withID: userID) else {
-            App.serverController.replyError(client: client, error: "wired.error.user_not_found", message: message)
+            // Somebody of another server cannot come in a private chat of this one.
+            let isRemote = App.federationController?.person(userID) != nil
+            App.serverController.replyError(client: client, error: isRemote ? "wired.error.permission_denied" : "wired.error.user_not_found", message: message)
             return
         }
 
@@ -612,6 +632,10 @@ public class ChatsController: TableController {
             App.serverController.reply(client: client, reply: response, message: message)
 
         }
+        for person in App.federationController?.people(inChat: chatID) ?? [] {
+            guard let response = App.federationController?.message("wired.chat.user_list", about: person, for: client) else { continue }
+            App.serverController.reply(client: client, reply: response, message: message)
+        }
 
         let response = P7Message(withName: "wired.chat.user_list.done", spec: client.socket.spec)
         response.addParameter(field: "wired.chat.id", value: chatID)
@@ -642,6 +666,7 @@ public class ChatsController: TableController {
                 App.serverController.send(message: reply, client: chatClient)
             }
         }
+        App.federationController?.userEntered(client, chat)
     }
 
     /// Removes `client` from all chats they are currently a member of and broadcasts leave events.
@@ -663,6 +688,7 @@ public class ChatsController: TableController {
         chatRateLock.lock()
         chatMessageTimestamps[client.userID] = nil
         chatRateLock.unlock()
+        App?.federationController?.userLeft(client)
         let snapshot = self.chatsLock.concurrentlyRead { self.chats }
         for (chatID, chat) in snapshot {
             if let c = chat.client(withID: client.userID) {
@@ -723,6 +749,7 @@ public class ChatsController: TableController {
         if let chat = self.chat(withID: chatID) {
             chat.removeClient(client.userID)
             clearTypingState(forUserID: client.userID, inChatID: chatID, broadcastStop: true)
+            App?.federationController?.userLeft(client.userID, chat)
 
             if broadcastLeave {
                 chat.withClients { chatClient in
@@ -873,6 +900,7 @@ public class ChatsController: TableController {
 
                 App.serverController.send(message: reply, client: toClient)
             }
+            App.federationController?.relayTopic(chat)
 
         } catch let error {
             Logger.error("Database error: \(error)")
@@ -913,6 +941,8 @@ public class ChatsController: TableController {
             return
         }
 
+        guard App.federationController?.kicks(message, from: client) != true else { return }
+
         guard let target = App.clientsController.user(withID: targetUserID) else {
             App.serverController.replyError(client: client, error: "wired.error.user_not_found", message: message)
             return
@@ -946,6 +976,7 @@ public class ChatsController: TableController {
 
         chat.removeClient(target.userID)
         clearTypingState(forUserID: target.userID, inChatID: chatID, broadcastStop: true)
+        App.federationController?.userLeft(target.userID, chat)
         App.serverController.replyOK(client: client, message: message)
     }
 

@@ -30,7 +30,7 @@ extension FederationController {
             return replyError("wired.error.invalid_message", to: client, message)
         }
         submit(message, "submit_thread", ["wired.board.board": board, "wired.board.subject": subject, "wired.board.text": text],
-               toBoard: board, in: branch, from: client, user) { server in
+               to: Place(branch: branch, board: board, client: client, user: user)) { server in
             server.recordEvent(.boardAddedThread, client: client, parameters: [subject, branch.path(of: board)])
         }
     }
@@ -64,7 +64,7 @@ extension FederationController {
             fields["wired.board.post"] = post
         }
         guard !deed.isOfPost || fields["wired.board.post"] != nil else { return replyError("wired.error.invalid_message", to: client, message) }
-        submit(message, deed.message, fields, toBoard: header.board, in: branch, from: client, user) { server in
+        submit(message, deed.message, fields, to: Place(branch: branch, board: header.board, client: client, user: user)) { server in
             guard let event = deed.event else { return }
             server.recordEvent(event, client: client, parameters: [header.subject, branch.path(of: header.board)])
         }
@@ -82,11 +82,18 @@ extension FederationController {
         }
     }
 
-    // Sends what a user wrote, and answers them once the other server has it, or has not.
-    // swiftlint:disable:next function_parameter_count
-    private func submit(_ request: P7Message, _ name: String, _ fields: [String: Any], toBoard board: String, in branch: Branch,
-                        from client: Client, _ user: User, then record: @escaping (ServerController) -> Void) {
-        guard mayWrite(user, from: client), let number = user.id, branch.boards.isWritable(board),
+    /// Where a user writes.
+    private struct Place {
+        let branch: Branch
+        let board: String
+        let client: Client
+        let user: User
+    }
+
+    /// Sends what a user wrote, and answers them once the other server has it, or has not.
+    private func submit(_ request: P7Message, _ name: String, _ fields: [String: Any], to place: Place, then record: @escaping (ServerController) -> Void) {
+        let branch = place.branch, client = place.client, user = place.user
+        guard mayWrite(user, from: client), let number = user.id, branch.boards.isWritable(place.board),
               // The files would stay here: better none than a thread that names some nobody can open.
               App?.attachmentsController?.attachmentIDsFromMessage(request)?.isEmpty != false else {
             return replyError("wired.error.permission_denied", to: client, request)

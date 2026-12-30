@@ -48,6 +48,9 @@ final class OutgoingLink {
     private var lastRequest: UInt32 = 0
     private static let maxRequests = 64
     private var submissions: [UInt32: (Answer) -> Void] = [:]
+    /// Messages of `tell` that wait.
+    private var untold = 0
+    private static let maxUntold = 1000
     /// Reads the identifiers given to the users of this server.
     private(set) lazy var seal = controller.identity.map { AuthorSeal(identity: $0, peer: server.fingerprints.identity) }
 
@@ -214,6 +217,7 @@ final class OutgoingLink {
         // A whole list of threads at once, then what a very busy server says.
         var pace = LinkPace(perSecond: 100, burst: Double(LinkLimits.threads + LinkLimits.boards) * 1.5)
         var snapshot: RemoteBoards?
+        var knowsChats = false
         while let message = try? socket.readMessage(timeout: timing.silence, enforceDeadline: true) {
             guard !stopped else { return .over }
             let wait = pace.spend(Self.cost(of: message))
@@ -236,6 +240,8 @@ final class OutgoingLink {
                 if !receiveOutcome(message) { receiveAnswer(message, on: socket) }
             case "wired.federation.thread", "wired.federation.post_list", "wired.federation.post_list.done":
                 receiveAnswer(message, on: socket)
+            case _ where receiveChat(message, knowsChats):
+                knowsChats = knowsChats || message.name == "wired.federation.chats"
             case "wired.send_ping":
                 writer.async { _ = socket.write(P7Message(withName: "wired.ping", spec: socket.spec)) }
             default:
@@ -244,6 +250,19 @@ final class OutgoingLink {
             }
         }
         return stopped ? .over : .closed
+    }
+
+    /// - Parameter isKnown: Whether the chats were already listed in this session.
+    /// - Returns: `false` when it is not about chats.
+    private func receiveChat(_ message: P7Message, _ isKnown: Bool) -> Bool {
+        if message.name == "wired.federation.chats" {
+            controller.received(OfferedChats(from: message), from: server, isNewSession: !isKnown)
+            return true
+        }
+        // Before the list, nothing is known to be shared in this session.
+        guard message.name?.hasPrefix("wired.federation.chat_") == true else { return false }
+        if isKnown { controller.receivedChat(message, from: server, seal: seal) }
+        return true
     }
 
     private static func cost(of message: P7Message) -> Double {
@@ -256,16 +275,16 @@ final class OutgoingLink {
 
     // MARK: - What users write
 
-    /// Sends what a user wrote. `completion` is called once, at once when the other server is away.
+    /// Sends what a user wrote. `completion` is called once, on another thread, soon when the other server is away.
     func submit(_ message: P7Message, completion: @escaping (Answer) -> Void) {
         condition.lock()
         guard isOpen, let socket else {
             condition.unlock()
-            return completion(.refused("wired.error.link_unreachable"))
+            return writer.async { completion(.refused("wired.error.link_unreachable")) }
         }
         guard submissions.count < Self.maxRequests else {
             condition.unlock()
-            return completion(.refused("wired.error.link_busy"))
+            return writer.async { completion(.refused("wired.error.link_busy")) }
         }
         lastRequest &+= 1
         let id = lastRequest
@@ -274,6 +293,25 @@ final class OutgoingLink {
         message.addParameter(field: "wired.transaction", value: id)
         writer.async { _ = socket.write(message) }
         writer.asyncAfter(deadline: .now() + FederationTiming.current.thread) { [weak self] in self?.takeSubmission(id)?(.lost) }
+    }
+
+    /// Sends something that needs no answer, unless the other server is away. A server that does not read is
+    /// not waited for.
+    func tell(_ message: P7Message) {
+        condition.lock()
+        defer { condition.unlock() }
+        guard isOpen, let socket else { return }
+        guard untold < Self.maxUntold else {
+            Logger.warning("Linked server \(server.name) does not read what it is sent: closing the connection")
+            return socket.abort()
+        }
+        untold += 1
+        writer.async {
+            _ = socket.write(message)
+            self.condition.lock()
+            self.untold -= 1
+            self.condition.unlock()
+        }
     }
 
     private func takeSubmission(_ id: UInt32) -> ((Answer) -> Void)? {

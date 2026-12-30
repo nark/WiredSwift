@@ -229,7 +229,10 @@ extension ServerController {
         }
 
         guard let userID = message.uint32(forField: "wired.user.id") else { return }
-        guard let client = App.clientsController.user(withID: userID) else { return }
+        guard let client = App.clientsController.user(withID: userID) else {
+            _ = App.federationController?.answersInfo(message, from: fromClient)
+            return
+        }
 
         let response = P7Message(withName: "wired.user.info", spec: self.spec)
 
@@ -328,6 +331,7 @@ extension ServerController {
     }
 
     func receiveUserBanUser(client: Client, message: P7Message) {
+        guard App.federationController?.bans(message, from: client) != true else { return }
         guard let (_, target, disconnectMessage) = self.validateModerationTarget(
             client: client,
             message: message,
@@ -395,7 +399,9 @@ extension ServerController {
         }
 
         guard let target = App.clientsController.user(withID: targetUserID) else {
-            self.replyError(client: client, error: "wired.error.user_not_found", message: message)
+            // Somebody of another server is not connected to this one.
+            let isRemote = App.federationController?.person(targetUserID) != nil
+            self.replyError(client: client, error: isRemote ? "wired.error.permission_denied" : "wired.error.user_not_found", message: message)
             return nil
         }
 
@@ -412,6 +418,7 @@ extension ServerController {
     /// The icon is by far the largest part and rarely changes: it is sent only when it did.
     /// Clients keep the icon they already have, received when the user or they joined.
     func sendUserStatus(forClient client: Client, includingIcon: Bool = false) {
+        App.federationController?.userChanged(client, withIcon: includingIcon)
         let recipients = App.clientsController.broadcastRecipients()
         for chat in App.chatsController.publicChats {
             let full = userStatus(of: client, in: chat, includingIcon: includingIcon, showsPath: true)

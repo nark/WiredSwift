@@ -86,6 +86,14 @@ struct AuthorSeal {
         return number.reduce(Int64(0)) { $0 << 8 | Int64($1) }
     }
 
+    /// Stands for the session of somebody who shares the account of the visitors with others.
+    func visitor(_ session: UInt32) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: Data("visitor \(Self.run) \(session)".utf8), using: key))
+    }
+
+    /// The numbers of the sessions begin again with each start of the server.
+    private static let run = UUID().uuidString
+
     private func tag(_ use: String, _ data: Data) -> Data {
         Data(HMAC<SHA256>.authenticationCode(for: Data(use.utf8) + data, using: key).prefix(16))
     }

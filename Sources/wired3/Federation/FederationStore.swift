@@ -52,6 +52,11 @@ struct LinkedServer: Equatable {
         var ownerRead = true
         var groupRead = true
         var everyoneRead = true
+
+        func canRead(_ user: User) -> Bool {
+            Board(path: name, owner: owner, group: group, ownerRead: ownerRead, groupRead: groupRead, everyoneRead: everyoneRead)
+                .canRead(user: user.username ?? "", group: user.group ?? "")
+        }
     }
 
     let id: String
@@ -93,7 +98,7 @@ final class FederationStore {
     static let memory: TimeInterval = 30 * 86400
 
     private let database: DatabaseController
-    private var queue: DatabaseQueue { database.dbQueue }
+    var queue: DatabaseQueue { database.dbQueue }
 
     init(database: DatabaseController) {
         self.database = database
@@ -154,7 +159,10 @@ final class FederationStore {
         try queue.write { db in
             try db.execute(sql: "UPDATE federation_peers SET status = ?, unlinked_at = ? WHERE id = ?",
                            arguments: [status.rawValue, status == .unlinked ? Date().timeIntervalSince1970 : nil, id])
-            if status == .unlinked { try db.execute(sql: "DELETE FROM federation_shares WHERE peer_id = ?", arguments: [id]) }
+            if status == .unlinked {
+                try db.execute(sql: "DELETE FROM federation_shares WHERE peer_id = ?", arguments: [id])
+                try db.execute(sql: "DELETE FROM federation_chats WHERE peer_id = ?", arguments: [id])
+            }
         }
     }
 

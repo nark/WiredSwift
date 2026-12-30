@@ -78,6 +78,9 @@ enum WiredMigrations {
         migrator.registerMigration("v24_federation_writing") { db in
             try WiredMigrations.v24(db)
         }
+        migrator.registerMigration("v25_federation_chats") { db in
+            try WiredMigrations.v25(db)
+        }
     }
 
     static func v2(_ db: Database) throws {

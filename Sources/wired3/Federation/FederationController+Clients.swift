@@ -158,11 +158,11 @@ extension FederationController {
         reply(P7Message(withName: "wired.okay", spec: spec), to: client, request)
     }
 
-    private func replyAway(to client: Client, _ request: P7Message) {
+    func replyAway(to client: Client, _ request: P7Message) {
         guard !Self.isRecent(client) else { return replyError("wired.error.link_unreachable", to: client, request) }
         // The number would mean nothing to it: one it knows, with words.
         let error = Self.error("wired.error.internal_error", spec: spec)
-        error.addParameter(field: "wired.error.string", value: "The server this board comes from cannot be reached at the moment.")
+        error.addParameter(field: "wired.error.string", value: "The server this comes from cannot be reached at the moment.")
         reply(error, to: client, request)
     }
 
@@ -220,15 +220,21 @@ extension FederationController {
             state.links[server.id]?.server.branch = server.branch
         }
         announce(from: before, to: branch(server.id))
+        announceChats(of: server.fingerprints.identity)
         broadcastLinksChanged()
     }
 
-    /// Shows what a linked server shares. Call in `work`.
+    /// Shows what a linked server shares, or hides it. Call in `work`.
     /// - Returns: `false` when there is no such link.
-    func show(_ id: String) throws -> Bool {
+    func show(_ id: String, _ isShown: Bool = true) throws -> Bool {
         guard var server = link(id)?.server else { return false }
-        guard !server.shown else { return true }
-        server.shown = true
+        guard server.shown != isShown else { return true }
+        server.shown = isShown
+        guard isShown else {
+            try store.setBranch(server.branch, shown: false, of: id)
+            show(server)
+            return true
+        }
         // A board may have taken the name while the branch was hidden.
         if boards.getBoardInfo(path: server.branch.name) != nil { server.branch.name = freeBranchName(for: server) }
         try store.setBranch(server.branch, shown: true, of: id)

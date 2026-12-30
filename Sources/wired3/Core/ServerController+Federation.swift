@@ -124,6 +124,7 @@ extension ServerController {
             reply.addParameter(field: "wired.federation.created", value: server.createdAt)
             reply.addParameter(field: "wired.federation.shared_boards", value: link.shares.keys.sorted())
             reply.addParameter(field: "wired.federation.offered_boards", value: link.boards.topLevel)
+            addChats(of: link, to: reply, federation)
             self.reply(client: client, reply: reply, message: message)
         }
         self.reply(client: client, reply: P7Message(withName: "wired.federation.link_list.done", spec: self.spec), message: message)
@@ -151,7 +152,7 @@ extension ServerController {
         }
         federation.work.async {
             do {
-                if try federation.show(id) {
+                if try federation.show(id, message.bool(forField: "wired.federation.shown") ?? true) {
                     self.replyOK(client: client, message: message)
                 } else {
                     self.replyError(client: client, error: "wired.error.link_not_found", message: message)
@@ -179,6 +180,7 @@ extension ServerController {
     }
 
     private func receiveGetShares(_ client: Client, _ message: P7Message, _ federation: FederationController) {
+        guard message.uint32(forField: "wired.chat.id") == nil else { return receiveGetChatShares(client, message, federation) }
         guard let path = boardToShare(client, message, federation) else { return }
         let reply = P7Message(withName: "wired.federation.board_shares", spec: self.spec)
         reply.addParameter(field: "wired.board.board", value: path)
@@ -189,6 +191,7 @@ extension ServerController {
     }
 
     private func receiveSetShares(_ client: Client, _ message: P7Message, _ federation: FederationController) {
+        guard message.uint32(forField: "wired.chat.id") == nil else { return receiveSetChatShares(client, message, federation) }
         guard let path = boardToShare(client, message, federation) else { return }
         // Absent and empty are the same thing on the wire: shared with nobody.
         let links = (message.stringList(forField: "wired.federation.links") ?? []).filter { !$0.isEmpty }.map { LinkLimits.uuid($0) }

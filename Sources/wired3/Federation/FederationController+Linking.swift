@@ -114,6 +114,7 @@ extension FederationController {
         change { state in
             if state.links[id]?.incoming === session { state.links[id]?.incoming = nil }
         }
+        visitorsAreAway(of: session)
     }
 
     // MARK: - The server that invites
@@ -271,6 +272,7 @@ extension FederationController {
                 var link = Link(server: server)
                 link.shares = former?.shares ?? [:]
                 link.writable = former?.writable ?? []
+                link.chats = former?.chats ?? [:]
                 link.boards = former?.boards ?? RemoteBoards()
                 link.isAvailable = former?.isAvailable ?? false
                 state.links[id] = link
@@ -279,6 +281,7 @@ extension FederationController {
             former?.incoming?.close()
             announce(from: before, to: branch(id))
             announceSharedWith()
+            announceChats(of: server.fingerprints.identity)
             Logger.info("Linked with \(server.name) (\(server.address))")
             record(.federationLinkedServer, server)
             broadcastLinksChanged()

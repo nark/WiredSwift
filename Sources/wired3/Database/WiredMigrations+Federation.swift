@@ -46,4 +46,24 @@ extension WiredMigrations {
             t.add(column: "writable", .boolean).notNull().defaults(to: false)
         }
     }
+
+    // v25: Public chats shared with linked servers, and those of their users who may not come back in
+    //      them. Somebody is known by what their server gave to stand for their account; the name is for
+    //      the administrator.
+    static func v25(_ db: Database) throws {
+        try db.create(table: "federation_chats") { t in
+            t.column("id", .text).primaryKey()
+            t.column("peer_id", .text).notNull().references("federation_peers", onDelete: .cascade, onUpdate: .cascade)
+            t.column("chat_id", .integer).notNull()
+            t.column("writable", .boolean).notNull()
+            t.uniqueKey(["peer_id", "chat_id"])
+        }
+        try db.create(table: "federation_bans") { t in
+            t.column("name", .text).primaryKey()
+            t.column("fingerprint", .text).notNull()
+            t.column("author", .blob).notNull()
+            t.column("expiration_date", .datetime)
+            t.uniqueKey(["fingerprint", "author"])
+        }
+    }
 }

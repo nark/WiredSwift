@@ -28,7 +28,9 @@ extension ServerController {
 
         guard let recipientID = message.uint32(forField: "wired.user.id"),
               let recipient = App.clientsController.user(withID: recipientID) else {
-            App.serverController.replyError(client: client, error: "wired.error.user_not_found", message: message)
+            // Private messages do not go to other servers.
+            let isRemote = message.uint32(forField: "wired.user.id").flatMap { App.federationController?.person($0) } != nil
+            App.serverController.replyError(client: client, error: isRemote ? "wired.error.permission_denied" : "wired.error.user_not_found", message: message)
             return
         }
 

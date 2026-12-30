@@ -75,7 +75,7 @@ extension FederationController {
         if isChanged { broadcastLinksChanged() }
     }
 
-    private func tell(_ announcement: IncomingLink.Announcement, where isConcerned: (Link) -> Bool = { !$0.shares.isEmpty }) {
+    func tell(_ announcement: IncomingLink.Announcement, where isConcerned: (Link) -> Bool = { !$0.shares.isEmpty }) {
         let sessions = read { state in
             state.links.values.filter { $0.incoming != nil && isConcerned($0) }.compactMap(\.incoming)
         }
