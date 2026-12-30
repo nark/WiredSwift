@@ -85,6 +85,21 @@ public class DatabaseController {
         }
     }
 
+    /// Makes the database, and what SQLite and the snapshots keep beside it, readable by the account
+    /// of the server alone. SQLite gives the files it creates later the mode of the database.
+    func restrictToOwner() throws {
+        guard !isRestrictedToOwner else { return }
+        for path in [baseURL.path, baseURL.path + "-wal", baseURL.path + "-shm", snapshotURL.path]
+        where FileManager.default.fileExists(atPath: path) {
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+        }
+    }
+
+    private var isRestrictedToOwner: Bool {
+        let mode = (try? FileManager.default.attributesOfItem(atPath: baseURL.path))?[.posixPermissions] as? NSNumber
+        return mode.map { $0.intValue & 0o077 == 0 } ?? false
+    }
+
     public var snapshotURL: URL {
         baseURL.appendingPathExtension("bak")
     }
@@ -99,6 +114,8 @@ public class DatabaseController {
 
         // The previous snapshot stays in place until the new one is complete.
         do {
+            // Never more open than the database it copies, from the first instant.
+            if isRestrictedToOwner { try PrivateFile.create(Data(), atPath: tmpURL.path) }
             let destination = try DatabaseQueue(path: tmpURL.path)
             try dbQueue.backup(to: destination)
             try destination.close()

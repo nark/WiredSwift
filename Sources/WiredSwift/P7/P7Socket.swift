@@ -1993,7 +1993,7 @@ public class P7Socket: NSObject {
         let acknowledgeMsg: P7Message
         do {
             acknowledgeMsg = try self.readHandshakeReply()
-        } catch let error as Socket.Error {
+        } catch let error as Socket.Error where error.errno == ECONNRESET {
             // The connection was closed on the proof: a wrong password is told in no other way.
             self.rejectedPassword = true
             throw error
