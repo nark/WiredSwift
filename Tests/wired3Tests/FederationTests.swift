@@ -52,6 +52,46 @@ final class FederationTests: XCTestCase {
         XCTAssertEqual(shown(["A": true, "A/Gone/Child": true], "A"), ["A": "A"])
     }
 
+    func testWhereTheOthersMayWrite() {
+        let boards = ["A": true, "A/Open": true, "A/News": true, "A/News/Open": true, "B": true, "B/Open": true]
+        let shared = SharedBoards(boards: boards, shares: ["A": "1", "B": "2"], writable: ["A"], writableByAll: ["A", "A/Open", "A/News/Open", "B", "B/Open"])
+        XCTAssertEqual(shared.entries.filter(\.isWritable).map(\.path), ["A", "A/Open"])
+        XCTAssertFalse(shared.isWritable("B"))
+        // A tick on the board itself is enough.
+        XCTAssertTrue(SharedBoards(boards: ["A": false], shares: ["A": "1"], writable: ["A"]).isWritable("A"))
+    }
+
+    // MARK: - Authors
+
+    func testIdentifiersOfAuthors() throws {
+        let seal = AuthorSeal(secret: Data(repeating: 1, count: 32)), other = AuthorSeal(secret: Data(repeating: 2, count: 32))
+        for user in [Int64(1), 2, 300, .max] {
+            let id = seal.id(of: user)
+            XCTAssertEqual(id, seal.id(of: user))
+            XCTAssertEqual(seal.user(id), user)
+            XCTAssertNil(other.user(id))
+            for index in id.indices {
+                var changed = id
+                changed[index] ^= 1
+                XCTAssertNil(seal.user(changed))
+            }
+        }
+        for id in [Data(), Data(count: 24), Data(count: 100)] { XCTAssertNil(seal.user(id)) }
+
+        let login = RemoteLogin(server: String(repeating: "a", count: 64), author: seal.id(of: 7))
+        XCTAssertEqual(RemoteLogin(login.login), login)
+        XCTAssertTrue(ReservedIdentifier.isReserved(login.login))
+        for text in ["guest", "peer:", "peer:a:xyz", "link:a:00", "peer:a:0"] { XCTAssertNil(RemoteLogin(text), text) }
+    }
+
+    func testPaceRefusesWithoutSpending() {
+        let start = Date()
+        var pace = LinkPace(perSecond: 1, burst: 3)
+        XCTAssertTrue(pace.accepts(3, now: start))
+        for _ in 0..<5 { XCTAssertFalse(pace.accepts(1, now: start)) }
+        XCTAssertTrue(pace.accepts(1, now: start.addingTimeInterval(1.1)))
+    }
+
     func testSharedBoardsAreBounded() {
         let boards = Dictionary(uniqueKeysWithValues: (0..<800).map { ("A/\($0)", true) } + [("A", true)])
         XCTAssertEqual(SharedBoards(boards: boards, shares: ["A": "x"]).entries.count, SharedBoards.limit)

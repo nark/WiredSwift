@@ -479,6 +479,156 @@ final class FederationIntegrationTests: SerializedIntegrationTestCase {
         }
     }
 
+    // MARK: - Writing
+
+    func testWritingInASharedBoard() throws {
+        let (link, thread) = try share()
+        let tools = "\(branch)/Tools", garden = "Integration Test Server"
+        func isWritable(_ client: TestClient, _ board: String) throws -> Bool? { try client.board(board)?.bool(forField: "wired.board.writable") }
+        func shares(_ board: String) throws -> P7Message? { try worker.ask("wired.federation.get_shares", ["wired.board.board": board]).first }
+        // What was shared without a word about it is read only; for a new share, the box is proposed.
+        XCTAssertEqual(try shares("Tools")?.bool(forField: "wired.federation.writable"), false)
+        try worker.addBoard("Other")
+        XCTAssertEqual(try shares("Other")?.bool(forField: "wired.federation.writable"), true)
+        try worker.addBoard("News", everyone: false)
+        XCTAssertEqual(try shares("News")?.bool(forField: "wired.federation.writable"), false)
+        XCTAssertEqual(try gardener.refusal("wired.board.add_post", ["wired.board.thread": thread, "wired.board.text": "x"]), "permission_denied")
+
+        gardener.forget()
+        try worker.share("Tools", with: [link], writable: true)
+        XCTAssertEqual(try shares("Tools")?.bool(forField: "wired.federation.writable"), true)
+        _ = try gardener.hear("wired.board.board_info_changed") { $0.string(forField: "wired.board.board") == self.branch }
+        XCTAssertEqual(try isWritable(gardener, tools), true)
+        XCTAssertEqual(try isWritable(gardener, branch), false)
+
+        // A thread: their own here, that of somebody of the other server there.
+        try gardener.ask("wired.board.add_thread", ["wired.board.board": tools, "wired.board.subject": "Saws", "wired.board.text": "Which?"])
+        let mine = try gardener.hear("wired.board.thread_added")
+        XCTAssertEqual(mine.bool(forField: "wired.board.own_thread"), true)
+        XCTAssertNil(mine.string(forField: "wired.federation.author"))
+        XCTAssertEqual(mine.string(forField: "wired.user.nick"), "Inès")
+        let saws = try XCTUnwrap(mine.uuid(forField: "wired.board.thread"))
+        let theirs = try worker.hear("wired.board.thread_added") { $0.string(forField: "wired.board.subject") == "Saws" }
+        XCTAssertEqual(theirs.string(forField: "wired.federation.author"), garden)
+        XCTAssertEqual(theirs.bool(forField: "wired.board.own_thread"), false)
+        XCTAssertEqual(theirs.string(forField: "wired.board.board"), "Tools")
+        XCTAssertEqual(try gardener.threads(in: tools).last?.bool(forField: "wired.board.own_thread"), true)
+
+        // A reply, in a thread of the other server.
+        try gardener.ask("wired.board.add_post", ["wired.board.thread": thread, "wired.board.text": "The small one"])
+        let heard = try worker.hear("wired.board.thread_changed") { $0.string(forField: "wired.board.text") == "The small one" }
+        XCTAssertEqual(heard.string(forField: "wired.federation.author"), garden)
+        let ownEcho = try gardener.hear("wired.board.thread_changed") { $0.string(forField: "wired.board.text") == "The small one" }
+        XCTAssertEqual(ownEcho.bool(forField: "wired.board.own_post"), true)
+        let post = try XCTUnwrap(gardener.posts(thread).first)
+        XCTAssertEqual(post.bool(forField: "wired.board.own_post"), true)
+        XCTAssertNil(post.string(forField: "wired.federation.author"))
+        XCTAssertEqual(try worker.posts(thread).first?.string(forField: "wired.federation.author"), garden)
+        let uuid = try XCTUnwrap(post.uuid(forField: "wired.board.post"))
+
+        // Another user of the same server cannot touch it, nor can the author touch what others wrote.
+        self.garden.ensurePrivilegedUser(username: "second", password: "secret")
+        let second = try TestClient(port: self.garden.port, username: "second", password: "secret")
+        defer { second.close() }
+        XCTAssertEqual(try second.posts(thread).first?.bool(forField: "wired.board.own_post"), false)
+        XCTAssertNil(try second.posts(thread).first?.string(forField: "wired.federation.author"))
+        let edit = ["wired.board.thread": thread, "wired.board.post": uuid, "wired.board.text": "The big one"]
+        XCTAssertEqual(try second.refusal("wired.board.edit_post", edit), "permission_denied")
+        XCTAssertEqual(try second.refusal("wired.board.delete_thread", ["wired.board.thread": saws]), "permission_denied")
+        XCTAssertEqual(try gardener.refusal("wired.board.delete_thread", ["wired.board.thread": thread]), "permission_denied")
+        XCTAssertEqual(try gardener.refusal("wired.board.move_thread", ["wired.board.thread": saws, "wired.board.new_board": "Welcome"]), "permission_denied")
+
+        try gardener.ask("wired.board.edit_post", edit)
+        XCTAssertEqual(try gardener.texts(thread), ["Which one?", "The big one"])
+        XCTAssertEqual(try worker.texts(thread), ["Which one?", "The big one"])
+        try gardener.ask("wired.board.edit_thread", ["wired.board.thread": saws, "wired.board.subject": "Old saws", "wired.board.text": "Which one?"])
+        try eventually("the subject has changed") { try gardener.subjects(in: tools).contains("Old saws") }
+
+        // Reactions.
+        try gardener.ask("wired.board.add_reaction", ["wired.board.thread": thread, "wired.board.reaction.emoji": "👍"])
+        XCTAssertEqual(try worker.hear("wired.board.reaction_added").string(forField: "wired.board.reaction.nick"), "Inès · \(garden)")
+        func reaction(_ client: TestClient) throws -> Bool? {
+            try client.ask("wired.board.get_reactions", ["wired.board.thread": thread]).first?.bool(forField: "wired.board.reaction.is_own")
+        }
+        XCTAssertEqual(try reaction(gardener), true)
+        XCTAssertEqual(try reaction(second), false)
+        XCTAssertEqual(try reaction(worker), false)
+        try gardener.ask("wired.board.add_reaction", ["wired.board.thread": thread, "wired.board.reaction.emoji": "👍"])
+        XCTAssertNil(try reaction(gardener))
+
+        // Those who look after the origin moderate what comes from elsewhere as the rest.
+        try worker.ask("wired.board.edit_post", ["wired.board.post": uuid, "wired.board.text": "Moderated"])
+        try eventually("the change is there") { try gardener.texts(thread).last == "Moderated" }
+        XCTAssertEqual(try gardener.posts(thread).first?.bool(forField: "wired.board.own_post"), true)
+        XCTAssertEqual(try worker.ask("wired.board.search", ["wired.board.query": "Moderated"]).first?.string(forField: "wired.federation.author"), garden)
+
+        try gardener.ask("wired.board.delete_post", ["wired.board.thread": thread, "wired.board.post": uuid])
+        XCTAssertEqual(try worker.texts(thread), ["Which one?"])
+        try gardener.ask("wired.board.delete_thread", ["wired.board.thread": saws])
+        XCTAssertEqual(try worker.subjects(in: "Tools"), ["Lathes"])
+
+        // Read only again.
+        try worker.share("Tools", with: [link], writable: false)
+        try eventually("the board is read only") { try isWritable(gardener, tools) == false }
+        XCTAssertEqual(try gardener.refusal("wired.board.add_post", ["wired.board.thread": thread, "wired.board.text": "x"]), "permission_denied")
+    }
+
+    func testWhoMayNotWriteInASharedBoard() throws {
+        let (link, thread) = try share()
+        let tools = "\(branch)/Tools"
+        try worker.share("Tools", with: [link], writable: true)
+        // The users of the origin cannot write in this one: those of other servers cannot either.
+        var staff = TestClient.permissions("Tools/News", everyone: true)
+        staff["wired.board.everyone.write"] = false
+        try worker.ask("wired.board.add_board", staff)
+        try eventually("both boards are there") {
+            try gardener.board(tools + "/News") != nil && gardener.board(tools)?.bool(forField: "wired.board.writable") == true
+        }
+        XCTAssertEqual(try gardener.board(tools + "/News")?.bool(forField: "wired.board.writable"), false)
+
+        garden.ensurePrivilegedUser(username: "reader", password: "secret", without: ["wired.account.board.add_threads", "wired.account.board.add_posts",
+                                                                                      "wired.account.board.add_reactions"])
+        let guest = try XCTUnwrap(App.usersController.userWithPrivileges(withUsername: "guest"))
+        for privilege in ["read_boards", "add_threads", "add_posts"] {
+            XCTAssertTrue(App.usersController.setUserPrivilege("wired.account.board." + privilege, value: true, for: guest))
+        }
+        let reader = try TestClient(port: garden.port, username: "reader", password: "secret")
+        let visitor = try TestClient(port: garden.port, username: "guest", password: "")
+        let old = try signIn(specPath: olderSpecification("3.5", without: ["3.6"], in: garden.rootURL))
+        defer { [reader, visitor, old].forEach { $0.close() } }
+        for (client, isWritable) in [(reader, true), (visitor, false), (old, false)] {
+            XCTAssertEqual(try client.board(tools)?.bool(forField: "wired.board.writable"), isWritable)
+            for (name, fields) in [("add_thread", ["wired.board.board": tools, "wired.board.subject": "x", "wired.board.text": "x"]),
+                                   ("add_post", ["wired.board.thread": thread, "wired.board.text": "x"]),
+                                   ("add_reaction", ["wired.board.thread": thread, "wired.board.reaction.emoji": "👍"])] {
+                XCTAssertEqual(try client.refusal("wired.board." + name, fields), "permission_denied", name)
+            }
+        }
+        XCTAssertEqual(try gardener.refusal("wired.board.add_thread", ["wired.board.board": branch, "wired.board.subject": "x", "wired.board.text": "x"]),
+                       "permission_denied")
+        XCTAssertEqual(try gardener.refusal("wired.board.add_post", ["wired.board.thread": thread, "wired.board.text": "x",
+                                                                     "wired.attachment.ids": [UUID().uuidString]]), "permission_denied")
+        XCTAssertEqual(try worker.texts(thread), ["Which one?"])
+
+        // Away: said at once.
+        workshop.stop()
+        try eventually("the server is away") { try state(gardener) == 1 }
+        let start = Date()
+        XCTAssertEqual(try gardener.refusal("wired.board.add_post", ["wired.board.thread": thread, "wired.board.text": "x"]), "link_unreachable")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1)
+
+        // The box and the authors are still there after a restart.
+        try workshop.start()
+        try eventually("the server is back") { try state(gardener) == 0 }
+        try gardener.ask("wired.board.add_post", ["wired.board.thread": thread, "wired.board.text": "Back"])
+        workshop.stop()
+        try workshop.start()
+        worker.close()
+        worker = try workshop.signIn()
+        XCTAssertEqual(try worker.posts(thread).first?.string(forField: "wired.federation.author"), "Integration Test Server")
+        try eventually("the post is still theirs") { (try? gardener.posts(thread).first?.bool(forField: "wired.board.own_post")) == true }
+    }
+
     func testReportingWhatAnotherServerShares() throws {
         let (_, thread) = try share()
         garden.ensurePrivilegedUser(username: "moderator", password: "secret")
