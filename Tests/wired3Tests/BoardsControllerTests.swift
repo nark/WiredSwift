@@ -1,8 +1,19 @@
 import XCTest
+import GRDB
 import WiredSwift
 @testable import wired3Lib
 
 final class BoardsControllerTests: XCTestCase {
+    /// Without the column that says where an author is from, no thread could be read.
+    func testTablesThatCannotBeUpdatedAreNoticed() throws {
+        let path = NSTemporaryDirectory() + UUID().uuidString + ".db"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        XCTAssertTrue(BoardsController(databasePath: path).hasOrigins)
+        let queue = try DatabaseQueue(path: path)
+        try queue.write { try $0.execute(sql: "ALTER TABLE board_threads RENAME TO threads; CREATE VIEW board_threads AS SELECT uuid FROM threads") }
+        XCTAssertFalse(BoardsController(databasePath: path).hasOrigins)
+    }
+
     func testBoardCRUDAndPermissionFiltering() throws {
         let (controller, _) = try makeController()
 

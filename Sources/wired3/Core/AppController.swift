@@ -126,6 +126,10 @@ public class AppController {
         self.banListController = BanListController(databaseController: self.databaseController)
         self.eventsController = EventsController(databaseController: self.databaseController)
         self.boardsController = BoardsController(databasePath: self.databaseURL.path)
+        guard self.boardsController.hasOrigins else {
+            Logger.error("Cannot update the tables of the boards")
+            throw ServerStartError.databaseUnavailable(path: self.databaseURL.path)
+        }
         self.attachmentsController = AttachmentsController(workingDirectoryPath: self.workingDirectoryPath,
                                                            databasePath: self.databaseURL.path)
         self.applyAttachmentSettings()

@@ -117,6 +117,8 @@ public class BoardsController {
     private let lock = NSLock()
     private let databasePath: String?
     public private(set) var hasSearchFTS5: Bool = false
+    /// Whether the tables say which server an author is of. The server does not start without that.
+    private(set) var hasOrigins = false
 
     /// All boards indexed by path.
     public private(set) var boards: [String: Board] = [:]
@@ -218,7 +220,7 @@ public class BoardsController {
             for statement in sql where sqlite3_exec(db, statement, nil, nil, nil) != SQLITE_OK {
                 return false
             }
-            self.addOriginColumns(db: db)
+            self.hasOrigins = self.addOriginColumns(db: db)
 
             self.hasSearchFTS5 = self.createBoardSearchIndexIfNeeded(db: db)
 
@@ -227,13 +229,15 @@ public class BoardsController {
     }
 
     /// The linked server that the author of a thread or a post is a user of. Tables of before have no such column.
-    private func addOriginColumns(db: OpaquePointer) {
+    /// - Returns: `false` when one is missing. Nothing of a board could then be read.
+    private func addOriginColumns(db: OpaquePointer) -> Bool {
         for table in ["board_threads", "board_posts"] {
             var statement: OpaquePointer?
             let isThere = sqlite3_prepare_v2(db, "SELECT origin FROM \(table) LIMIT 0;", -1, &statement, nil) == SQLITE_OK
             sqlite3_finalize(statement)
-            if !isThere { _ = sqlite3_exec(db, "ALTER TABLE \(table) ADD COLUMN origin TEXT;", nil, nil, nil) }
+            guard isThere || sqlite3_exec(db, "ALTER TABLE \(table) ADD COLUMN origin TEXT;", nil, nil, nil) == SQLITE_OK else { return false }
         }
+        return true
     }
 
     /// Migrates `board_reactions` from UNIQUE(target_uuid, target_type, emoji, login)
