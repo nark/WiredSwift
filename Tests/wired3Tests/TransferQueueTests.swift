@@ -117,4 +117,21 @@ final class TransferQueueTests: XCTestCase {
         queue.remove(2)
         XCTAssertEqual(queue.startReady(), [3])
     }
+
+    /// Half of the places, one at least: the only one there is may be taken by a linked server.
+    func testPlacesOfALinkedServer() {
+        for (limit, places) in [(1, 1), (2, 1), (3, 1), (4, 2), (0, 5)] {
+            var queue = TransferQueue()
+            queue.limit = limit
+            for id in 0..<5 { queue.add(id, person: "link", personLimit: 0, isServer: true) }
+            XCTAssertEqual(queue.startReady(), Array(0..<places), "\(limit)")
+            // What is left is for the users, and only for them.
+            for id in 10..<15 { queue.add(id, person: "A", personLimit: 0) }
+            XCTAssertEqual(queue.startReady().count, limit == 0 ? 5 : limit - places, "\(limit)")
+            // The one who waits for the only place is next, before the other files of that server.
+            guard limit == 1 else { continue }
+            queue.remove(0)
+            XCTAssertEqual(queue.startReady(), [10])
+        }
+    }
 }

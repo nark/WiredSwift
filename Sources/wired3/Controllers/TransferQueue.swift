@@ -11,7 +11,8 @@ import Foundation
 /// A free place goes to the person who has the fewest transfers running; between equals, to the one
 /// whose arrival or last transfer is the oldest. Each person's transfers start in the order they were
 /// asked for. So a person with a hundred files does not delay another one with a single file.
-/// A linked server counts as one person, and never has more than half of the places.
+/// A linked server counts as one person, and never has more than half of the places, one at least: when there is
+/// a single place, it may have it.
 struct TransferQueue {
     typealias RequestID = Int
 

@@ -105,11 +105,11 @@ extension FederationController {
         guard let outgoing = read({ $0.links[branch.id]?.outgoing }), let seal = outgoing.seal else {
             return replyError("wired.error.link_unreachable", to: client, request)
         }
-        let nick = LinkLimits.line(client.nick ?? user.username ?? "")
         let message = P7Message(withName: "wired.federation." + name, spec: spec)
         fields.forEach { message.addParameter(field: $0.key, value: $0.value) }
         message.addParameter(field: "wired.federation.author_id", value: seal.id(of: number))
-        message.addParameter(field: "wired.user.nick", value: nick.isEmpty ? user.username ?? "" : nick)
+        // Never the login, even without a nick: it is for this server only.
+        message.addParameter(field: "wired.user.nick", value: PersonCard(client).nick)
 
         let isNew = name == "submit_thread" || name == "submit_post"
         if isNew, let icon = client.icon, !LinkLimits.icon(icon).isEmpty { message.addParameter(field: "wired.user.icon", value: icon) }
@@ -131,16 +131,7 @@ extension FederationController {
         }
 
         outgoing.submit(message) { [sending] answer in
-            if let uuid, name == "submit_delete", answer == .recorded {
-                self.perform("forget what a user wrote") { try self.store.forgetWritten(uuid, on: peer) }
-            }
-            // A new one sent again is the same: the other server may have the first, with another icon.
-            if let uuid, let sending, answer != .lost, !isNew || answer != .recorded {
-                self.perform("remember what a user wrote") {
-                    try self.store.settleWritten(uuid, on: peer, sending, isRecorded: answer == .recorded)
-                }
-                if answer == .recorded, name == "submit_edit", fields["wired.board.post"] == nil { self.verifyAgain(uuid, from: branch.id) }
-            }
+            if let uuid { self.settle(uuid, name, sending, answer, on: peer, link: branch.id) }
             // Lost: the same text sent again will carry the same identifier, and be there once.
             if let key, answer != .lost { self.change { $0.links[branch.id]?.unanswered[key] = nil } }
             switch answer {
@@ -156,7 +147,19 @@ extension FederationController {
         }
     }
 
-    /// The subject of a thread is held here: one that stays as it was, though its author has changed it, is not
+    /// Keeps the proof of what was written there in step with what the other server answers.
+    private func settle(_ uuid: String, _ name: String, _ sending: UInt32?, _ answer: OutgoingLink.Answer, on peer: String, link: String) {
+        let isRecorded = answer == .recorded
+        if name == "submit_delete", isRecorded {
+            perform("forget what a user wrote") { try store.forgetWritten(uuid, on: peer) }
+        }
+        // A new one sent again is the same: the other server may have the first, with another icon.
+        guard let sending, answer != .lost, name == "submit_edit" || !isRecorded else { return }
+        perform("remember what a user wrote") { try store.settleWritten(uuid, on: peer, sending, isRecorded: isRecorded) }
+        if isRecorded { verifyAgain(uuid, from: link) }
+    }
+
+    /// The subject of a thread, not its posts, is held here: one that stays as it was, though its author has changed it, is not
     /// theirs any more. The other server is given time to show the new one.
     private func verifyAgain(_ thread: String, from id: String) {
         work.asyncAfter(deadline: .now() + FederationTiming.current.thread) { [weak self] in

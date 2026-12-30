@@ -28,6 +28,113 @@ final class FederationHostileTests: HostileServerTestCase {
         wait(for: [finished], timeout: 10)
     }
 
+    /// A server that has an invitation, and answers when it is called back once it is let to.
+    private final class Guest {
+        let identity: ServerIdentity
+        let listener: Socket
+        private let mayAnswer = DispatchSemaphore(value: 0)
+
+        init(_ folder: URL) throws {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            identity = try XCTUnwrap(ServerIdentity(workingDirectory: folder.path))
+            listener = try Socket.tcpListening(port: 0, address: "127.0.0.1")
+        }
+
+        func letAnswer() { mayAnswer.signal() }
+
+        /// - Returns: What the server that invited says in the end.
+        func accept(_ invitation: ServerInvitation) throws -> P7Message {
+            let address = "127.0.0.1:\(try listener.port())", number = invitation.number.uuidString.lowercased()
+            let socket = try LinkConnection.open(invitation.address, as: .link(number), password: invitation.token.linkPassword,
+                                                 expecting: invitation.fingerprints, spec: App.spec)
+            defer { socket.disconnect() }
+            let statement = try XCTUnwrap(LinkStatement(.link, from: XCTUnwrap(identity.fingerprints), to: invitation.fingerprints, session: socket,
+                                                        details: [number, "Guest", address]))
+            let request = P7Message(withName: "wired.federation.link", spec: App.spec)
+            request.addParameter(field: "wired.federation.invitation", value: number)
+            request.addParameter(field: "wired.federation.name", value: "Guest")
+            request.addParameter(field: "wired.federation.address", value: address)
+            request.add(try XCTUnwrap(identity.linkProof(for: statement)))
+            let secret = Secret(try XCTUnwrap(socket.callbackPassword).sha256())
+            DispatchQueue.global().async { [self] in
+                mayAnswer.wait()
+                guard let native = try? listener.accept() else { return }
+                let called = P7Socket(socket: native, spec: App.spec)
+                called.passwordProvider = secret
+                called.identityProvider = identity
+                try? called.accept(compression: .ALL, cipher: .SECURE_ONLY, checksum: .SECURE_ONLY)
+                _ = try? called.readMessage(timeout: 5, enforceDeadline: true)
+                called.disconnect()
+                withExtendedLifetime(secret) {}
+            }
+            XCTAssertTrue(socket.write(request))
+            return try socket.readMessage(timeout: 20, enforceDeadline: true)
+        }
+    }
+
+    func testOneInvitationAcceptedTwiceAtTheSameMoment() throws {
+        let federation = try XCTUnwrap(App.federationController)
+        func outcome(_ message: P7Message) -> String { message.errorName ?? message.name ?? "?" }
+        /// Both accept, each in its thread. The first is let to answer only when `meanwhile` is over.
+        func accept(_ round: Int, meanwhile: (_ second: () throws -> String) throws -> Void) throws -> [String] {
+            let invitation = try XCTUnwrap(federation.createInvitation(address: XCTUnwrap(ServerAddress("127.0.0.1:\(garden.port)")), name: "Garden")).invitation
+            let guests = try (0..<2).map { try Guest(garden.rootURL.appendingPathComponent("guest-\(round)-\($0)")) }
+            defer { guests.forEach { $0.listener.shutdown(); $0.listener.close() } }
+            guests[1].letAnswer()
+            var first = "nothing", others: [String] = []
+            let over = DispatchGroup()
+            DispatchQueue.global().async(group: over) { first = (try? outcome(guests[0].accept(invitation))) ?? "failed" }
+            let number = invitation.number.uuidString.lowercased()
+            try meanwhile {
+                try eventually("the first is being called back") { federation.read { $0.invitationsInUse.contains(number) } }
+                others.append(try outcome(guests[1].accept(invitation)))
+                return others[0]
+            }
+            guests[0].letAnswer()
+            if others.isEmpty { others.append(try outcome(guests[1].accept(invitation))) }
+            XCTAssertEqual(over.wait(timeout: .now() + 25), .success)
+            XCTAssertEqual(try federation.store.invitation(number)?.status, .used)
+            return [first] + others
+        }
+        let before = try federation.store.servers().count
+
+        // The second comes while the first is held in the middle, and has its answer before it.
+        XCTAssertEqual(try accept(0) { XCTAssertEqual(try $0(), "wired.error.invitation_used") }, ["wired.federation.link_done", "wired.error.invitation_used"])
+        XCTAssertEqual(try federation.store.servers().count, before + 1)
+        XCTAssertEqual(federation.currentLinks.count, before + 1)
+
+        // Both at full speed: whoever wins, one link each time.
+        for round in 1...10 {
+            XCTAssertEqual(try accept(round) { _ in }.sorted(), ["wired.error.invitation_used", "wired.federation.link_done"], "\(round)")
+            XCTAssertEqual(try federation.store.servers().count, before + 1 + round)
+        }
+
+        // The database alone would not let a second one in either.
+        let last = try XCTUnwrap(federation.createInvitation(address: XCTUnwrap(ServerAddress("127.0.0.1:\(garden.port)")), name: "Garden")).invitation
+        let recorded = Records()
+        DispatchQueue.concurrentPerform(iterations: 8) { index in
+            guard let identity = try? ServerIdentity(workingDirectory: self.folder("same-\(index)").path), let fingerprints = identity.fingerprints else { return }
+            let server = LinkedServer(id: UUID().uuidString.lowercased(), secret: Data(repeating: 1, count: 32), name: "\(index)", address: self.server.address,
+                                      fingerprints: fingerprints, shown: true, branch: LinkedServer.Branch(name: "Same \(index)"))
+            recorded.add((try? federation.store.add(server, using: last.number.uuidString.lowercased())) == true)
+        }
+        XCTAssertEqual(recorded.all.filter { $0 }.count, 1)
+        XCTAssertEqual(recorded.all.count, 8)
+    }
+
+    private final class Records {
+        private let lock = NSLock()
+        private var values: [Bool] = []
+        func add(_ value: Bool) { lock.withLock { values.append(value) } }
+        var all: [Bool] { lock.withLock { values } }
+    }
+
+    private func folder(_ name: String) -> URL {
+        let url = garden.rootURL.appendingPathComponent(name)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
     func testTooManyThreadsEndTheConnection() throws {
         let socket = try acceptConnection()
         defer { socket.disconnect() }
