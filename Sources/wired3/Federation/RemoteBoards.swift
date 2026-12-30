@@ -36,6 +36,9 @@ struct RemoteBoards: Equatable {
         return true
     }
 
+    /// Those that are inside no other.
+    var topLevel: [String] { boards.map(\.path).filter { !$0.contains("/") } }
+
     func contains(board: String) -> Bool { paths.contains(board) }
 
     /// Adds a thread or replaces it. The one that was quiet for longest leaves when there are too many.

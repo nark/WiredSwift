@@ -1793,6 +1793,19 @@
                 Reactions to a thread or a post, each one as a count, a space and the emoji: "3 X".
             </p7:documentation>
         </p7:field>
+        <p7:field name="wired.federation.shared_boards" type="list" listtype="string" id="12026" version="3.6">
+            <p7:documentation>
+                Paths of the boards of this server that are shared with a linked one. Only those that were chosen
+                themselves, not the boards below them that follow.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.offered_boards" type="list" listtype="string" id="12027" version="3.6">
+            <p7:documentation>
+                Names of the boards a linked server shares, at the top of its branch only. Empty when they are not
+                known, for instance after a restart and before the other server is back:
+                [field:wired.federation.offered] still tells how many there are.
+            </p7:documentation>
+        </p7:field>
     </p7:fields>
     
     <p7:collections>
@@ -4513,6 +4526,8 @@
             <p7:parameter field="wired.federation.shown" use="required" version="3.6" />
             <p7:parameter field="wired.federation.offered" use="required" version="3.6" />
             <p7:parameter field="wired.federation.created" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.shared_boards" version="3.6" />
+            <p7:parameter field="wired.federation.offered_boards" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.federation.link_list.done" id="12024" version="3.6">

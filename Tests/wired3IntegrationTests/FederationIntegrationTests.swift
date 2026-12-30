@@ -307,6 +307,32 @@ final class FederationIntegrationTests: SerializedIntegrationTestCase {
         try eventually("the moved thread is gone") { try !gardener.subjects(in: "\(branch)/Tools").contains("Moving") }
     }
 
+    func testLinkSaysWhatIsSharedBothWays() throws {
+        let (link, _) = try share()
+        try worker.addBoard("Tools/Wood")
+        try worker.addBoard("Elsewhere")
+        try worker.addBoard("Elsewhere/Inside")
+        func shared() throws -> [String] { try worker.links().first?.stringList(forField: "wired.federation.shared_boards") ?? [] }
+        func offered() throws -> [String] { try gardener.links().first?.stringList(forField: "wired.federation.offered_boards") ?? [] }
+        XCTAssertEqual(try shared(), ["Tools"])
+        worker.forget()
+        try worker.share("Elsewhere/Inside", with: [link])
+        _ = try worker.hear("wired.federation.links_changed")
+        XCTAssertEqual(try shared(), ["Elsewhere/Inside", "Tools"])
+        try eventually("both are known, without what is below") { try offered() == ["Tools", "Inside"] }
+        XCTAssertEqual(try gardener.links().first?.uint32(forField: "wired.federation.offered"), 3)
+        XCTAssertEqual(try gardener.links().first?.stringList(forField: "wired.federation.shared_boards") ?? [], [])
+
+        // The count is the same, the name is not.
+        gardener.forget()
+        worker.forget()
+        try worker.ask("wired.board.rename_board", ["wired.board.board": "Elsewhere/Inside", "wired.board.new_board": "Elsewhere/Within"])
+        _ = try gardener.hear("wired.federation.links_changed")
+        _ = try worker.hear("wired.federation.links_changed")
+        XCTAssertEqual(try offered().sorted(), ["Tools", "Within"])
+        XCTAssertEqual(try shared(), ["Elsewhere/Within", "Tools"])
+    }
+
     func testNothingIsWrittenInASharedBoard() throws {
         let (_, thread) = try share()
         let board = "\(branch)/Tools"

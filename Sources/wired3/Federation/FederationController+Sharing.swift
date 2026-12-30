@@ -28,9 +28,12 @@ extension FederationController {
 
     private func reloadShares() throws {
         let shares = try store.shares()
-        change { state in
+        let isChanged = change { state -> Bool in
+            let before = state.links.mapValues(\.shares)
             for id in state.links.keys { state.links[id]?.shares = shares[id] ?? [:] }
+            return state.links.contains { before[$0.key] != $0.value.shares }
         }
+        if isChanged { broadcastLinksChanged() }
     }
 
     private func tell(_ announcement: IncomingLink.Announcement, where isConcerned: (Link) -> Bool = { !$0.shares.isEmpty }) {

@@ -87,7 +87,7 @@ extension FederationController {
                 state.links[id]?.cache = ThreadCache()
             }
             announce(from: before, to: branch(id))
-            if count != link.server.offered { broadcastLinksChanged() }
+            if count != link.server.offered || received.topLevel != link.boards.topLevel { broadcastLinksChanged() }
         }
         linkChanged(id, to: .connected)
     }

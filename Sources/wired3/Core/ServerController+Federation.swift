@@ -122,6 +122,8 @@ extension ServerController {
             reply.addParameter(field: "wired.federation.shown", value: server.shown)
             reply.addParameter(field: "wired.federation.offered", value: UInt32(clamping: server.offered))
             reply.addParameter(field: "wired.federation.created", value: server.createdAt)
+            reply.addParameter(field: "wired.federation.shared_boards", value: link.shares.keys.sorted())
+            reply.addParameter(field: "wired.federation.offered_boards", value: link.boards.topLevel)
             self.reply(client: client, reply: reply, message: message)
         }
         self.reply(client: client, reply: P7Message(withName: "wired.federation.link_list.done", spec: self.spec), message: message)
