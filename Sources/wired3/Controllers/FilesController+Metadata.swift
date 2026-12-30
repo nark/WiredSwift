@@ -313,7 +313,21 @@ extension FilesController {
             return
         }
 
-        let subscribed = subscriptionsQueue.sync { () -> Bool in
+        guard addSubscription(of: client, to: normalizedVirtualPath, at: realPath) else {
+            App.serverController.replyError(
+                client: client,
+                error: "wired.error.internal_error",
+                message: message
+            )
+            return
+        }
+
+        App.serverController.replyOK(client: client, message: message)
+    }
+
+    /// - Returns: `false` when the client watches too many folders already.
+    func addSubscription(of client: Client, to normalizedVirtualPath: String, at realPath: String) -> Bool {
+        subscriptionsQueue.sync {
             let existing = subscribedRealPathsByClient[client.userID] ?? Set<String>()
             guard existing.count < 100 else { return false }
 
@@ -328,17 +342,6 @@ extension FilesController {
             subscribedVirtualPathsByClient[client.userID] = virtualPaths
             return true
         }
-
-        guard subscribed else {
-            App.serverController.replyError(
-                client: client,
-                error: "wired.error.internal_error",
-                message: message
-            )
-            return
-        }
-
-        App.serverController.replyOK(client: client, message: message)
     }
 
     public func unsubscribeDirectory(client: Client, message: P7Message) {
@@ -379,7 +382,21 @@ extension FilesController {
             return
         }
 
-        let isSubscribed = subscriptionsQueue.sync { () -> Bool in
+        if !removeSubscription(of: client, to: normalizedVirtualPath, at: realPath) {
+            App.serverController.replyError(
+                client: client,
+                error: "wired.error.not_subscribed",
+                message: message
+            )
+            return
+        }
+
+        App.serverController.replyOK(client: client, message: message)
+    }
+
+    /// - Returns: `false` when there was none.
+    func removeSubscription(of client: Client, to normalizedVirtualPath: String, at realPath: String) -> Bool {
+        subscriptionsQueue.sync {
             let subscribed = subscribedVirtualPathsByClient[client.userID]?[realPath]?
                 .contains(normalizedVirtualPath) ?? false
             if subscribed {
@@ -392,17 +409,6 @@ extension FilesController {
             }
             return subscribed
         }
-
-        if !isSubscribed {
-            App.serverController.replyError(
-                client: client,
-                error: "wired.error.not_subscribed",
-                message: message
-            )
-            return
-        }
-
-        App.serverController.replyOK(client: client, message: message)
     }
 
     public func unsubscribeAll(client: Client) {
@@ -453,6 +459,8 @@ extension FilesController {
                 deletedDirectories.insert(virtualPath)
             }
         }
+
+        App.federationController?.diskChanged(changedDirectories.union(deletedDirectories))
 
         for path in changedDirectories.sorted() {
             notifyDirectoryChanged(path: path)

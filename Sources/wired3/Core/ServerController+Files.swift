@@ -212,7 +212,7 @@ extension ServerController {
     }
 
     /// The totals of the account, as the list of accounts gives them.
-    private func noteTransfer(_ transfer: Transfer, client: Client, isDownload: Bool, completed: Bool) {
+    func noteTransfer(_ transfer: Transfer, client: Client, isDownload: Bool, completed: Bool) {
         guard let username = client.user?.username else { return }
         App.usersController.noteTransfer(username: username, isDownload: isDownload,
                                          bytes: transfer.actualTransferred ?? 0, completed: completed)
@@ -282,6 +282,7 @@ extension ServerController {
         }
 
         App.indexController.addIndex(forPath: realPath)
+        App.federationController?.folderCreated(normalizedPath)
         App.filesController.notifyDirectoryChanged(path: normalizedPath.stringByDeletingLastPathComponent)
         App.serverController.replyOK(client: client, message: message)
         self.recordEvent(.transferCompletedDirectoryUpload, client: client, parameters: [normalizedPath])

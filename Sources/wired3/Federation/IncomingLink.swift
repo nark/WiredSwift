@@ -13,6 +13,7 @@ final class IncomingLink {
         case removedThread(String)
         case post(String, thread: String)
         case removedPost(String, thread: String)
+        case folders
     }
 
     let server: LinkedServer
@@ -27,6 +28,10 @@ final class IncomingLink {
     private var isSending = false
     /// Threads the other server was told about. Used by `writer` only.
     private var told: Set<String> = []
+    private lazy var folders = FolderAnswers(id: server.id, controller: controller, spec: socket.spec) { [weak self] message in
+        guard let self else { return false }
+        return self.writer.sync { self.socket.write(message) }
+    }
 
     static let maxWaiting = 1000
 
@@ -52,6 +57,8 @@ final class IncomingLink {
             case "wired.send_ping":
                 writer.sync { reply(P7Message(withName: "wired.ping", spec: socket.spec), to: message) }
             case "wired.ping", "wired.okay", "wired.error":
+                break
+            case _ where folders.answers(message):
                 break
             default:
                 writer.sync { replyError("wired.error.unrecognized_message", to: message) }
@@ -99,6 +106,10 @@ final class IncomingLink {
     }
 
     private func send(_ announcement: Announcement) {
+        guard announcement != .folders else {
+            _ = socket.write(FolderAnswers.announcement(controller.sharedFolders(with: server.id), spec: socket.spec))
+            return
+        }
         let shared = controller.sharedBoards(with: server.id)
         switch announcement {
         case .all:
@@ -124,10 +135,13 @@ final class IncomingLink {
             message.addParameter(field: "wired.board.post", value: uuid)
             header.writeReplies(to: message)
             _ = socket.write(message)
+        case .folders:
+            break
         }
     }
 
     private func sendAll(_ shared: SharedBoards) {
+        _ = socket.write(FolderAnswers.announcement(controller.sharedFolders(with: server.id), spec: socket.spec))
         let shares = P7Message(withName: "wired.federation.shares", spec: socket.spec)
         shares.addParameter(field: "wired.federation.share_ids", value: shared.entries.map(\.share))
         shares.addParameter(field: "wired.federation.share_paths", value: shared.entries.map(\.shownPath))

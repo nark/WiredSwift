@@ -124,6 +124,7 @@ extension ServerController {
             reply.addParameter(field: "wired.federation.created", value: server.createdAt)
             reply.addParameter(field: "wired.federation.shared_boards", value: link.shares.keys.sorted())
             reply.addParameter(field: "wired.federation.offered_boards", value: link.boards.topLevel)
+            addFolders(of: link, to: reply, federation)
             self.reply(client: client, reply: reply, message: message)
         }
         self.reply(client: client, reply: P7Message(withName: "wired.federation.link_list.done", spec: self.spec), message: message)
@@ -179,6 +180,7 @@ extension ServerController {
     }
 
     private func receiveGetShares(_ client: Client, _ message: P7Message, _ federation: FederationController) {
+        guard message.string(forField: "wired.file.path") == nil else { return receiveGetFolderShares(client, message, federation) }
         guard let path = boardToShare(client, message, federation) else { return }
         let reply = P7Message(withName: "wired.federation.board_shares", spec: self.spec)
         reply.addParameter(field: "wired.board.board", value: path)
@@ -188,6 +190,7 @@ extension ServerController {
     }
 
     private func receiveSetShares(_ client: Client, _ message: P7Message, _ federation: FederationController) {
+        guard message.string(forField: "wired.file.path") == nil else { return receiveSetFolderShares(client, message, federation) }
         guard let path = boardToShare(client, message, federation) else { return }
         // Absent and empty are the same thing on the wire: shared with nobody.
         let links = (message.stringList(forField: "wired.federation.links") ?? []).filter { !$0.isEmpty }.map { LinkLimits.uuid($0) }

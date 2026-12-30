@@ -65,6 +65,8 @@ struct LinkedServer: Equatable {
     var shown: Bool
     /// How many boards it shares, as last known: tells a branch that is away from one that is empty.
     var offered = 0
+    /// How many folders.
+    var offeredFolders = 0
     var branch: Branch
 
     static let secretLength = 32
@@ -93,7 +95,7 @@ final class FederationStore {
     static let memory: TimeInterval = 30 * 86400
 
     private let database: DatabaseController
-    private var queue: DatabaseQueue { database.dbQueue }
+    var queue: DatabaseQueue { database.dbQueue }
 
     init(database: DatabaseController) {
         self.database = database
@@ -109,6 +111,7 @@ final class FederationStore {
                 return LinkedServer(
                     id: row["id"], secret: row["secret"], name: row["name"], address: address, fingerprints: fingerprints,
                     status: status, createdAt: Date(timeIntervalSince1970: row["created_at"]), shown: row["shown"], offered: row["offered"],
+                    offeredFolders: row["offered_folders"],
                     branch: LinkedServer.Branch(name: row["branch_name"], owner: row["branch_owner"], group: row["branch_group"],
                                                 ownerRead: row["branch_owner_read"], groupRead: row["branch_group_read"],
                                                 everyoneRead: row["branch_everyone_read"]))
@@ -134,7 +137,8 @@ final class FederationStore {
             let values: [String: DatabaseValueConvertible?] = [
                 "id": server.id, "secret": server.secret, "name": server.name, "address": server.address.description,
                 "fingerprint": server.fingerprints.identity, "fingerprint_pq": server.fingerprints.postQuantum, "status": server.status.rawValue,
-                "created_at": server.createdAt.timeIntervalSince1970, "shown": server.shown, "offered": server.offered, "branch_name": branch.name,
+                "created_at": server.createdAt.timeIntervalSince1970, "shown": server.shown, "offered": server.offered,
+                "offered_folders": server.offeredFolders, "branch_name": branch.name,
                 "branch_owner": branch.owner, "branch_group": branch.group, "branch_owner_read": branch.ownerRead,
                 "branch_group_read": branch.groupRead, "branch_everyone_read": branch.everyoneRead
             ]
@@ -154,7 +158,10 @@ final class FederationStore {
         try queue.write { db in
             try db.execute(sql: "UPDATE federation_peers SET status = ?, unlinked_at = ? WHERE id = ?",
                            arguments: [status.rawValue, status == .unlinked ? Date().timeIntervalSince1970 : nil, id])
-            if status == .unlinked { try db.execute(sql: "DELETE FROM federation_shares WHERE peer_id = ?", arguments: [id]) }
+            if status == .unlinked {
+                try db.execute(sql: "DELETE FROM federation_shares WHERE peer_id = ?", arguments: [id])
+                try db.execute(sql: "DELETE FROM federation_folders WHERE peer_id = ?", arguments: [id])
+            }
         }
     }
 

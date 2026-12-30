@@ -141,7 +141,8 @@ final class TestClient {
         for (field, value) in fields { message.addParameter(field: field, value: value) }
         XCTAssertTrue(socket.write(message))
         var answers: [P7Message] = []
-        let single = ["wired.federation.invitation", "wired.federation.board_shares", "wired.board.board_info"]
+        let single = ["wired.federation.invitation", "wired.federation.board_shares", "wired.board.board_info", "wired.federation.folder_shares",
+                      "wired.file.info", "wired.file.preview"]
         while true {
             let reply = try socket.readMessage(timeout: timeout, enforceDeadline: true)
             guard reply.uint32(forField: "wired.transaction") == transaction else {

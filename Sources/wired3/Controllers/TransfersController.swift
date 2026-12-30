@@ -178,29 +178,37 @@ public class TransfersController {
         var toldAt = ProcessInfo.processInfo.systemUptime
 
         while true {
-            guard client.state == .LOGGED_IN, client.socket.connected else { return false }
-            switch client.socket.peerActivity() {
-            case .silent: break
-            case .hasLeft: return false
-            case .hasSentData: guard answerWhileWaiting(client, message) else { return false }
-            }
-
+            guard isWaiting(client, message) else { return false }
             let (hasStarted, position) = queueLock.withLock { (entry.hasStarted, entry.position) }
             if hasStarted { return true }
 
             let now = ProcessInfo.processInfo.systemUptime
             if position != toldPosition || now - toldAt >= Self.positionInterval {
-                let reply = P7Message(withName: "wired.transfer.queue", spec: message.spec)
-                reply.addParameter(field: "wired.file.path", value: entry.transfer.path)
-                reply.addParameter(field: "wired.transfer.queue_position", value: UInt32(position))
-                if let transaction = message.uint32(forField: "wired.transaction") {
-                    reply.addParameter(field: "wired.transaction", value: transaction)
-                }
-                guard client.socket.write(reply) else { return false }
+                guard Self.tell(position, of: entry.transfer, to: client, message) else { return false }
                 (toldPosition, toldAt) = (position, now)
             }
 
             _ = entry.wakeUp.wait(timeout: .now() + Self.presenceInterval)
+        }
+    }
+
+    static func tell(_ position: Int, of transfer: Transfer, to client: Client, _ message: P7Message) -> Bool {
+        let reply = P7Message(withName: "wired.transfer.queue", spec: message.spec)
+        reply.addParameter(field: "wired.file.path", value: transfer.pathTold ?? transfer.path)
+        reply.addParameter(field: "wired.transfer.queue_position", value: UInt32(position))
+        if let transaction = message.uint32(forField: "wired.transaction") {
+            reply.addParameter(field: "wired.transaction", value: transaction)
+        }
+        return client.socket.write(reply)
+    }
+
+    /// Whether a client whose transfer waits is still there.
+    func isWaiting(_ client: Client, _ message: P7Message) -> Bool {
+        guard client.state == .LOGGED_IN, client.socket.connected else { return false }
+        switch client.socket.peerActivity() {
+        case .silent: return true
+        case .hasLeft: return false
+        case .hasSentData: return answerWhileWaiting(client, message)
         }
     }
 
@@ -237,11 +245,14 @@ public class TransfersController {
             release(transfer)
         }
 
-        if !queueLock.withLock({ entry.hasStarted }) {
+        let mustWait = !queueLock.withLock { entry.hasStarted }
+        if mustWait {
             // Nothing is held while waiting: neither a file nor the name it will take.
             suspend(transfer)
             onChange()
             guard waitForTurn(entry, client: client, message: message) else { return false }
+        }
+        if mustWait || transfer.source != nil {
             // The file may have changed, or be there already.
             if let error = prepare(transfer) {
                 transfer.refusal = error
@@ -265,6 +276,7 @@ public class TransfersController {
     private func release(_ transfer: Transfer) {
         try? transfer.dataFd?.close()
         transfer.dataFd = nil
+        transfer.source?.close()
         releaseUploadTarget(of: transfer)
     }
 
@@ -289,6 +301,7 @@ public class TransfersController {
     }
 
     private func prepareDownload(_ transfer: Transfer) -> String? {
+        if let source = transfer.source { return source.open(for: transfer) }
         guard let dataOffset = transfer.dataOffset, let rsrcOffset = transfer.rsrcOffset else { return "wired.error.internal_error" }
         let realPath = filesController.resolvedVirtualPath(for: transfer.path).resolvedRealPath
         transfer.realDataPath = realPath
@@ -454,10 +467,10 @@ public class TransfersController {
 //        remainingRsrcSize.append(uint64: transfer.remainingRsrcSize.bigEndian)
 
         let reply = P7Message(withName: "wired.transfer.download", spec: message.spec)
-        reply.addParameter(field: "wired.file.path", value: transfer.path)
+        reply.addParameter(field: "wired.file.path", value: transfer.pathTold ?? transfer.path)
         reply.addParameter(field: "wired.transfer.data", value: transfer.remainingDataSize)
         reply.addParameter(field: "wired.transfer.rsrc", value: transfer.remainingRsrcSize)
-        reply.addParameter(field: "wired.transfer.finderinfo", value: FileManager.default.finderInfo(atPath: transfer.realDataPath))
+        reply.addParameter(field: "wired.transfer.finderinfo", value: transfer.source.map(\.finderInfo) ?? FileManager.default.finderInfo(atPath: transfer.realDataPath))
 
         if let t = message.uint32(forField: "wired.transaction") {
             reply.addParameter(field: "wired.transaction", value: t)
@@ -675,18 +688,19 @@ public class TransfersController {
 
                 // The file may have grown since its size was announced: never send more than that.
                 var wanted = min(transfer.remainingDataSize, UInt64(blockSizer.size))
-                if let size = downloadSpeed.blockSize(for: flow) {
+                if let source = transfer.source { wanted = min(wanted, UInt64(source.wait())) }
+                if wanted > 0, let size = downloadSpeed.blockSize(for: flow) {
                     guard let allowed = pass(transfer, flow, bytes: Int(min(wanted, UInt64(size)))) else {
                         result = false
                         return false
                     }
                     wanted = UInt64(allowed)
                 }
-                let buffer = (try? transfer.dataFd.read(upToCount: Int(wanted))) ?? Data()
+                let buffer = transfer.source?.read(Int(wanted)) ?? (try? transfer.dataFd.read(upToCount: Int(wanted))) ?? Data()
                 let readbytes = UInt64(buffer.count)
 
                 if readbytes <= 0 {
-                    Logger.error("Could not read download from \(transfer.realDataPath!)")
+                    Logger.error("Could not read download from \(transfer.realDataPath ?? transfer.path)")
 
                     result = false
                     return false
@@ -706,7 +720,8 @@ public class TransfersController {
                 }
 
                 do {
-                    try transfer.client.socket.writeOOB(data: buffer, timeout: WiredTransferTimeout)
+                    // A linked server reads as fast as its own user does.
+                    try transfer.client.socket.writeOOB(data: buffer, timeout: WiredTransferTimeout, isPatient: transfer.pathTold != nil)
                 } catch {
                     Logger.error("Could not write download to \(transfer.client.user!.username!)")
 

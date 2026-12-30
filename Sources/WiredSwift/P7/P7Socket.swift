@@ -98,6 +98,8 @@ public class P7Socket: NSObject {
 
     /// Maximum allowed P7 message size (64 MB) to prevent OOM from malicious length fields
     private static let maxMessageSize: UInt32 = 64 * 1024 * 1024
+    /// Of `readOOB`, unless told otherwise.
+    public static let largestBlock: UInt32 = 64 * 1024 * 1024
 
     /// Largest message accepted from the peer, as read and once decompressed.
     ///
@@ -921,7 +923,7 @@ public class P7Socket: NSObject {
     }
 
     #if !os(Windows)
-    /// What a look at the connection tells, without reading from it nor waiting.
+    /// What a look at the connection tells, without reading from it.
     public enum PeerActivity {
         case silent
         /// Something is there to read.
@@ -932,7 +934,8 @@ public class P7Socket: NSObject {
 
     /// Lets a server that does not read, because it is not the turn of its client or to keep a limit of
     /// speed, notice at once that the client left.
-    public func peerActivity() -> PeerActivity {
+    /// - Parameter duration: How long to wait for something to happen.
+    public func peerActivity(within duration: TimeInterval = 0) -> PeerActivity {
         withOpenSocket { socket in
             #if canImport(Darwin)
             // The system says that the peer closed with POLLHUP, data waiting or not.
@@ -941,7 +944,7 @@ public class P7Socket: NSObject {
             let closed: Int16 = 0x2000 // POLLRDHUP
             #endif
             var descriptor = pollfd(fd: socket.fileDescriptor, events: Int16(POLLIN) | closed, revents: 0)
-            let count = poll(&descriptor, 1, 0)
+            let count = poll(&descriptor, 1, Int32(duration * 1000))
             guard count > 0 else { return .silent }
             if descriptor.revents & (closed | Int16(POLLHUP) | Int16(POLLERR) | Int16(POLLNVAL)) != 0 { return .hasLeft }
             return .hasSentData
@@ -1167,11 +1170,13 @@ public class P7Socket: NSObject {
         maxLength len: Int,
         timeout: TimeInterval = 1.0,
         enforceDeadline: Bool = false,
-        stallTimeout: TimeInterval = P7Socket.writeStallTimeout
+        stallTimeout: TimeInterval = P7Socket.writeStallTimeout,
+        isPatient: Bool = false
     ) -> Int {
         guard len > 0 else { return 0 }
         return withOpenSocket { socket in
-            write(buffer, to: socket, maxLength: len, timeout: timeout, enforceDeadline: enforceDeadline, stallTimeout: stallTimeout)
+            write(buffer, to: socket, maxLength: len, timeout: timeout, enforceDeadline: enforceDeadline, stallTimeout: stallTimeout,
+                  isPatient: isPatient)
         } ?? 0
     }
 
@@ -1181,10 +1186,11 @@ public class P7Socket: NSObject {
         maxLength len: Int,
         timeout: TimeInterval,
         enforceDeadline: Bool,
-        stallTimeout: TimeInterval
+        stallTimeout: TimeInterval,
+        isPatient: Bool
     ) -> Int {
         var written = 0
-        let watch = opensConnection && !enforceDeadline ? PeerWatch() : nil
+        let watch = !enforceDeadline && (opensConnection || isPatient) ? PeerWatch() : nil
         let start = Date()
         var lastProgress = start
         while self.connected == true && written < len {
@@ -1195,7 +1201,7 @@ public class P7Socket: NSObject {
             // A peer that stopped reading must not hold this thread forever.
             let stall = Date().timeIntervalSince(lastProgress)
             if stall >= stallTimeout {
-                // Only a client waits longer, and only while the system of the server still answers.
+                // Only a client, or a server that passes a file on, waits longer, and only while the system of the server still answers.
                 guard let watch, stall < Self.longestStall, watch.isAnswering(on: socket) else {
                     Logger.error("Peer stopped reading, giving up")
                     break
@@ -1357,9 +1363,10 @@ public class P7Socket: NSObject {
     ///   - allowance: Given the number of bytes left in the block, returns how many may be read
     ///     now. It may sleep first: this is how a server slows an upload down, by leaving the
     ///     data in the connection. That time does not count in `timeout`.
+    ///   - limit: The most a block may take on the wire.
     /// - Returns: Decrypted, decompressed payload.
     /// - Throws: `P7SocketError.readFailed` on any I/O or integrity error.
-    public func readOOB(timeout: TimeInterval = 1.0, allowance: ((Int) throws -> Int)? = nil) throws -> Data {
+    public func readOOB(timeout: TimeInterval = 1.0, limit: UInt32 = P7Socket.largestBlock, allowance: ((Int) throws -> Int)? = nil) throws -> Data {
         let lengthData = try readExactly(size: 4, timeout: timeout, enforceDeadline: true)
 
         guard let messageLength = Data(lengthData).uint32 else {
@@ -1367,8 +1374,8 @@ public class P7Socket: NSObject {
             throw P7SocketError.readFailed("Cannot read message length")
         }
 
-        guard messageLength <= Self.maxMessageSize else {
-            Logger.error("OOB message length \(messageLength) exceeds maximum \(Self.maxMessageSize)")
+        guard messageLength <= min(limit, Self.maxMessageSize) else {
+            Logger.error("OOB message length \(messageLength) exceeds maximum \(min(limit, Self.maxMessageSize))")
             throw P7SocketError.readFailed("OOB message too large: \(messageLength) bytes")
         }
 
@@ -1406,8 +1413,10 @@ public class P7Socket: NSObject {
     ///   - data: Raw payload to send (e.g. a file chunk).
     ///   - timeout: On a server, the most the whole block may take, in seconds. On a client, the
     ///     longest time without any progress (30 seconds at least).
+    ///   - isPatient: Makes a server wait like a client, as long as the peer answers: for one that passes the
+    ///     data on, and reads no faster than whoever it is for.
     /// - Throws: `P7SocketError.writeFailed` if the socket write fails.
-    public func writeOOB(data: Data, timeout: TimeInterval = 1.0) throws {
+    public func writeOOB(data: Data, timeout: TimeInterval = 1.0, isPatient: Bool = false) throws {
         guard connected else {
             throw P7SocketError.readFailed("Not connected")
         }
@@ -1446,10 +1455,10 @@ public class P7Socket: NSObject {
 
         // A server that limits the speed of uploads reads them slowly, down to a few bytes per second.
         // A client therefore goes on as long as the block progresses, however long it takes in all.
-        let isUpload = opensConnection
+        let isUpload = opensConnection || isPatient
         connectionStateLock.withLock { isInsideBlock = isUpload }
         guard self.write(frame, maxLength: frame.count, timeout: timeout, enforceDeadline: !isUpload,
-                         stallTimeout: isUpload ? max(timeout, Self.writeStallTimeout) : Self.writeStallTimeout) == frame.count else {
+                         stallTimeout: isUpload ? max(timeout, Self.writeStallTimeout) : Self.writeStallTimeout, isPatient: isPatient) == frame.count else {
             throw P7SocketError.writeFailed("Cannot write OOB data")
         }
         connectionStateLock.withLock { isInsideBlock = false }

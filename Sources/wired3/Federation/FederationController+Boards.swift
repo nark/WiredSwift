@@ -10,11 +10,15 @@ struct Branch: Equatable {
     let board: LinkedServer.Branch
     let boards: RemoteBoards
     let isAvailable: Bool
+    /// Whether it shares boards, or folders. The name is the same for both, and is kept for them everywhere.
+    let hasBoards: Bool
+    let hasFolders: Bool
+    let folders: RemoteFolders
 
     var root: String { board.name }
 
     /// The root, then its boards, parents first.
-    var paths: [String] { [root] + boards.boards.map { path(of: $0.path) } }
+    var paths: [String] { hasBoards ? [root] + boards.boards.map { path(of: $0.path) } : [] }
 
     func path(of board: String) -> String { root + "/" + board }
 
@@ -35,8 +39,9 @@ extension FederationController {
     // MARK: - Branches
 
     private static func branch(_ link: Link) -> Branch? {
-        guard link.server.shown, link.server.offered > 0, link.server.status != .unlinked else { return nil }
-        return Branch(id: link.server.id, origin: link.server.name, board: link.server.branch, boards: link.boards, isAvailable: link.isAvailable)
+        guard link.server.shown, link.server.offered > 0 || link.server.offeredFolders > 0, link.server.status != .unlinked else { return nil }
+        return Branch(id: link.server.id, origin: link.server.name, board: link.server.branch, boards: link.boards, isAvailable: link.isAvailable,
+                      hasBoards: link.server.offered > 0, hasFolders: link.server.offeredFolders > 0, folders: link.folders.offered)
     }
 
     /// The branch of a link, or `nil` when the users do not see it.
@@ -47,10 +52,10 @@ extension FederationController {
         read { state in state.links.isEmpty ? [] : state.links.values.compactMap(Self.branch).sorted { $0.root < $1.root } }
     }
 
-    /// Name of a new branch: no board has it, nor another branch.
+    /// Name of a new branch: no board nor file has it, nor another branch.
     func freeBranchName(for server: LinkedServer) -> String {
         let others = read { state in Set(state.links.values.filter { $0.server.id != server.id && $0.server.status != .unlinked }.map(\.server.branch.name)) }
-        func isFree(_ name: String) -> Bool { !others.contains(name) && boards.getBoardInfo(path: name) == nil }
+        func isFree(_ name: String) -> Bool { !others.contains(name) && !isNameTaken(name) }
         // "/" would make a board inside another one.
         let base = "Shared by " + server.name.replacingOccurrences(of: "/", with: "-")
         if isFree(base) { return base }
@@ -75,13 +80,8 @@ extension FederationController {
                 perform("record what a linked server shares") { try store.setOffered(count, of: id) }
             }
             let before = branch(id)
-            // While there was nothing to show, a board of this server may have taken the name.
-            if before == nil, count > 0, link.server.shown, boards.getBoardInfo(path: link.server.branch.name) != nil {
-                var server = link.server
-                server.branch.name = freeBranchName(for: server)
-                perform("rename the branch of a linked server") { try store.setBranch(server.branch, shown: true, of: id) }
-                change { $0.links[id]?.server.branch = server.branch }
-            }
+            // While there was nothing to show, something of this server may have taken the name.
+            if before == nil, count > 0 { renameBranchIfTaken(id) }
             change { state in
                 state.links[id]?.server.offered = count
                 state.links[id]?.boards = received
@@ -185,6 +185,7 @@ extension FederationController {
     /// Tells the clients what changed in a branch: that it appeared, went, or anything in between.
     func announce(from before: Branch?, to after: Branch?) {
         guard before != after else { return }
+        announceFiles(from: before, to: after)
         let old = before?.paths ?? [], new = after?.paths ?? []
         let kept = Set(old).intersection(new)
         for path in old.reversed() where !kept.contains(path) {
@@ -198,7 +199,7 @@ extension FederationController {
         for path in new where !kept.contains(path) {
             forEachReader(of: after) { client, _ in _ = client.send(self.boardMessage("wired.board.board_added", path, in: after, for: client)) }
         }
-        guard let before, before.root == after.root else { return }
+        guard let before, before.root == after.root, before.hasBoards, after.hasBoards else { return }
         let threads = changes(from: before, to: after, in: kept)
         let isLong = threads.count > Self.longestList
         announceRoot(after, from: before, reload: isLong)

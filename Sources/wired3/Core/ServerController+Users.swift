@@ -280,7 +280,9 @@ extension ServerController {
         }
 
         // Numbers are given in the order people arrive.
+        // Linked servers that download are there for their transfers only.
         let listed = App.clientsController.connectedClientsSnapshot().filter { $0.state == .LOGGED_IN }.sorted { $0.userID < $1.userID }
+            + (App.federationController?.downloadingClients ?? [])
         for listedClient in listed {
             let response = P7Message(withName: "wired.user.user_list", spec: self.spec)
 

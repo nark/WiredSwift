@@ -50,6 +50,10 @@ public class Transfer: Equatable {
 
     var dataFd: FileHandle!
     var rsrcFd: FileHandle!
+    /// Set when what is sent is not read from `dataFd`: a file of another server, or a file for another server.
+    var source: DownloadSource?
+    /// What a linked server knows the file by. `path` is for the users of this one.
+    var pathTold: String?
 
     var state: TransferState
     var type: TransferType

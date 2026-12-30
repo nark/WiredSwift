@@ -31,6 +31,8 @@ public struct LinkStatement {
         case link = "wired-federation-link"
         /// Coming back on a link that exists.
         case hello = "wired-federation-hello"
+        /// Downloading one file.
+        case download = "wired-federation-download"
     }
 
     let data: Data

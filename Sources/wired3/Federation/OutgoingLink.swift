@@ -39,6 +39,8 @@ final class OutgoingLink {
     private var requests: [Request] = []
     private var lastRequest: UInt32 = 0
     private static let maxRequests = 64
+    /// The questions about files.
+    let files = RemoteFileRequests()
 
     init(server: LinkedServer, controller: FederationController) {
         self.server = server
@@ -145,6 +147,7 @@ final class OutgoingLink {
         requests = []
         condition.unlock()
         socket?.disconnect()
+        files.close()
         abandoned.flatMap(\.completions).forEach { $0(nil) }
     }
 
@@ -180,6 +183,7 @@ final class OutgoingLink {
             condition.lock()
             isOpen = true
             condition.unlock()
+            files.open(spec: socket.spec) { message in self.writer.async { _ = socket.write(message) } }
             return read(socket)
         case "wired.federation.unlink":
             controller.peerUnlinked(server.id)
@@ -202,6 +206,8 @@ final class OutgoingLink {
         var snapshot: RemoteBoards?
         while let message = try? socket.readMessage(timeout: timing.silence, enforceDeadline: true) {
             guard !stopped else { return .over }
+            // Asked for: it costs nothing.
+            guard !files.receive(message) else { continue }
             let wait = pace.spend(Self.cost(of: message))
             if wait > 0 { Foundation.Thread.sleep(forTimeInterval: min(wait, 60)) }
             switch message.name {
@@ -220,6 +226,8 @@ final class OutgoingLink {
                 snapshot = nil
             case "wired.federation.thread", "wired.federation.post_list", "wired.federation.post_list.done", "wired.error":
                 receiveAnswer(message, on: socket)
+            case "wired.federation.folders":
+                controller.received(RemoteFolders(from: message), from: server.id)
             case "wired.send_ping":
                 writer.async { _ = socket.write(P7Message(withName: "wired.ping", spec: socket.spec)) }
             default:

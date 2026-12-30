@@ -23,6 +23,7 @@ final class FederationController {
         var isAvailable = false
         /// Identifiers of the shares, by path of board.
         var shares: [String: String] = [:]
+        var folders = LinkFolders()
         var outgoing: OutgoingLink?
         var incoming: IncomingLink?
     }
@@ -44,6 +45,8 @@ final class FederationController {
     let boards: BoardsController
     let spec: P7Spec
     let attempts = LinkAttempts()
+    /// Previews of files of other servers being made.
+    let previewSlots = DispatchSemaphore(value: 16)
     private(set) var identity: ServerIdentity?
     let work = DispatchQueue(label: "fr.read-write.wired3.federation")
     /// Accepting an invitation takes time, and one at a time is enough.
@@ -84,6 +87,7 @@ final class FederationController {
             }
             try store.purge()
             let shares = try store.shares()
+            let folders = try store.folderShares()
             let servers = try store.servers()
             let invitations = try store.pendingInvitations()
             guard !servers.isEmpty || !invitations.isEmpty else {
@@ -96,6 +100,7 @@ final class FederationController {
                 for server in servers {
                     var link = Link(server: server)
                     link.shares = shares[server.id] ?? [:]
+                    link.folders.shares = folders[server.id] ?? []
                     state.links[server.id] = link
                 }
             }
@@ -115,6 +120,7 @@ final class FederationController {
         links.forEach { link in
             link.outgoing?.stop()
             link.incoming?.close()
+            link.folders.stopDownloads()
         }
         visitors.forEach { $0.abort() }
     }
@@ -199,6 +205,7 @@ final class FederationController {
         change(body)
         link.outgoing?.stop(saying: true)
         link.incoming?.sayGoodbye()
+        link.folders.stopDownloads()
         announce(from: before, to: nil)
         announceSharedWith()
         broadcastLinksChanged()

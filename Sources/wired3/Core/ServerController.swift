@@ -755,6 +755,11 @@ public class ServerController: ServerDelegate {
         if message.name?.hasPrefix("wired.board.") == true, App.federationController?.answers(message, from: client) == true {
             return
         }
+        // So are their files.
+        if message.name?.hasPrefix("wired.file.") == true || message.name?.hasPrefix("wired.transfer.") == true,
+           App.federationController?.answersFiles(message, from: client) == true {
+            return
+        }
 
         if message.name == "wired.client_info" {
             self.receiveClientInfo(client, message)

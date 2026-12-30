@@ -70,32 +70,41 @@ extension FederationController {
             _ = try? socket.readMessage(timeout: FederationTiming.current.reply, enforceDeadline: true)
         case (.peer(let id), "wired.federation.hello"):
             welcome(message, link: id, socket: socket)
+        case (.peer(let id), "wired.federation.download_file"):
+            serveDownload(message, link: id, socket: socket)
         default:
             _ = socket.write(Self.error("wired.error.message_out_of_sequence", spec: socket.spec))
         }
     }
 
-    /// A linked server comes back.
-    private func welcome(_ message: P7Message, link id: String, socket: P7Socket) {
-        guard let server = read({ $0.links[id]?.server }) else { return }
+    /// Checks that whoever opened a session with the number of a link is the server that was linked, and tells it
+    /// why when it is not let in.
+    /// - Returns: `nil` when the session is over.
+    func recognized(_ message: P7Message, _ purpose: LinkStatement.Purpose, link id: String, details: [String], socket: P7Socket) -> LinkedServer? {
+        guard let server = read({ $0.links[id]?.server }) else { return nil }
         guard server.status != .unlinked else {
             _ = socket.write(P7Message(withName: "wired.federation.unlink", spec: socket.spec))
             _ = try? socket.readMessage(timeout: FederationTiming.current.reply, enforceDeadline: true)
-            return
+            return nil
         }
         guard let own = identity?.fingerprints, let proof = message.linkProof, let shown = proof.fingerprints,
-              let statement = LinkStatement(.hello, from: shown, to: own, session: socket, details: [id]), proof.proves(statement) else {
+              let statement = LinkStatement(purpose, from: shown, to: own, session: socket, details: details), proof.proves(statement) else {
             _ = socket.write(Self.error("wired.error.permission_denied", spec: socket.spec))
-            return
+            return nil
         }
         // It has the secret of the link and an identity of its own, but not the one we know. The link is
         // left as it is: whoever stole the secret must not be able to cut it.
         guard shown == server.fingerprints else {
             Logger.warning("A server that has the secret of the link with \(server.name), but another identity, was not let in")
             _ = socket.write(Self.error("wired.error.link_identity_mismatch", spec: socket.spec))
-            return
+            return nil
         }
+        return server
+    }
 
+    /// A linked server comes back.
+    private func welcome(_ message: P7Message, link id: String, socket: P7Socket) {
+        guard let server = recognized(message, .hello, link: id, details: [id], socket: socket) else { return }
         let session = IncomingLink(server: server, socket: socket, controller: self)
         let okay = P7Message(withName: "wired.okay", spec: socket.spec)
         if let transaction = message.uint32(forField: "wired.transaction") { okay.addParameter(field: "wired.transaction", value: transaction) }
@@ -257,6 +266,7 @@ extension FederationController {
             let name = cleaned.isEmpty ? address.host : cleaned
             var server = LinkedServer(id: id, secret: secret, name: name, address: address, fingerprints: fingerprints,
                                       shown: invitation == nil || former?.server.shown == true, offered: former?.server.offered ?? 0,
+                                      offeredFolders: former?.server.offeredFolders ?? 0,
                                       branch: former?.server.branch ?? LinkedServer.Branch(name: ""))
             if former == nil { server.branch.name = freeBranchName(for: server) }
             do {
@@ -271,11 +281,13 @@ extension FederationController {
                 var link = Link(server: server)
                 link.shares = former?.shares ?? [:]
                 link.boards = former?.boards ?? RemoteBoards()
+                link.folders = former?.folders.kept ?? LinkFolders()
                 link.isAvailable = former?.isAvailable ?? false
                 state.links[id] = link
             }
             former?.outgoing?.stop()
             former?.incoming?.close()
+            former?.folders.stopDownloads()
             announce(from: before, to: branch(id))
             announceSharedWith()
             Logger.info("Linked with \(server.name) (\(server.address))")

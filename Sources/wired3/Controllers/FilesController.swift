@@ -494,6 +494,7 @@ public class FilesController {
             }
 
             App.indexController.addIndex(forPath: realPath)
+            App.federationController?.folderCreated(normalizedPath)
             self.notifyDirectoryChanged(path: normalizedPath.stringByDeletingLastPathComponent)
             App.serverController.replyOK(client: client, message: message)
             App.serverController.recordEvent(.fileCreatedDirectory, client: client, parameters: [normalizedPath])
@@ -548,6 +549,7 @@ public class FilesController {
         }
 
         if setType(path: normalizedPath, type: fileType, client: client, message: message) {
+            App.federationController?.folderAccessChanged(by: client)
             // Keep parent listing and directory subscriptions in sync with type updates.
             self.notifyDirectoryChanged(path: normalizedPath.stringByDeletingLastPathComponent)
             self.notifyDirectoryChanged(path: normalizedPath)
@@ -731,6 +733,7 @@ public class FilesController {
             App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
             return
         }
+        App.federationController?.folderAccessChanged(by: client)
 
         App.serverController.replyOK(client: client, message: message)
         App.serverController.recordEvent(.fileSetPermissions, client: client, parameters: [normalizedPath])
@@ -992,6 +995,7 @@ public class FilesController {
         let parentPath = path.stringByDeletingLastPathComponent
         let isDirectory = File.FileType.type(path: realPath) != .file
         let finalPath = resolvedVirtualPathByResolvingParent(for: path).resolvedRealPath
+        let storedPath = App.federationController?.storedPath(of: path) ?? path
 
         do {
             try FileManager.default.removeItem(atPath: finalPath)
@@ -1006,6 +1010,7 @@ public class FilesController {
         }
 
         removeMetadata(forPath: finalPath)
+        App.federationController?.fileDeleted(storedPath, by: client)
 
         self.notifyDirectoryChanged(path: parentPath)
 
@@ -1021,6 +1026,7 @@ public class FilesController {
         let destinationParentPath = destinationPath.stringByDeletingLastPathComponent
         let finalSource = resolvedVirtualPathByResolvingParent(for: sourcePath).resolvedRealPath
         let finalDestination = resolvedVirtualPathByResolvingParent(for: destinationPath).resolvedRealPath
+        let storedPath = App.federationController?.storedPath(of: sourcePath) ?? sourcePath
 
         do {
             try FileManager.default.moveItem(atPath: finalSource, toPath: finalDestination)
@@ -1030,6 +1036,7 @@ public class FilesController {
         }
 
         moveMetadata(from: finalSource, to: finalDestination)
+        App.federationController?.fileMoved(from: storedPath, to: destinationPath, by: client)
 
         App.indexController.removeIndex(forPath: finalSource)
         App.indexController.addIndex(forPath: finalDestination)
@@ -1088,6 +1095,8 @@ public class FilesController {
                 App.serverController.replyError(client: client, error: "wired.error.file_not_found", message: message)
                 return
             }
+
+            if path == "/" { App.federationController?.sendFolders(to: client, answering: message) }
 
             let reply = P7Message(withName: "wired.file.file_list.done", spec: message.spec)
             reply.addParameter(field: "wired.file.path", value: path)

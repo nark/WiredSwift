@@ -153,11 +153,11 @@ extension FederationController {
         reply(P7Message(withName: "wired.okay", spec: spec), to: client, request)
     }
 
-    private func replyAway(to client: Client, _ request: P7Message) {
+    func replyAway(to client: Client, _ request: P7Message) {
         guard !Self.isRecent(client) else { return replyError("wired.error.link_unreachable", to: client, request) }
         // The number would mean nothing to it: one it knows, with words.
         let error = Self.error("wired.error.internal_error", spec: spec)
-        error.addParameter(field: "wired.error.string", value: "The server this board comes from cannot be reached at the moment.")
+        error.addParameter(field: "wired.error.string", value: "The server this comes from cannot be reached at the moment.")
         reply(error, to: client, request)
     }
 
@@ -169,7 +169,7 @@ extension FederationController {
         }
         // It stays at the top: inside a board that is itself shared, it would be shared again.
         guard LinkLimits.boardPath(name) != nil, !name.contains("/") else { return replyError("wired.error.permission_denied", to: client, message) }
-        let isTaken = boards.getBoardInfo(path: name) != nil || currentLinks.contains { $0.server.branch.name == name }
+        let isTaken = isNameTaken(name) || currentLinks.contains { $0.server.branch.name == name }
         guard !isTaken else { return replyError("wired.error.board_exists", to: client, message) }
         changeBranch(branch, message, from: client, event: .boardRenamedBoard, parameters: [branch.root, name]) { board, _ in board.name = name }
     }
@@ -224,8 +224,8 @@ extension FederationController {
         guard var server = link(id)?.server else { return false }
         guard !server.shown else { return true }
         server.shown = true
-        // A board may have taken the name while the branch was hidden.
-        if boards.getBoardInfo(path: server.branch.name) != nil { server.branch.name = freeBranchName(for: server) }
+        // A board or a file may have taken the name while the branch was hidden.
+        if isNameTaken(server.branch.name) { server.branch.name = freeBranchName(for: server) }
         try store.setBranch(server.branch, shown: true, of: id)
         show(server)
         return true

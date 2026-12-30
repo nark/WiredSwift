@@ -25,12 +25,12 @@ enum LinkConnection {
 
     /// - Parameter prepare: Given the connection before it opens, to be able to end it from elsewhere.
     static func open(_ address: ServerAddress, as identifier: ReservedIdentifier, password: String, expecting fingerprints: ServerFingerprints,
-                     spec: P7Spec, prepare: (P7Socket) -> Void = { _ in }) throws -> P7Socket {
+                     spec: P7Spec, compression: P7Socket.Compression = .LZ4, prepare: (P7Socket) -> Void = { _ in }) throws -> P7Socket {
         let socket = P7Socket(hostname: address.host, port: address.port, spec: spec)
         socket.username = identifier.name
         socket.password = password
         socket.cipherType = .ECDH_CHACHA20_POLY1305
-        socket.compression = .LZ4
+        socket.compression = compression
         socket.checksum = .HMAC_256
         socket.connectTimeout = FederationTiming.current.connect
         socket.handshakeReplyTimeout = FederationTiming.current.reply
