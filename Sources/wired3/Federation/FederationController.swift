@@ -35,6 +35,8 @@ final class FederationController {
         /// a password verifier by number of invitation.
         var expectedCallbacks: [String: String] = [:]
         var invitationsInUse: Set<String> = []
+        /// Names of the servers that can read each board of this one, by path.
+        var sharedWith: [String: [String]] = [:]
         var isRunning = false
     }
 
@@ -49,6 +51,8 @@ final class FederationController {
 
     private let lock = NSLock()
     private var state = State()
+    /// Held from the reading of the boards to the writing of `State.sharedWith`.
+    let sharedWithLock = NSLock()
 
     init(database: DatabaseController, boards: BoardsController, spec: P7Spec) {
         store = FederationStore(database: database)
@@ -95,6 +99,7 @@ final class FederationController {
                     state.links[server.id] = link
                 }
             }
+            updateSharedWith()
             servers.filter { $0.status == .active }.forEach { connect($0.id) }
         } catch {
             Logger.error("Cannot read the links with other servers: \(error)")
@@ -195,6 +200,7 @@ final class FederationController {
         link.outgoing?.stop(saying: true)
         link.incoming?.sayGoodbye()
         announce(from: before, to: nil)
+        announceSharedWith()
         broadcastLinksChanged()
         // What it held back can come, now that it is gone.
         read { state in state.links.filter { $0.value.lacksThreads }.map(\.key) }.forEach(connect)

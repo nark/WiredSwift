@@ -22,6 +22,7 @@ extension FederationController {
         try reloadShares()
         let changed = before.symmetricDifference(links)
         tell(.all) { changed.contains($0.server.id) }
+        announceSharedWith()
         let servers = currentLinks.map(\.server)
         return (servers.filter { links.subtracting(before).contains($0.id) }, servers.filter { before.subtracting(links).contains($0.id) })
     }
@@ -30,6 +31,7 @@ extension FederationController {
     ///
     /// Nothing of it is sent from the moment this begins, even when it fails: the board must then stay
     /// as it is, for a share written on disk never to be that of a board made private since.
+    /// The users are not told yet: a change of the board follows.
     /// - Returns: The links it was shared with.
     func closeShares(of board: String) throws -> [LinkedServer] {
         let concerned = currentLinks.filter { $0.shares[board] != nil }.map(\.server)
@@ -64,6 +66,47 @@ extension FederationController {
 
     private var sharesNothing: Bool { read { state in state.links.values.allSatisfy(\.shares.isEmpty) } }
 
+    // MARK: - What the users of this server are told
+
+    /// Names of the linked servers that can read each board, by path. Those that are away count.
+    var sharedWith: [String: [String]] { read(\.sharedWith) }
+
+    /// Works out `sharedWith` again.
+    /// - Returns: The paths of the boards for which it is not the same any more.
+    @discardableResult
+    func updateSharedWith() -> [String] {
+        sharedWithLock.lock()
+        defer { sharedWithLock.unlock() }
+        let links = currentLinks.filter { !$0.shares.isEmpty }
+        let before = sharedWith
+        guard !links.isEmpty || !before.isEmpty else { return [] }
+
+        let readable = links.isEmpty ? [:] : boards.readableByAll()
+        var names: [String: Set<String>] = [:]
+        for link in links {
+            for entry in SharedBoards(boards: readable, shares: link.shares).entries { names[entry.path, default: []].insert(link.server.name) }
+        }
+        let after = names.mapValues { $0.sorted() }
+        change { $0.sharedWith = after }
+        return Set(before.keys).union(after.keys).filter { before[$0] != after[$0] }
+    }
+
+    /// Tells the users when other servers can read other boards than before.
+    ///
+    /// The clients read all the boards again when one of them changes: each is told of one, the highest
+    /// that its user may read, however many there are.
+    func announceSharedWith() {
+        let changed = updateSharedWith().sorted { ($0.split(separator: "/").count, $0) < ($1.split(separator: "/").count, $1) }
+            .compactMap { boards.getBoardInfo(path: $0) }
+        guard !changed.isEmpty, let server = App?.serverController else { return }
+        server.forEachBoardSubscriber { client, user in
+            // To an older client nothing has changed.
+            guard Self.isRecent(client), client.socket.peerKnows(fieldNamed: "wired.federation.shared_with"),
+                  let board = changed.first(where: { $0.canRead(user: user.username ?? "", group: user.group ?? "") }) else { return }
+            server.sendBoardInfoChanged(board, to: client, user)
+        }
+    }
+
     // MARK: - Changes in the boards of this server
 
     /// A board appeared, or its permissions changed.
@@ -77,6 +120,7 @@ extension FederationController {
                 try self.reloadShares()
             }
             self.tell(.all)
+            self.announceSharedWith()
         }
     }
 
@@ -90,6 +134,7 @@ extension FederationController {
             }
             // Those that have nothing left to read are told too.
             self.tell(.all) { concerned.contains($0.server.id) }
+            self.announceSharedWith()
         }
     }
 

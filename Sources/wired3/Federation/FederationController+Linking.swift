@@ -277,6 +277,7 @@ extension FederationController {
             former?.outgoing?.stop()
             former?.incoming?.close()
             announce(from: before, to: branch(id))
+            announceSharedWith()
             Logger.info("Linked with \(server.name) (\(server.address))")
             record(.federationLinkedServer, server)
             broadcastLinksChanged()

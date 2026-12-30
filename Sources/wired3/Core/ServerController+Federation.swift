@@ -224,6 +224,7 @@ extension ServerController {
                 change()
             } catch {
                 self.replyFailure(client, message, error)
+                federation.announceSharedWith()
             }
         }
     }

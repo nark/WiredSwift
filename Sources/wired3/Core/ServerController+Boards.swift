@@ -39,12 +39,16 @@ extension ServerController {
         let username = user.username ?? ""
         let groupName = user.group ?? ""
         let boards = App.boardsController.getBoards(forUser: username, group: groupName)
+        let sharedWith = App.federationController?.sharedWith ?? [:]
 
         for board in boards {
             let reply = P7Message(withName: "wired.board.board_list", spec: self.spec)
             reply.addParameter(field: "wired.board.board", value: board.path)
             reply.addParameter(field: "wired.board.readable", value: board.canRead(user: username, group: groupName))
             reply.addParameter(field: "wired.board.writable", value: board.canWrite(user: username, group: groupName))
+            if let names = sharedWith[board.path], board.canRead(user: username, group: groupName) {
+                reply.addParameter(field: "wired.federation.shared_with", value: names)
+            }
             self.reply(client: client, reply: reply, message: message)
         }
 
@@ -324,6 +328,8 @@ extension ServerController {
         }
 
         App.serverController.replyOK(client: client, message: message)
+        // It may be shared from the start, with the one above it.
+        App.federationController?.updateSharedWith()
         broadcastBoardAdded(board: board)
         App.federationController?.boardsChanged()
         self.recordEvent(.boardAddedBoard, client: client, parameters: [board.path])
@@ -526,10 +532,13 @@ extension ServerController {
                 everyoneWrite: everyoneWrite
             ) else {
                 App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
+                App.federationController?.announceSharedWith()
                 return
             }
 
             App.serverController.replyOK(client: client, message: message)
+            // The message that follows makes the clients read all the boards again: no other is needed.
+            App.federationController?.updateSharedWith()
             if let board = App.boardsController.getBoardInfo(path: path) {
                 self.broadcastBoardInfoChanged(board: board)
             }
@@ -1151,6 +1160,7 @@ extension ServerController {
     }
 
     private func broadcastBoardAdded(board: Board) {
+        let sharedWith = App.federationController?.sharedWith[board.path]
         forEachBoardSubscriber { connectedClient, connectedUser in
             let username = connectedUser.username ?? ""
             let groupName = connectedUser.group ?? ""
@@ -1161,6 +1171,7 @@ extension ServerController {
             broadcast.addParameter(field: "wired.board.board", value: board.path)
             broadcast.addParameter(field: "wired.board.readable", value: readable)
             broadcast.addParameter(field: "wired.board.writable", value: writable)
+            if readable, let sharedWith { broadcast.addParameter(field: "wired.federation.shared_with", value: sharedWith) }
             _ = self.send(message: broadcast, client: connectedClient)
         }
     }
@@ -1192,15 +1203,21 @@ extension ServerController {
     }
 
     private func broadcastBoardInfoChanged(board: Board) {
-        forEachBoardSubscriber { connectedClient, connectedUser in
-            let username = connectedUser.username ?? ""
-            let groupName = connectedUser.group ?? ""
-            let broadcast = P7Message(withName: "wired.board.board_info_changed", spec: self.spec)
-            broadcast.addParameter(field: "wired.board.board", value: board.path)
-            broadcast.addParameter(field: "wired.board.readable", value: board.canRead(user: username, group: groupName))
-            broadcast.addParameter(field: "wired.board.writable", value: board.canWrite(user: username, group: groupName))
-            _ = self.send(message: broadcast, client: connectedClient)
+        forEachBoardSubscriber { sendBoardInfoChanged(board, to: $0, $1) }
+    }
+
+    func sendBoardInfoChanged(_ board: Board, to client: Client, _ user: User) {
+        let username = user.username ?? ""
+        let groupName = user.group ?? ""
+        let readable = board.canRead(user: username, group: groupName)
+        let message = P7Message(withName: "wired.board.board_info_changed", spec: self.spec)
+        message.addParameter(field: "wired.board.board", value: board.path)
+        message.addParameter(field: "wired.board.readable", value: readable)
+        message.addParameter(field: "wired.board.writable", value: board.canWrite(user: username, group: groupName))
+        if readable, let names = App.federationController?.sharedWith[board.path] {
+            message.addParameter(field: "wired.federation.shared_with", value: names)
         }
+        _ = self.send(message: message, client: client)
     }
 
     private func broadcastThreadAdded(thread: Thread) {
