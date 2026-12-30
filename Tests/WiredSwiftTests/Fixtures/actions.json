@@ -404,6 +404,19 @@
    "windows": "ctrl+F"
   },
   {
+   "id": "edit.search_everywhere",
+   "menu": "edit",
+   "group": 2,
+   "title": {
+    "en": "Search Everywhere…",
+    "fr": "Rechercher partout…",
+    "de": "Überall suchen…"
+   },
+   "scope": "global",
+   "mac": "shift+cmd+F",
+   "windows": "ctrl+shift+F"
+  },
+  {
    "id": "view.section.chats",
    "menu": "view",
    "group": 0,
