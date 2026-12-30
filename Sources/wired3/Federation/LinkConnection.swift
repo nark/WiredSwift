@@ -77,8 +77,10 @@ struct FederationTiming {
     /// Before a new attempt: doubles each time, up to the longest.
     var firstRetry: TimeInterval = 1
     var longestRetry: TimeInterval = 300
-    /// Before a new attempt with a server that refuses.
-    var refusedRetry: TimeInterval = 86400
+    /// Before a new attempt with a server that refuses. It closes the connection, as one that restarts at that
+    /// moment does: only after a few of these is it left alone for longer.
+    var refusedRetry: TimeInterval = 3600
+    var longestRefusedRetry: TimeInterval = 86400
     var ping: TimeInterval = 60
     /// Without a word from the other server, its connection is dead.
     var silence: TimeInterval = 180
@@ -88,6 +90,8 @@ struct FederationTiming {
     var thread: TimeInterval = 10
     /// A server that reads nothing of what it is sent for so long is no longer waited for.
     var stall: TimeInterval = 30
+    /// The same for a file: its own user may read slowly, or not at all for a moment.
+    var transferStall: TimeInterval = 150
     /// How many messages of a linked server are read each second, and how many each client is sent for it.
     var reading = 100.0
     var telling = 20.0

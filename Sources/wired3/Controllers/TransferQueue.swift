@@ -11,6 +11,7 @@ import Foundation
 /// A free place goes to the person who has the fewest transfers running; between equals, to the one
 /// whose arrival or last transfer is the oldest. Each person's transfers start in the order they were
 /// asked for. So a person with a hundred files does not delay another one with a single file.
+/// A linked server counts as one person, and never has more than half of the places.
 struct TransferQueue {
     typealias RequestID = Int
 
@@ -23,6 +24,7 @@ struct TransferQueue {
     private struct Person {
         /// Most transfers this person may have at once. Zero means no limit.
         var limit: Int
+        var isServer = false
         /// When this person arrived, or last had a transfer start or end.
         var turn: Int
         var running = 0
@@ -39,10 +41,11 @@ struct TransferQueue {
     var isEmpty: Bool { requests.isEmpty }
     var waitingCount: Int { requests.count - runningCount }
 
-    mutating func add(_ id: RequestID, person: String, personLimit: Int) {
+    mutating func add(_ id: RequestID, person: String, personLimit: Int, isServer: Bool = false) {
         requests.append(Request(id: id, person: person))
         if people[person] == nil { people[person] = Person(limit: personLimit, turn: takeTurn()) }
         people[person]?.limit = personLimit
+        people[person]?.isServer = isServer
     }
 
     /// Forgets a transfer, whether it ran or waited. Its place, if it had one, is free.
@@ -105,6 +108,7 @@ struct TransferQueue {
             // Only the oldest waiting transfer of a person is a candidate.
             guard seen.insert(request.person).inserted, let person = people[request.person] else { continue }
             if honouringLimits, person.limit > 0, person.running >= person.limit { continue }
+            if honouringLimits, person.isServer, limit > 0, person.running >= max(1, limit / 2) { continue }
             if let best, (best.person.running, best.person.turn) <= (person.running, person.turn) { continue }
             best = (index, person)
         }

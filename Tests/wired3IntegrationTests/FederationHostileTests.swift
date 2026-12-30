@@ -288,6 +288,38 @@ final class FederationHostileTests: HostileServerTestCase {
         eventually("all are over") { App.transfersController.transfers.isEmpty }
     }
 
+    /// It asks for files and reads nothing: there is always room for the users.
+    func testAServerThatHoldsThePlacesOfTheOthers() throws {
+        FederationTiming.current.transferStall = 6
+        let files = garden.filesURL.appendingPathComponent("Shared")
+        try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+        try Data(count: 0).write(to: files.appendingPathComponent("a.bin"))
+        XCTAssertEqual(truncate(files.appendingPathComponent("a.bin").path, 2_000_000_000), 0)
+        try gardener.ask("wired.federation.set_shares", ["wired.file.path": "/Shared", "wired.federation.links": [server.id]])
+        try gardener.ask("wired.settings.set_settings", ["wired.info.downloads": UInt32(4)])
+        let share = App.federationController.folderShares(with: server.id)[0].id
+        var sockets: [P7Socket] = [], waiting = 0
+        defer { sockets.forEach { $0.disconnect() } }
+        for _ in 0..<4 {
+            let (socket, answer) = try ask(share, "a.bin")
+            if answer.name == "wired.transfer.queue" { waiting += 1 }
+            sockets.append(socket)
+        }
+        XCTAssertEqual(waiting, 2)
+        let user = try TestClient(port: garden.port, username: "gardener", password: "secret")
+        defer { user.close() }
+        XCTAssertTrue(user.socket.write(message("wired.transfer.download_file", ["wired.transaction": UInt32(7), "wired.file.path": "/Shared/a.bin",
+                                                                                 "wired.transfer.data_offset": UInt64(0), "wired.transfer.rsrc_offset": UInt64(0)])))
+        var answer: P7Message
+        repeat { answer = try user.socket.readMessage(timeout: 5, enforceDeadline: true) } while answer.uint32(forField: "wired.transaction") != 7
+        XCTAssertEqual(answer.name, "wired.transfer.download")
+        user.close()
+        // Its places do not stay taken for an hour.
+        let deadline = Date().addingTimeInterval(45)
+        while !App.transfersController.transfers.isEmpty, Date() < deadline { usleep(200_000) }
+        XCTAssertTrue(App.transfersController.transfers.isEmpty)
+    }
+
     /// It takes what users write only as far as the system does by itself.
     func testAServerThatNeverReadsWhatIsWrittenThere() throws {
         FederationTiming.current.stall = 6

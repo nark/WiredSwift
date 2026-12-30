@@ -133,12 +133,13 @@ public class TransfersController {
     private func enter(_ transfer: Transfer, client: Client, user: User) -> Entry {
         let person = Self.person(for: user, address: client.ip ?? client.socket.getClientIP())
         let limits = accountLimits(user)
+        let isServer = ReservedIdentifier.isReserved(user.username ?? "")
         return queueLock.withLock {
             let entry = Entry(id: nextEntryID, transfer: transfer, person: person, limits: limits)
             nextEntryID += 1
             entries[entry.id] = entry
             if transfer.type == .download {
-                downloadQueue.add(entry.id, person: person, personLimit: limits.count(of: .download))
+                downloadQueue.add(entry.id, person: person, personLimit: limits.count(of: .download), isServer: isServer)
             } else {
                 uploadQueue.add(entry.id, person: person, personLimit: limits.count(of: .upload))
             }

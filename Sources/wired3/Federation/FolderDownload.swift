@@ -87,6 +87,7 @@ extension FederationController {
         client.servingThread = Foundation.Thread.current
         client.state = .LOGGED_IN
         let transfer = Transfer(path: pathHere, client: client, message: message, type: .download)
+        socket.longestStall = FederationTiming.current.transferStall
         transfer.source = source
         transfer.pathTold = path
         transfer.dataOffset = offset
