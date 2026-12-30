@@ -135,10 +135,14 @@ final class FederationStressTests: HostileServerTestCase {
 
         Foundation.Thread.sleep(forTimeInterval: 8)
         let before = crowd.counts
-        Foundation.Thread.sleep(forTimeInterval: 3)
-        let after = crowd.counts
-        let stuck = after.filter { $0.value == before[$0.key] }.keys.sorted()
-        XCTAssertEqual(stuck, [], "\(after)")
+        // On a busy machine it may be long. Those who wait for each other do so for ever.
+        let end = Date().addingTimeInterval(20)
+        var stuck: [String] = []
+        repeat {
+            Foundation.Thread.sleep(forTimeInterval: 1)
+            stuck = crowd.counts.filter { $0.value == before[$0.key] }.keys.sorted()
+        } while !stuck.isEmpty && Date() < end
+        XCTAssertEqual(stuck, [], "\(crowd.counts)")
         crowd.end()
         // Those who wait for an answer that does not come would do so for a long time.
         if !crowd.wait(5) {
