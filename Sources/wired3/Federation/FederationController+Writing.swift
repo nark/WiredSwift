@@ -120,18 +120,26 @@ extension FederationController {
         // Before it leaves: when it comes back, it is known to be theirs.
         let peer = outgoing.server.fingerprints.identity
         let uuid = submission ?? (fields["wired.board.post"] ?? fields["wired.board.thread"]) as? String
+        var sending: UInt32?
         if isNew || name == "submit_edit", let uuid {
             do {
-                try store.noteWritten(uuid, on: peer, Self.written(by: number, message), isNew: isNew)
+                sending = try store.noteWritten(uuid, on: peer, Self.written(by: number, message), isNew: isNew)
             } catch {
                 Logger.error("Cannot remember what a user writes on a linked server: \(error)")
                 return replyError("wired.error.internal_error", to: client, request)
             }
         }
 
-        outgoing.submit(message) { answer in
-            if let uuid, name == "submit_delete" ? answer == .recorded : isNew && answer != .recorded && answer != .lost {
+        outgoing.submit(message) { [sending] answer in
+            if let uuid, name == "submit_delete", answer == .recorded {
                 self.perform("forget what a user wrote") { try self.store.forgetWritten(uuid, on: peer) }
+            }
+            // A new one sent again is the same: the other server may have the first, with another icon.
+            if let uuid, let sending, answer != .lost, !isNew || answer != .recorded {
+                self.perform("remember what a user wrote") {
+                    try self.store.settleWritten(uuid, on: peer, sending, isRecorded: answer == .recorded)
+                }
+                if answer == .recorded, name == "submit_edit", fields["wired.board.post"] == nil { self.verifyAgain(uuid, from: branch.id) }
             }
             // Lost: the same text sent again will carry the same identifier, and be there once.
             if let key, answer != .lost { self.change { $0.links[branch.id]?.unanswered[key] = nil } }
@@ -145,6 +153,17 @@ extension FederationController {
             case .lost:
                 self.replyError("wired.error.link_unreachable", to: client, request)
             }
+        }
+    }
+
+    /// The subject of a thread is held here: one that stays as it was, though its author has changed it, is not
+    /// theirs any more. The other server is given time to show the new one.
+    private func verifyAgain(_ thread: String, from id: String) {
+        work.asyncAfter(deadline: .now() + FederationTiming.current.thread) { [weak self] in
+            guard let self, let server = self.link(id)?.server, let held = self.read({ $0.links[id]?.boards.threads[thread] }) else { return }
+            var header = held
+            self.verify(&header, from: server.fingerprints.identity)
+            if header != held { _ = self.put(header, nil, from: id) }
         }
     }
 

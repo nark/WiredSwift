@@ -1,3 +1,4 @@
+import Foundation
 import GRDB
 
 extension WiredMigrations {
@@ -85,6 +86,15 @@ extension WiredMigrations {
     static func v27(_ db: Database) throws {
         try db.alter(table: "federation_peers") { t in
             t.add(column: "hidden", .boolean).notNull().defaults(to: false)
+        }
+    }
+
+    // v28: The versions of what was written on linked servers are told apart. Which is the last is not known for
+    //      what is there: all of them are accepted until the next change.
+    static func v28(_ db: Database) throws {
+        for row in try Row.fetchAll(db, sql: "SELECT rowid, digests FROM federation_written") {
+            let digests: Data = row["digests"], id: Int64 = row["rowid"]
+            try db.execute(sql: "UPDATE federation_written SET digests = ? WHERE rowid = ?", arguments: [WrittenText.converted(digests), id])
         }
     }
 }

@@ -19,8 +19,9 @@ final class FederationImpostorTests: HostileServerTestCase {
     }
 
     /// Lets a user do something, and answers for the linked server.
+    /// - Parameter error: What it refuses with. Empty: it does not answer.
     /// - Returns: What it received.
-    private func answering(_ name: String, _ body: () throws -> Void) throws -> P7Message {
+    private func answering(_ name: String, with error: String? = nil, _ body: () throws -> Void) throws -> P7Message {
         let received = expectation(description: name)
         var request: P7Message?
         DispatchQueue.global().async { [socket] in
@@ -28,15 +29,108 @@ final class FederationImpostorTests: HostileServerTestCase {
             while let message = try? socket?.readMessage(timeout: 5, enforceDeadline: true) {
                 guard message.name == "wired.federation." + name, let id = message.uint32(forField: "wired.transaction") else { continue }
                 request = message
-                let okay = P7Message(withName: "wired.okay", spec: App.spec)
-                okay.addParameter(field: "wired.transaction", value: id)
-                _ = socket?.write(okay)
+                guard error != "" else { return }
+                let answer = error.map { FederationController.error("wired.error." + $0, spec: App.spec) } ?? P7Message(withName: "wired.okay", spec: App.spec)
+                answer.addParameter(field: "wired.transaction", value: id)
+                _ = socket?.write(answer)
                 return
             }
         }
         try body()
         wait(for: [received], timeout: 10)
         return try XCTUnwrap(request)
+    }
+
+    private func share(_ headers: [P7Message]) {
+        _ = socket.write(message("wired.federation.shares", ["wired.federation.share_ids": [UUID().uuidString], "wired.federation.share_paths": ["Board"],
+                                                             "wired.federation.writable_paths": ["Board"]]))
+        headers.forEach { _ = socket.write($0) }
+        _ = socket.write(message("wired.federation.thread_headers.done"))
+    }
+
+    private func signed(_ name: String, _ uuid: String, _ subject: String, _ author: Data, _ fields: [String: Any] = [:]) -> P7Message {
+        let message = P7Message(withName: "wired.federation." + name, spec: App.spec)
+        ThreadHeader(uuid: uuid, board: "Board", subject: subject, nick: "Administrator", postDate: Date(), replies: 0, emojis: "").write(to: message, board: "Board")
+        message.addParameter(field: "wired.federation.author_id", value: author)
+        fields.forEach { message.addParameter(field: $0.key, value: $0.value) }
+        return message
+    }
+    /// Shows a thread, and gives its text to whoever opens it.
+    /// - Returns: What a client reads.
+    private func read(_ uuid: String, as version: (subject: String, text: String), by author: Data) throws -> P7Message {
+        gardener.forget()
+        _ = socket.write(signed("thread_put", uuid, version.subject, author))
+        _ = try gardener.hear("wired.board.thread_changed")
+        let received = expectation(description: "thread")
+        DispatchQueue.global().async { [self] in
+            defer { received.fulfill() }
+            while let request = try? socket?.readMessage(timeout: 5, enforceDeadline: true) {
+                guard request.name == "wired.federation.get_thread", let id = request.uint32(forField: "wired.transaction") else { continue }
+                _ = socket?.write(message("wired.federation.thread", ["wired.transaction": id, "wired.board.thread": uuid, "wired.board.text": version.text]))
+                _ = socket?.write(message("wired.federation.post_list.done", ["wired.transaction": id, "wired.board.thread": uuid]))
+                return
+            }
+        }
+        defer { wait(for: [received], timeout: 10) }
+        return try XCTUnwrap(gardener.ask("wired.board.get_thread", ["wired.board.thread": uuid]).first)
+    }
+
+    func testAnOlderVersionIsNotTheirWordsAnyMore() throws {
+        share([])
+        let board = branch + "/Board"
+        try eventually("the board is there") { try gardener.board(board)?.bool(forField: "wired.board.writable") == true }
+        let written = try answering("submit_thread") {
+            try gardener.ask("wired.board.add_thread", ["wired.board.board": board, "wired.board.subject": "Roses", "wired.board.text": "Red"])
+        }
+        let author = try XCTUnwrap(written.data(forField: "wired.federation.author_id")), roses = try XCTUnwrap(written.uuid(forField: "wired.federation.submission"))
+        _ = socket.write(signed("thread_put", roses, "Roses", author))
+        _ = try gardener.hear("wired.board.thread_added")
+
+        /// Whether this version is said to be of the user, its subject and its text.
+        func assert(_ subject: String, _ text: String, isTheirs: (subject: Bool, text: Bool), line: UInt = #line) throws {
+            let shown = try read(roses, as: (subject, text), by: author)
+            XCTAssertEqual(shown.string(forField: "wired.federation.author"), isTheirs.text ? nil : "Hostile", "text", line: line)
+            let header = try gardener.threads(in: board).first { $0.uuid(forField: "wired.board.thread")?.lowercased() == roses.lowercased() }
+            XCTAssertEqual(header?.string(forField: "wired.federation.author"), isTheirs.subject ? nil : "Hostile", "subject", line: line)
+            XCTAssertEqual(header?.bool(forField: "wired.board.own_thread"), true, line: line)
+        }
+        func edit(_ subject: String, _ text: String, refused error: String? = nil) throws {
+            _ = try answering("submit_edit", with: error) {
+                let refusal = try gardener.refusal("wired.board.edit_thread", ["wired.board.thread": roses, "wired.board.subject": subject, "wired.board.text": text])
+                XCTAssertEqual(refusal, error == "" ? "link_unreachable" : error)
+            }
+        }
+        try assert("Roses", "Red", isTheirs: (true, true))
+
+        // Changed by the user: what it was before is not what they say any more.
+        try edit("Thorns", "Black")
+        try assert("Thorns", "Black", isTheirs: (true, true))
+        try assert("Thorns", "Red", isTheirs: (true, false))
+        try assert("Roses", "Black", isTheirs: (false, true))
+
+        // Refused: nothing has changed.
+        try edit("Leaves", "Green", refused: "permission_denied")
+        try assert("Thorns", "Black", isTheirs: (true, true))
+        try assert("Leaves", "Black", isTheirs: (false, true))
+        try assert("Thorns", "Green", isTheirs: (true, false))
+
+        // Without an answer, nobody knows: neither is held against the other server.
+        try edit("Buds", "White", refused: "")
+        try assert("Thorns", "Black", isTheirs: (true, true))
+        try assert("Buds", "White", isTheirs: (true, true))
+        try assert("Roses", "Red", isTheirs: (false, false))
+
+        // The next one that is recorded settles it. The same words as before are theirs again.
+        try edit("Roses", "Red")
+        try assert("Roses", "Red", isTheirs: (true, true))
+        try assert("Buds", "Black", isTheirs: (false, false))
+
+        // It says that it has a new version, and shows nothing of it.
+        try assert("Roses", "Red", isTheirs: (true, true))
+        try edit("Petals", "Pink")
+        try eventually("the former subject is not theirs any more") {
+            try gardener.threads(in: board).first?.string(forField: "wired.federation.author") == "Hostile"
+        }
     }
 
     func testNobodyIsMadeToSpeakInAChat() throws {
@@ -84,19 +178,6 @@ final class FederationImpostorTests: HostileServerTestCase {
     }
 
     func testNobodyIsMadeToWriteInABoard() throws {
-        func share(_ headers: [P7Message]) {
-            _ = socket.write(message("wired.federation.shares", ["wired.federation.share_ids": [UUID().uuidString], "wired.federation.share_paths": ["Board"],
-                                                                 "wired.federation.writable_paths": ["Board"]]))
-            headers.forEach { _ = socket.write($0) }
-            _ = socket.write(message("wired.federation.thread_headers.done"))
-        }
-        func signed(_ name: String, _ uuid: String, _ subject: String, _ author: Data, _ fields: [String: Any] = [:]) -> P7Message {
-            let message = P7Message(withName: "wired.federation." + name, spec: App.spec)
-            ThreadHeader(uuid: uuid, board: "Board", subject: subject, nick: "Administrator", postDate: Date(), replies: 0, emojis: "").write(to: message, board: "Board")
-            message.addParameter(field: "wired.federation.author_id", value: author)
-            fields.forEach { message.addParameter(field: $0.key, value: $0.value) }
-            return message
-        }
         func thread(_ uuid: String) throws -> P7Message? {
             try gardener.threads(in: branch + "/Board").first { $0.uuid(forField: "wired.board.thread")?.lowercased() == uuid.lowercased() }
         }
@@ -133,28 +214,8 @@ final class FederationImpostorTests: HostileServerTestCase {
         XCTAssertEqual(try gardener.hear("wired.board.thread_added").string(forField: "wired.federation.author"), "Hostile")
 
         // Changed there: still theirs, to change or delete, but not their words.
-        let text = message("wired.federation.thread", ["wired.board.thread": roses, "wired.board.text": "Black"])
-        func read() throws -> P7Message {
-            _ = socket.write(signed("thread_put", roses, "Roses", author))
-            _ = try gardener.hear("wired.board.thread_changed")
-            let received = expectation(description: "thread")
-            DispatchQueue.global().async { [socket] in
-                defer { received.fulfill() }
-                while let request = try? socket?.readMessage(timeout: 5, enforceDeadline: true) {
-                    guard request.name == "wired.federation.get_thread", let id = request.uint32(forField: "wired.transaction") else { continue }
-                    text.addParameter(field: "wired.transaction", value: id)
-                    let done = self.message("wired.federation.post_list.done", ["wired.transaction": id, "wired.board.thread": roses])
-                    _ = socket?.write(text)
-                    _ = socket?.write(done)
-                    return
-                }
-            }
-            defer { wait(for: [received], timeout: 10) }
-            return try XCTUnwrap(gardener.ask("wired.board.get_thread", ["wired.board.thread": roses]).first)
-        }
-        XCTAssertEqual(try read().string(forField: "wired.federation.author"), "Hostile")
-        text.addParameter(field: "wired.board.text", value: "Red")
-        XCTAssertNil(try read().string(forField: "wired.federation.author"))
+        XCTAssertEqual(try read(roses, as: ("Roses", "Black"), by: author).string(forField: "wired.federation.author"), "Hostile")
+        XCTAssertNil(try read(roses, as: ("Roses", "Red"), by: author).string(forField: "wired.federation.author"))
         share([signed("thread_headers", roses, "Thorns", author), signed("thread_headers", forged, "Tulips", author)])
         try eventually("the subject has changed") { try thread(roses)?.string(forField: "wired.board.subject") == "Thorns" }
         XCTAssertEqual(try thread(roses)?.string(forField: "wired.federation.author"), "Hostile")

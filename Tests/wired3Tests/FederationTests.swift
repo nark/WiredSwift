@@ -1,3 +1,4 @@
+import Crypto
 import Foundation
 import GRDB
 import XCTest
@@ -258,6 +259,59 @@ final class FederationTests: XCTestCase {
         try migrator.migrate(queue)
         XCTAssertEqual(try schema(), before)
         XCTAssertEqual(try queue.read { try String.fetchOne($0, sql: "SELECT username FROM users") }, "link:old")
+    }
+
+    func testWhatWasWrittenBeforeVersionsIsStillKnown() throws {
+        let queue = try DatabaseQueue()
+        var migrator = DatabaseMigrator()
+        WiredMigrations.register(into: &migrator)
+        try migrator.migrate(queue, upTo: "v27_federation_hidden")
+        func digest(_ part: String, _ content: String) -> Data { Data(SHA256.hash(data: Data("\(part)\u{0}\(content)".utf8)).prefix(16)) }
+        let digests = [("subject", "Roses"), ("text", "Red"), ("icon", "face"), ("text", "Black")].map(digest).reduce(Data(), +)
+        try queue.write { try $0.execute(sql: "INSERT INTO federation_written VALUES ('peer', 'thread', 7, 'Inès', ?, 0)", arguments: [digests]) }
+        try migrator.migrate(queue)
+        var written = WrittenText(user: 7, nick: "Inès", data: try XCTUnwrap(queue.read { try Data.fetchOne($0, sql: "SELECT digests FROM federation_written") }))
+        func known() -> [Bool] { [written.holds(.subject, "Roses"), written.holds(.text, "Red"), written.holds(.text, "Black"), written.holds(.icon, "face")] }
+        XCTAssertEqual(known(), [true, true, true, true])
+        XCTAssertFalse(written.holds(.text, "Roses"))
+        // The next change settles it, but for what it does not touch.
+        var change = WrittenText(user: 7, nick: "Inès")
+        change.add(.subject, Data("Roses".utf8))
+        change.add(.text, Data("White".utf8))
+        let number = written.append(change)
+        XCTAssertEqual(known(), [true, true, true, true])
+        written = WrittenText(user: 7, nick: "Inès", data: written.data)
+        written.confirm(number)
+        XCTAssertEqual(known(), [true, false, false, true])
+        XCTAssertTrue(written.holds(.text, "White"))
+    }
+
+    func testOnlyTheLastVersionRecordedCounts() {
+        var written = WrittenText(user: 1, nick: "")
+        func send(_ text: String) -> UInt32 {
+            var change = WrittenText(user: 1, nick: "")
+            change.add(.text, Data(text.utf8))
+            return written.append(change)
+        }
+        func known() -> String { "ABCD".filter { written.holds(.text, String($0)) } }
+        _ = send("A")
+        let second = send("B"), third = send("C")
+        // Two at once, one refused.
+        XCTAssertEqual(known(), "ABC")
+        written.withdraw(second)
+        XCTAssertEqual(known(), "AC")
+        written.confirm(third)
+        XCTAssertEqual(known(), "C")
+        // An answer about something forgotten changes nothing.
+        written.confirm(second)
+        XCTAssertEqual(known(), "C")
+        // Without any answer, the one that was recorded is not lost, nor are the last ones.
+        for number in 0..<1000 { _ = send("\(number)") }
+        _ = send("D")
+        XCTAssertEqual(known(), "CD")
+        XCTAssertLessThan(written.data.count, 6000)
+        written.withdraw(send("C"))
+        XCTAssertEqual(known(), "CD")
     }
 
     func testStoreKeepsLinksAndShares() throws {

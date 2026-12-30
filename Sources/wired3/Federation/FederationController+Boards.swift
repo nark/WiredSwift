@@ -202,7 +202,7 @@ extension FederationController {
         }
     }
 
-    private func put(_ header: ThreadHeader, _ thread: RelayedThread?, from id: String) -> Int {
+    func put(_ header: ThreadHeader, _ thread: RelayedThread?, from id: String) -> Int {
         let (former, isKept) = change { state -> (ThreadHeader?, Bool) in
             let former = state.links[id]?.boards.threads[header.uuid]
             state.links[id]?.cache.remove(header.uuid)
