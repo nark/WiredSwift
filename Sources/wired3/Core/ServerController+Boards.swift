@@ -513,27 +513,29 @@ extension ServerController {
             return
         }
 
-        guard App.boardsController.setBoardInfo(
-            path: path,
-            owner: owner,
-            group: group,
-            ownerRead: ownerRead,
-            ownerWrite: ownerWrite,
-            groupRead: groupRead,
-            groupWrite: groupWrite,
-            everyoneRead: everyoneRead,
-            everyoneWrite: everyoneWrite
-        ) else {
-            App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
-            return
-        }
+        self.closeSharesIfNeeded(of: path, everyoneRead: everyoneRead, client: client, message: message) {
+            guard App.boardsController.setBoardInfo(
+                path: path,
+                owner: owner,
+                group: group,
+                ownerRead: ownerRead,
+                ownerWrite: ownerWrite,
+                groupRead: groupRead,
+                groupWrite: groupWrite,
+                everyoneRead: everyoneRead,
+                everyoneWrite: everyoneWrite
+            ) else {
+                App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
+                return
+            }
 
-        App.serverController.replyOK(client: client, message: message)
-        if let board = App.boardsController.getBoardInfo(path: path) {
-            broadcastBoardInfoChanged(board: board)
+            App.serverController.replyOK(client: client, message: message)
+            if let board = App.boardsController.getBoardInfo(path: path) {
+                self.broadcastBoardInfoChanged(board: board)
+            }
+            App.federationController?.boardsChanged()
+            self.recordEvent(.boardSetBoardInfo, client: client, parameters: [path])
         }
-        App.federationController?.boardsChanged()
-        self.recordEvent(.boardSetBoardInfo, client: client, parameters: [path])
     }
 
     // MARK: - Thread CRUD

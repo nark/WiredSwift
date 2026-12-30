@@ -210,6 +210,24 @@ extension ServerController {
         }
     }
 
+    /// A board that stops being readable by all stops being shared: `change` comes once it has. Any other
+    /// change of permissions touches no share.
+    func closeSharesIfNeeded(of path: String, everyoneRead: Bool, client: Client, message: P7Message, then change: @escaping () -> Void) {
+        guard let federation = App.federationController, !federation.currentLinks.isEmpty else { return change() }
+        // In turn with the changes of the shares.
+        federation.work.async {
+            do {
+                let isClosing = !everyoneRead && App.boardsController.getBoardInfo(path: path)?.everyoneRead == true
+                for server in isClosing ? try federation.closeShares(of: path) : [] {
+                    self.recordEvent(.federationClosedShare, client: client, parameters: [path, server.name, server.address.description])
+                }
+                change()
+            } catch {
+                self.replyFailure(client, message, error)
+            }
+        }
+    }
+
     private func replyFailure(_ client: Client, _ message: P7Message, _ error: Error) {
         Logger.error("Cannot answer \(message.name ?? ""): \(error)")
         self.replyError(client: client, error: "wired.error.internal_error", message: message)

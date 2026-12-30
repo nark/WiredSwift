@@ -26,6 +26,25 @@ extension FederationController {
         return (servers.filter { links.subtracting(before).contains($0.id) }, servers.filter { before.subtracting(links).contains($0.id) })
     }
 
+    /// Stops sharing a board itself, before it stops being readable by all. Call in `work`.
+    ///
+    /// Nothing of it is sent from the moment this begins, even when it fails: the board must then stay
+    /// as it is, for a share written on disk never to be that of a board made private since.
+    /// - Returns: The links it was shared with.
+    func closeShares(of board: String) throws -> [LinkedServer] {
+        let concerned = currentLinks.filter { $0.shares[board] != nil }.map(\.server)
+        guard !concerned.isEmpty else { return [] }
+        change { state in
+            for server in concerned { state.links[server.id]?.shares[board] = nil }
+        }
+        defer {
+            tell(.all) { link in concerned.contains { $0.id == link.server.id } }
+            broadcastLinksChanged()
+        }
+        try store.removeShares(of: board)
+        return concerned
+    }
+
     private func reloadShares() throws {
         let shares = try store.shares()
         let isChanged = change { state -> Bool in
