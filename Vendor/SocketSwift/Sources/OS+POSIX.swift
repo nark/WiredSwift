@@ -51,15 +51,27 @@ internal enum OS {
         try ing { recv(fd, buffer, size, 0) }
     }
 
-    static func send(_ fd: FileDescriptor, _ buffer: UnsafeRawPointer, _ size: Int) throws -> Int {
+    static func send(_ fd: FileDescriptor, _ buffer: UnsafeRawPointer, _ size: Int, waits: Bool = true) throws -> Int {
+        #if os(Linux) || os(Android)
+        let flags: Int32 = waits ? 0 : Int32(MSG_DONTWAIT)
+        #endif
         #if os(Linux)
         // Linux has no per-socket option against SIGPIPE: it is asked for on each write.
-        let written = Glibc.send(fd, buffer, size, Int32(MSG_NOSIGNAL))
+        let written = Glibc.send(fd, buffer, size, Int32(MSG_NOSIGNAL) | flags)
         #elseif os(Android)
         // Linux has no per-socket option against SIGPIPE: it is asked for on each write.
-        let written = Android.send(fd, buffer, size, Int32(MSG_NOSIGNAL))
+        let written = Android.send(fd, buffer, size, Int32(MSG_NOSIGNAL) | flags)
         #else
+        // Apple's systems take no notice of MSG_DONTWAIT here: the socket itself must not wait, for this once.
+        // Whoever reads at the same time does so when there is something to read, and does not wait either.
+        let status = waits ? 0 : fcntl(fd, F_GETFL, 0)
+        if !waits, status == -1 || fcntl(fd, F_SETFL, status | O_NONBLOCK) == -1 { throw Socket.Error(errno: errno) }
         let written = Darwin.write(fd, buffer, size)
+        if !waits {
+            let error = errno
+            _ = fcntl(fd, F_SETFL, status)
+            errno = error
+        }
         #endif
         if written <= 0 { //see http://man7.org/linux/man-pages/man2/write.2.html#RETURN_VALUE
             throw Socket.Error(errno: errno)

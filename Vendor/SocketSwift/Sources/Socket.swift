@@ -105,6 +105,19 @@ open class Socket {
         return try OS.send(fileDescriptor, buffer, size)
     }
     
+    #if !os(Windows)
+    /// Writes what the system has room for, without waiting: `write` waits until all of it is taken, for as
+    /// long as the other side does not read.
+    /// - Returns: Number of written bytes, 0 when there is no room.
+    open func writeWithoutWaiting(_ buffer: UnsafeRawPointer, size: Int) throws -> Int {
+        do {
+            return try OS.send(fileDescriptor, buffer, size, waits: false)
+        } catch let error as Socket.Error where [EAGAIN, EWOULDBLOCK, EINTR, ENOBUFS].contains(error.errno) {
+            return 0
+        }
+    }
+    #endif
+
     open func set<T>(option: Option<T>, _ value: T) throws {
         try OS.set(fileDescriptor, option: option.rawValue, value)
     }

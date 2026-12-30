@@ -68,6 +68,14 @@ final class P7SocketIOTests: XCTestCase {
         XCTAssertEqual(incoming.uint32(forField: "wired.user.id"), 91)
     }
 
+    /// The system has room for a part of it only: waiting for the rest would last as long as the other one likes.
+    func testAWriteDoesNotOutlastItsLimitWhenNobodyReads() throws {
+        let pair = try makeConnectedPair()
+        let start = Date()
+        XCTAssertThrowsError(try pair.server.writeOOB(data: Data(count: 50_000_000), timeout: 2))
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+    }
+
     func testWriteAndReadOOBRoundTripAcrossLocalSocketPair() throws {
         let pair = try makeConnectedPair()
         let payload = Data("hello-oob".utf8)

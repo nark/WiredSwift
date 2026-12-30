@@ -1228,14 +1228,26 @@ public class P7Socket: NSObject {
             #else
             let remaining = len - written
             #endif
-            let n: Int = buffer.withUnsafeBytes { raw in
-                guard let base = raw.baseAddress else { return 0 }
+            let sent: Int? = buffer.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return nil }
                 let ptr = base.advanced(by: written)
-                return (try? socket.write(ptr, size: remaining)) ?? 0
+                #if os(Windows)
+                return try? socket.write(ptr, size: remaining)
+                #else
+                // Only what there is room for: otherwise the system would wait for the peer to read, and no
+                // limit of time would hold.
+                return try? socket.writeWithoutWaiting(ptr, size: remaining)
+                #endif
             }
-
-            if n <= 0 {
+            guard let n = sent, n >= 0 else { break }
+            guard n > 0 else {
+                #if os(Windows)
                 break
+                #else
+                // Said to have room, and had none after all.
+                usleep(1000)
+                continue
+                #endif
             }
 
             written += n
