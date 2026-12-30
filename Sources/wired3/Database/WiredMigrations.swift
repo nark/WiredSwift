@@ -75,11 +75,12 @@ enum WiredMigrations {
         migrator.registerMigration("v22_federation") { db in
             try WiredMigrations.v22(db)
         }
-        migrator.registerMigration("v23_federation_folders") { db in
-            try WiredMigrations.addSharedFolders(db)
-        }
+        migrator.registerMigration("v23_federation_folders", migrate: WiredMigrations.addSharedFolders)
         migrator.registerMigration("v24_federation_writing") { db in
             try WiredMigrations.v24(db)
+        }
+        migrator.registerMigration("v25_federation_chats") { db in
+            try WiredMigrations.v25(db)
         }
     }
 

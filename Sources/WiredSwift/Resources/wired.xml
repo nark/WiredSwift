@@ -378,6 +378,11 @@
                 emitted by the server.
             </p7:documentation>
         </p7:field>
+        <p7:field name="wired.chat.writable" type="bool" id="4026" version="3.6">
+            <p7:documentation>
+                Whether the user may write in a public chat that comes from a linked server.
+            </p7:documentation>
+        </p7:field>
 
         <p7:field name="wired.message.message" type="string" id="5000" version="2.0">
             <p7:documentation>
@@ -1913,6 +1918,53 @@
                 hexadecimal, a space, and the emoji.
             </p7:documentation>
         </p7:field>
+        <p7:field name="wired.federation.chat" type="uuid" id="12034" version="3.6">
+            <p7:documentation>
+                Between servers. Identifier of a shared chat, for one link.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.chat_ids" type="list" listtype="string" id="12035" version="3.6">
+            <p7:documentation>
+                Between servers. Identifiers of the chats of [field:wired.federation.chat_names], in the same order.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.chat_names" type="list" listtype="string" id="12036" version="3.6">
+            <p7:documentation>
+                Between servers. Names of the shared chats.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.writable_chats" type="list" listtype="string" id="12037" version="3.6">
+            <p7:documentation>
+                Between servers. Those of [field:wired.federation.chat_ids] where the users of the other server may write.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.person" type="uint32" id="12038" version="3.6">
+            <p7:documentation>
+                Between servers. Somebody who is in a shared chat: a number given by the server that sends it.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.own_person" type="uint32" id="12039" version="3.6">
+            <p7:documentation>
+                Between servers. The same as [field:wired.federation.person], for a user of the server that reads: the
+                number it gave them.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.added" type="bool" id="12040" version="3.6">
+            <p7:documentation>
+                Between servers. Whether a reaction is put or removed.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.shared_chats" type="list" listtype="string" id="12041" version="3.6">
+            <p7:documentation>
+                Names of the public chats of this server that are shared with a linked one.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.offered_chats" type="list" listtype="string" id="12042" version="3.6">
+            <p7:documentation>
+                Names of the public chats a linked server shares. Empty when they are not known, like
+                [field:wired.federation.offered_boards].
+            </p7:documentation>
+        </p7:field>
     </p7:fields>
     
     <p7:collections>
@@ -2184,6 +2236,7 @@
             <p7:parameter field="wired.user.idle_time" use="required" version="2.0" />
             <p7:parameter collection="wired.info.host_info" version="2.0" />
             <p7:parameter field="wired.account.color" version="2.0" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.user.disconnect_user" id="3006" version="2.0">
@@ -2317,6 +2370,7 @@
             <p7:parameter field="wired.chat.id" use="required" version="2.0" />
             <p7:parameter collection="wired.user.info" use="required" version="2.0" />
             <p7:parameter field="wired.account.color" version="2.0" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.chat.user_list.done" id="4003" version="2.0">
@@ -2334,6 +2388,7 @@
             <p7:parameter field="wired.chat.id" use="required" version="2.0" />
             <p7:parameter collection="wired.user.info" use="required" version="2.0" />
             <p7:parameter field="wired.account.color" version="2.0" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.chat.user_leave" id="4005" version="2.0">
@@ -2358,6 +2413,7 @@
             <p7:parameter field="wired.user.nick" use="required" version="2.0" />
             <p7:parameter field="wired.user.status" use="required" version="2.0" />
             <p7:parameter field="wired.account.color" version="2.0" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.chat.user_icon" id="4007" version="2.0">
@@ -2432,6 +2488,7 @@
             <p7:parameter field="wired.user.nick" use="required" version="2.0" />
             <p7:parameter field="wired.chat.topic.topic" use="required" version="2.0" />
             <p7:parameter field="wired.chat.topic.time" use="required" version="2.0" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.chat.send_say" id="4014" version="2.0">
@@ -2550,6 +2607,10 @@
             <p7:parameter field="wired.chat.id" use="required" version="2.0" />
             <p7:parameter field="wired.chat.name" use="required" version="2.0" />
             <p7:parameter field="wired.account.color" version="2.0" />
+            <p7:parameter field="wired.federation.origin" version="3.6" />
+            <p7:parameter field="wired.federation.available" version="3.6" />
+            <p7:parameter field="wired.chat.writable" version="3.6" />
+            <p7:parameter field="wired.federation.shared_with" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.chat.chat_list.done" id="4026" version="3.0">
@@ -2575,6 +2636,10 @@
             <p7:parameter field="wired.transaction" version="2.0" />
             <p7:parameter field="wired.chat.id" use="required" version="2.0" />
             <p7:parameter field="wired.chat.name" use="required" version="3.0" />
+            <p7:parameter field="wired.federation.origin" version="3.6" />
+            <p7:parameter field="wired.federation.available" version="3.6" />
+            <p7:parameter field="wired.chat.writable" version="3.6" />
+            <p7:parameter field="wired.federation.shared_with" version="3.6" />
         </p7:message>
         
         <p7:message name="wired.chat.public_chat_deleted" id="4029" version="3.0">
@@ -2694,6 +2759,20 @@
             <p7:parameter field="wired.chat.message.id" use="required" version="3.2" />
             <p7:parameter field="wired.chat.reaction.emoji" use="required" version="3.2" />
             <p7:parameter field="wired.chat.reaction.count" use="required" version="3.2" />
+        </p7:message>
+
+        <p7:message name="wired.chat.public_chat_changed" id="4039" version="3.6">
+            <p7:documentation>
+                Something changed about a public chat, whether the user has joined it or not: the linked servers it can be
+                read on, whether the one it comes from can be reached, or whether the user may write in it. The fields are
+                those of [message:wired.chat.chat_list].
+            </p7:documentation>
+            <p7:parameter field="wired.chat.id" use="required" version="3.6" />
+            <p7:parameter field="wired.chat.name" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.origin" version="3.6" />
+            <p7:parameter field="wired.federation.available" version="3.6" />
+            <p7:parameter field="wired.chat.writable" version="3.6" />
+            <p7:parameter field="wired.federation.shared_with" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.message.send_message" id="5000" version="2.0">
@@ -4686,6 +4765,8 @@
             <p7:parameter field="wired.federation.created" use="required" version="3.6" />
             <p7:parameter field="wired.federation.shared_boards" version="3.6" />
             <p7:parameter field="wired.federation.offered_boards" version="3.6" />
+            <p7:parameter field="wired.federation.shared_chats" version="3.6" />
+            <p7:parameter field="wired.federation.offered_chats" version="3.6" />
             <p7:parameter field="wired.federation.shared_folders" version="3.6" />
             <p7:parameter field="wired.federation.offered_folders" version="3.6" />
             <p7:parameter field="wired.federation.offered_folder_count" version="3.6" />
@@ -4710,20 +4791,24 @@
 
         <p7:message name="wired.federation.show_link" id="12026" version="3.6">
             <p7:documentation>
-                Shows to the users of this server what a linked server shares.
+                Shows to the users of this server what a linked server shares, or hides it all when
+                [field:wired.federation.shown] is false.
             </p7:documentation>
             <p7:parameter field="wired.transaction" version="3.6" />
             <p7:parameter field="wired.federation.link" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.shown" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.federation.get_shares" id="12027" version="3.6">
             <p7:documentation>
-                Asks which linked servers a board is shared with, or a folder: one of [field:wired.board.board] and
-                [field:wired.file.path]. Replied to with [message:wired.federation.board_shares] or
+                Asks which linked servers a board is shared with, or a public chat, or a folder: one of
+                [field:wired.board.board], [field:wired.chat.id] and [field:wired.file.path]. Replied to with
+                [message:wired.federation.board_shares], [message:wired.federation.chat_shares] or
                 [message:wired.federation.folder_shares].
             </p7:documentation>
             <p7:parameter field="wired.transaction" version="3.6" />
             <p7:parameter field="wired.board.board" version="3.6" />
+            <p7:parameter field="wired.chat.id" version="3.6" />
             <p7:parameter field="wired.file.path" version="3.6" />
         </p7:message>
 
@@ -4740,13 +4825,15 @@
 
         <p7:message name="wired.federation.set_shares" id="12029" version="3.6">
             <p7:documentation>
-                Shares a board or a folder with these linked servers, and with no other: one of
-                [field:wired.board.board] and [field:wired.file.path]. A folder is shared for reading.
-                [field:wired.federation.writable] goes for a board and for all of them; without it, what is shared
-                already stays as it is and what is new is read only.
+                Shares a board, a public chat or a folder with these linked servers, and with no other: one of
+                [field:wired.board.board], [field:wired.chat.id] and [field:wired.file.path]. A folder is shared
+                for reading. [field:wired.federation.writable] goes for all of them; without it, what is shared
+                already stays as it is, a new board is read only, and the users of the other servers may write
+                in a new chat.
             </p7:documentation>
             <p7:parameter field="wired.transaction" version="3.6" />
             <p7:parameter field="wired.board.board" version="3.6" />
+            <p7:parameter field="wired.chat.id" version="3.6" />
             <p7:parameter field="wired.federation.links" use="required" version="3.6" />
             <p7:parameter field="wired.federation.writable" version="3.6" />
             <p7:parameter field="wired.file.path" version="3.6" />
@@ -4900,6 +4987,175 @@
             <p7:parameter field="wired.board.thread" use="required" version="3.6" />
             <p7:parameter field="wired.board.post" version="3.6" />
             <p7:parameter field="wired.board.reaction.emoji" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.chat_shares" id="12035" version="3.6">
+            <p7:documentation>
+                The linked servers a public chat is shared with. For one shared with nobody,
+                [field:wired.federation.writable] is what to propose.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.chat.id" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.links" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.writable" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.chats" id="12036" version="3.6">
+            <p7:documentation>
+                Between servers. All the public chats shared with the server that reads, at each connection and each change:
+                one that is not named is not shared any more.
+            </p7:documentation>
+            <p7:parameter field="wired.federation.chat_ids" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.chat_names" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.writable_chats" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.chat_join" id="12037" version="3.6">
+            <p7:documentation>
+                Between servers. Somebody enters a shared chat.
+
+                From the server that connected, it is one of its users, with [field:wired.federation.author_id]. It is
+                replied to with [message:wired.okay], or [message:wired.error] when they may not enter. Before the answer
+                for the first one of a session come [message:wired.federation.chat_users] for everybody else who is there
+                and [message:wired.federation.chat_topic]; what happens in the chat is told from then on, until the last
+                one leaves.
+
+                From the server that has the chat, it is anybody else; [field:wired.federation.author] names their server
+                when it is not the one that has the chat.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.chat" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.person" use="required" version="3.6" />
+            <p7:parameter field="wired.user.nick" use="required" version="3.6" />
+            <p7:parameter field="wired.user.status" use="required" version="3.6" />
+            <p7:parameter field="wired.user.idle" use="required" version="3.6" />
+            <p7:parameter field="wired.user.icon" version="3.6" />
+            <p7:parameter field="wired.federation.author_id" version="3.6" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.chat_leave" id="12038" version="3.6">
+            <p7:documentation>
+                Between servers. Somebody left a shared chat.
+            </p7:documentation>
+            <p7:parameter field="wired.federation.chat" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.person" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.chat_user_changed" id="12039" version="3.6">
+            <p7:documentation>
+                Between servers. The nick, the status or the icon of somebody in a shared chat changed, or whether they are
+                idle. The icon is there only when it changed.
+            </p7:documentation>
+            <p7:parameter field="wired.federation.chat" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.person" use="required" version="3.6" />
+            <p7:parameter field="wired.user.nick" use="required" version="3.6" />
+            <p7:parameter field="wired.user.status" use="required" version="3.6" />
+            <p7:parameter field="wired.user.idle" use="required" version="3.6" />
+            <p7:parameter field="wired.user.icon" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.chat_users" id="12040" version="3.6">
+            <p7:documentation>
+                Between servers. One of those who are in a shared chat.
+            </p7:documentation>
+            <p7:parameter field="wired.federation.chat" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.person" use="required" version="3.6" />
+            <p7:parameter field="wired.user.nick" use="required" version="3.6" />
+            <p7:parameter field="wired.user.status" use="required" version="3.6" />
+            <p7:parameter field="wired.user.idle" use="required" version="3.6" />
+            <p7:parameter field="wired.user.icon" version="3.6" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.chat_users.done" id="12041" version="3.6">
+            <p7:documentation>
+                Between servers. End of the list of those who are in a shared chat: nobody else is.
+            </p7:documentation>
+            <p7:parameter field="wired.federation.chat" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.chat_say" id="12042" version="3.6">
+            <p7:documentation>
+                Between servers. Something is said in a shared chat.
+
+                From the server that connected, by its user [field:wired.federation.person]. It is replied to with
+                [message:wired.okay] or [message:wired.error].
+
+                From the server that has the chat, which sends it once for all the users of the other, those who said it
+                included: [field:wired.federation.own_person] is then one of them, and [field:wired.federation.person]
+                anybody else.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.chat" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.person" version="3.6" />
+            <p7:parameter field="wired.federation.own_person" version="3.6" />
+            <p7:parameter field="wired.chat.say" use="required" version="3.6" />
+            <p7:parameter field="wired.chat.message.id" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.chat_me" id="12043" version="3.6">
+            <p7:documentation>
+                Between servers. The same as [message:wired.federation.chat_say], for [message:wired.chat.me].
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.chat" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.person" version="3.6" />
+            <p7:parameter field="wired.federation.own_person" version="3.6" />
+            <p7:parameter field="wired.chat.me" use="required" version="3.6" />
+            <p7:parameter field="wired.chat.message.id" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.chat_typing" id="12044" version="3.6">
+            <p7:documentation>
+                Between servers. Somebody writes in a shared chat, or stopped. Not told to their own server.
+            </p7:documentation>
+            <p7:parameter field="wired.federation.chat" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.person" use="required" version="3.6" />
+            <p7:parameter field="wired.chat.typing" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.chat_topic" id="12045" version="3.6">
+            <p7:documentation>
+                Between servers. The topic of a shared chat. Only the server that has the chat changes it.
+            </p7:documentation>
+            <p7:parameter field="wired.federation.chat" use="required" version="3.6" />
+            <p7:parameter field="wired.user.nick" use="required" version="3.6" />
+            <p7:parameter field="wired.chat.topic.topic" use="required" version="3.6" />
+            <p7:parameter field="wired.chat.topic.time" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.chat_kick" id="12046" version="3.6">
+            <p7:documentation>
+                Between servers. The server that has the chat takes a user of the other out of it.
+                [field:wired.federation.person] is who decided it, when they are in the chat.
+            </p7:documentation>
+            <p7:parameter field="wired.federation.chat" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.own_person" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.person" version="3.6" />
+            <p7:parameter field="wired.user.disconnect_message" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.chat_reaction" id="12047" version="3.6">
+            <p7:documentation>
+                Between servers. A reaction is put on something said in a shared chat, or removed.
+
+                From the server that connected, by its user [field:wired.federation.person]. It is replied to with
+                [message:wired.okay] or [message:wired.error].
+
+                From the server that has the chat, with the new count and who reacted: the nick, and
+                [field:wired.federation.author_id] or [field:wired.federation.author] as for a post.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.chat" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.person" version="3.6" />
+            <p7:parameter field="wired.chat.message.id" use="required" version="3.6" />
+            <p7:parameter field="wired.chat.reaction.emoji" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.added" use="required" version="3.6" />
+            <p7:parameter field="wired.chat.reaction.count" version="3.6" />
+            <p7:parameter field="wired.user.nick" version="3.6" />
+            <p7:parameter field="wired.federation.author_id" version="3.6" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
         </p7:message>
 
     </p7:messages>
@@ -6969,6 +7225,7 @@
             <p7:or>
                 <p7:reply message="wired.federation.board_shares" count="1" use="required" version="3.6" />
                 <p7:reply message="wired.federation.folder_shares" count="1" use="required" version="3.6" />
+                <p7:reply message="wired.federation.chat_shares" count="1" use="required" version="3.6" />
                 <p7:reply message="wired.error" count="1" use="required" version="3.6" />
             </p7:or>
         </p7:transaction>
@@ -7173,6 +7430,12 @@
             </p7:documentation>
         </p7:broadcast>
         
+        <p7:broadcast message="wired.chat.public_chat_changed" version="3.6">
+            <p7:documentation>
+                May be sent at any time to all users.
+            </p7:documentation>
+        </p7:broadcast>
+
         <p7:broadcast message="wired.federation.links_changed" version="3.6">
             <p7:documentation>
                 May be sent at any time to those who may manage the linked servers.

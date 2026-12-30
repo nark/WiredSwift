@@ -52,6 +52,11 @@ struct LinkedServer: Equatable {
         var ownerRead = true
         var groupRead = true
         var everyoneRead = true
+
+        func canRead(_ user: User) -> Bool {
+            Board(path: name, owner: owner, group: group, ownerRead: ownerRead, groupRead: groupRead, everyoneRead: everyoneRead)
+                .canRead(user: user.username ?? "", group: user.group ?? "")
+        }
     }
 
     let id: String
@@ -161,6 +166,7 @@ final class FederationStore {
             if status == .unlinked {
                 try db.execute(sql: "DELETE FROM federation_shares WHERE peer_id = ?", arguments: [id])
                 try db.execute(sql: "DELETE FROM federation_folders WHERE peer_id = ?", arguments: [id])
+                try db.execute(sql: "DELETE FROM federation_chats WHERE peer_id = ?", arguments: [id])
             }
         }
     }

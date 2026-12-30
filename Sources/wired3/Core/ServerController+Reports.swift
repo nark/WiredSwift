@@ -118,12 +118,17 @@ extension ServerController {
             }
         } else {
             report.origin = message.string(forField: "wired.federation.author").flatMap { $0.isEmpty ? nil : $0 }
-            if report.origin == nil, let userID = message.uint32(forField: "wired.user.id"), let subject = App.clientsController.user(withID: userID) {
+            if let person = message.uint32(forField: "wired.user.id").flatMap({ App.federationController?.person($0) }) {
+                report.origin = person.server
+                if person.card.nick != nick { report.nick = "\(nick), now \(person.card.nick)" }
+            } else if report.origin == nil, let userID = message.uint32(forField: "wired.user.id"), let subject = App.clientsController.user(withID: userID) {
                 report.login = subject.user?.username
                 if let current = subject.nick, current != nick { report.nick = "\(nick), now \(current)" }
             }
             if let chatID = message.uint32(forField: "wired.chat.id") {
-                report.place = App.chatsController.publicChats.first { $0.chatID == chatID }.map { "chat “\($0.name ?? "")”" } ?? "private chat"
+                let name = App.chatsController.publicChats.first { $0.chatID == chatID }.map { $0.name ?? "" }
+                    ?? App.federationController?.title(ofChat: chatID)
+                report.place = name.map { "chat “\($0)”" } ?? "private chat"
             }
         }
         finishReport(report, client: client, message: message)

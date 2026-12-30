@@ -48,7 +48,7 @@ or `security.require_post_quantum = yes` (refuses peers older than 1.5).
 | Wired 3.3 | Offline messages delivered to every device of an account | beta 25 |
 | Wired 3.4 | Post-quantum key published by a device for its offline messages | beta 25 |
 | Wired 3.5 | A file search may be limited to a directory (`wired.file.path` in `wired.file.search`); the text of a new thread comes with its announcement (`wired.board.text` in `wired.board.thread_added`) | beta 29 |
-| Wired 3.6 | Links between servers (`wired.federation.*`, 12000 and up): invitations, boards shared for reading and, when the administrator allows it, for writing, folders shared for reading, `wired.federation.origin` and `wired.federation.available` on a board, a file or a folder that comes from another server, `wired.federation.author` on what its users wrote; `wired.federation.shared_with` on a board that other servers read; reporting a person or what they wrote to those who may ban users (`wired.report.send`) | not yet |
+| Wired 3.6 | Links between servers (`wired.federation.*`, 12000 and up): invitations, boards shared for reading and, when the administrator allows it, for writing, folders shared for reading, `wired.federation.origin` and `wired.federation.available` on a board, a file or a folder that comes from another server, `wired.federation.author` on what its users wrote; `wired.federation.shared_with` on a board or a chat that other servers read; shared public chats (`wired.chat.public_chat_changed`, `wired.chat.writable`); reporting a person or what they wrote to those who may ban users (`wired.report.send`) | not yet |
 | P7 1.3 | Persistent server identity | beta 8 |
 | P7 1.4 | Keys per direction | beta 25 |
 | P7 1.5 | Hybrid key exchange, post-quantum server identity | beta 25 |
@@ -83,7 +83,8 @@ is not known is answered with `wired.error.unrecognized_message` and the session
 
 A client older than 3.6 reads the boards of a linked server like any other. It does not know
 `wired.federation.author`: the server then adds " · <name of the linked server>" to the nick itself.
-Nobody writes to such a board yet: the answer is `wired.error.permission_denied` for every client.
+It does the same for the people and the names of shared public chats. Such a client writes in neither: the
+answer is `wired.error.permission_denied`, since its user is not told that they write on another server.
 
 It lists and downloads the folders of a linked server like any others: they are under one folder at the
 top of the files, and the server fetches what it is asked for. Nothing can be changed there, whatever

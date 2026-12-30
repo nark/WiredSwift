@@ -31,10 +31,7 @@ struct Branch: Equatable {
     /// Name of the server of whoever wrote something in the branch, `nil` for a user of this one.
     func server(of author: RemoteAuthor) -> String? { author.user == nil ? author.server ?? origin : nil }
 
-    func canRead(_ user: User) -> Bool {
-        Board(path: root, owner: board.owner, group: board.group, ownerRead: board.ownerRead, groupRead: board.groupRead,
-              everyoneRead: board.everyoneRead).canRead(user: user.username ?? "", group: user.group ?? "")
-    }
+    func canRead(_ user: User) -> Bool { board.canRead(user) }
 }
 
 /// Boards shared by other servers, towards the clients of this one.
@@ -94,6 +91,7 @@ extension FederationController {
                 state.links[id]?.cache = ThreadCache()
             }
             announce(from: before, to: branch(id))
+            announceChats(of: link.server.fingerprints.identity)
             if count != link.server.offered || received.topLevel != link.boards.topLevel { broadcastLinksChanged() }
         }
         linkChanged(id, to: .connected)
@@ -182,6 +180,7 @@ extension FederationController {
         let before = branch(id)
         change { $0.links[id]?.isAvailable = isAvailable }
         announce(from: before, to: branch(id))
+        if let peer = link(id)?.server.fingerprints.identity { availabilityChanged(isAvailable, of: peer) }
     }
 
     // MARK: - Announcements to clients

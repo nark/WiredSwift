@@ -525,6 +525,157 @@ final class FederationHostileTests: SerializedIntegrationTestCase {
         XCTAssertEqual(try gardener.posts(open).first?.string(forField: "wired.federation.author"), "Hostile")
     }
 
+    // MARK: - Chats
+
+    /// A server that joins a chat of this one, and does there what no user could.
+    func testAnotherServerInAChat() throws {
+        try gardener.share(chat: 1, with: [server.id])
+        try gardener.join(1)
+        let socket = try connect()
+        defer { socket.disconnect() }
+        let share = try XCTUnwrap(App.federationController.link(server.id)?.chats[1]?.id)
+        var transaction: UInt32 = 0
+        func ask(_ name: String, _ person: UInt32, _ fields: [String: Any] = [:]) throws -> String? {
+            transaction += 1
+            let all: [String: Any] = ["wired.transaction": transaction, "wired.federation.chat": share, "wired.federation.person": person]
+            XCTAssertTrue(socket.write(message("wired.federation.chat_" + name, all.merging(fields) { $1 })))
+            while true {
+                let reply = try socket.readMessage(timeout: 5, enforceDeadline: true)
+                guard reply.uint32(forField: "wired.transaction") == transaction else { continue }
+                return reply.errorName?.replacingOccurrences(of: "wired.error.", with: "")
+            }
+        }
+        func card(_ nick: String, _ author: UInt8 = 1) -> [String: Any] {
+            ["wired.user.nick": nick, "wired.user.status": "", "wired.user.idle": false, "wired.federation.author_id": Data(repeating: author, count: 24)]
+        }
+        let say: [String: Any] = ["wired.chat.say": "x"]
+
+        // Nobody speaks for somebody who is not there: least of all a user of this server.
+        for person in [gardener.id, 7] { XCTAssertEqual(try ask("say", person, say), "not_on_chat") }
+        XCTAssertEqual(try ask("join", 7, card("\u{202E}\n")), "invalid_message")
+        XCTAssertEqual(try ask("join", 7, card("x").merging(["wired.federation.author_id": Data([1])]) { $1 }), "invalid_message")
+        // A chat that is not shared is like one that does not exist.
+        XCTAssertEqual(try ask("join", 7, card("x").merging(["wired.federation.chat": UUID().uuidString]) { $1 }), "chat_not_found")
+        XCTAssertNil(try ask("join", gardener.id, card("Mallory")))
+        let mallory = try XCTUnwrap(gardener.hear("wired.chat.user_join").uint32(forField: "wired.user.id"))
+        XCTAssertNotEqual(mallory, gardener.id)
+        XCTAssertNil(try ask("say", gardener.id, say))
+        XCTAssertEqual(try gardener.hear("wired.chat.say").uint32(forField: "wired.user.id"), mallory)
+        // The same number for somebody else is somebody else.
+        XCTAssertNil(try ask("join", gardener.id, card("Trudy", 2)))
+        XCTAssertEqual(try gardener.hear("wired.chat.user_leave").uint32(forField: "wired.user.id"), mallory)
+        XCTAssertNotEqual(try gardener.hear("wired.chat.user_join").uint32(forField: "wired.user.id"), mallory)
+        XCTAssertEqual(try ask("say", gardener.id, ["wired.chat.say": " \n"]), "invalid_message")
+        XCTAssertEqual(try ask("say", gardener.id, ["wired.chat.say": String(repeating: "x", count: LinkLimits.chatText + 1)]), "invalid_message")
+        XCTAssertEqual(try ask("reaction", gardener.id, ["wired.chat.message.id": UUID().uuidString, "wired.chat.reaction.emoji": "👍",
+                                                         "wired.federation.added": true]), "invalid_message")
+        // What this server alone says means nothing from another.
+        for name in ["kick", "topic", "users"] {
+            XCTAssertEqual(try ask(name, gardener.id, ["wired.federation.own_person": gardener.id, "wired.chat.topic.topic": "x"]), "unrecognized_message", name)
+        }
+
+        // It says too much: it is told so, and the others go on.
+        var refusal: String?
+        for _ in 0..<100 where refusal == nil { refusal = try ask("say", gardener.id, say) }
+        XCTAssertEqual(refusal, "link_busy")
+        try gardener.ask("wired.chat.send_say", ["wired.chat.id": UInt32(1), "wired.chat.say": "Calm"])
+
+        // Closed: its people leave at once, and nothing more comes in.
+        gardener.forget()
+        try gardener.share(chat: 1, with: [])
+        _ = try gardener.hear("wired.chat.user_leave")
+        XCTAssertEqual(try ask("typing", gardener.id, ["wired.chat.typing": true]), "chat_not_found")
+        XCTAssertNil(App.federationController.people(inChat: 1).first)
+    }
+
+    func testCrowdAndDeafServer() throws {
+        try gardener.share(chat: 1, with: [server.id])
+        try gardener.join(1)
+        let socket = try connect()
+        defer { socket.disconnect() }
+        let share = try XCTUnwrap(App.federationController.link(server.id)?.chats[1]?.id)
+        DispatchQueue.global().async {
+            for person in 0..<UInt32(LinkLimits.people + 100) {
+                _ = socket.write(self.message("wired.federation.chat_join", [
+                    "wired.federation.chat": share, "wired.federation.person": person, "wired.user.nick": "\(person)", "wired.user.status": "", "wired.user.idle": false,
+                    "wired.user.icon": Data(repeating: 1, count: 40_000), "wired.federation.author_id": Data(repeating: 1, count: 24)
+                ]))
+            }
+        }
+        try eventually("some are there") { App.federationController.people(inChat: 1).count > 100 }
+        // It does not read what is said: nobody waits for it, and it does not fill the memory.
+        let start = Date()
+        // Those beyond the pace of a user are dropped without an answer.
+        for number in 0..<30 {
+            _ = gardener.socket.write(message("wired.chat.send_say", ["wired.chat.id": UInt32(1), "wired.chat.say": String(repeating: "\(number)", count: 15_000)]))
+        }
+        XCTAssertEqual(try gardener.chats().count, 1)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 10)
+    }
+
+    /// A server that shares a chat, and says anything about it.
+    func testNonsenseAboutAChat() throws {
+        let socket = try acceptConnection()
+        defer { socket.disconnect() }
+        let share = UUID().uuidString
+        let tooMany = (0..<200).map { _ in UUID().uuidString }
+        func about(_ name: String, _ fields: [String: Any]) { _ = socket.write(message("wired.federation.chat_" + name, ["wired.federation.chat": share].merging(fields) { $1 })) }
+        _ = socket.write(message("wired.federation.chats", ["wired.federation.chat_ids": tooMany, "wired.federation.chat_names": tooMany]))
+        try eventually("not all are there") { try gardener.chats().count == 1 + LinkLimits.chats }
+        _ = socket.write(message("wired.federation.chats", ["wired.federation.chat_ids": [share, share, "x"], "wired.federation.chat_names": ["Lounge\u{202E}", "Again", "No"],
+                                                            "wired.federation.writable_chats": [share]]))
+        try eventually("one is there") { try gardener.chats().count == 2 }
+        let chat = try XCTUnwrap(gardener.chats().last)
+        XCTAssertEqual(chat.string(forField: "wired.chat.name"), "Lounge")
+        let number = try XCTUnwrap(chat.uint32(forField: "wired.chat.id"))
+        let card: [String: Any] = ["wired.user.nick": "Mallory", "wired.user.status": "", "wired.user.idle": false]
+
+        // Nobody is in it: nobody is told anything, and nothing is kept.
+        about("join", card.merging(["wired.federation.person": UInt32(1)]) { $1 })
+        about("say", ["wired.federation.person": UInt32(1), "wired.chat.say": "Nobody hears"])
+        XCTAssertEqual(try gardener.refusal("wired.chat.join_chat", ["wired.chat.id": number]), "link_unreachable", "it does not answer")
+        XCTAssertTrue(App.federationController.people(inChat: number).isEmpty)
+
+        let received = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            defer { received.signal() }
+            var isFirst = true
+            while let message = try? socket.readMessage(timeout: 5, enforceDeadline: true) {
+                guard message.name == "wired.federation.chat_join", let id = message.uint32(forField: "wired.transaction") else { continue }
+                // Nobody waits for the first one any more.
+                guard !isFirst else {
+                    isFirst = false
+                    continue
+                }
+                about("users", card.merging(["wired.federation.person": self.gardener.id]) { $1 })
+                about("users.done", [:])
+                let okay = P7Message(withName: "wired.okay", spec: App.spec)
+                okay.addParameter(field: "wired.transaction", value: id)
+                _ = socket.write(okay)
+                return
+            }
+        }
+        XCTAssertEqual(try gardener.join(number).count, 2)
+        received.wait()
+        gardener.forget()
+
+        // It cannot make a user of this server say, leave or change anything outside this chat.
+        let mallory = try XCTUnwrap(App.federationController.people(inChat: number).first?.id)
+        XCTAssertNotEqual(mallory, gardener.id)
+        about("say", ["wired.federation.person": UInt32(99), "wired.chat.say": "x"])
+        about("say", ["wired.federation.own_person": UInt32(99), "wired.chat.say": "x"])
+        about("leave", ["wired.federation.person": UInt32(99)])
+        about("kick", ["wired.federation.own_person": UInt32(99), "wired.user.disconnect_message": ""])
+        about("reaction", ["wired.chat.message.id": UUID().uuidString, "wired.chat.reaction.emoji": "👍", "wired.chat.reaction.count": UInt32(1),
+                           "wired.federation.added": true, "wired.user.nick": "x"])
+        about("say", ["wired.federation.person": gardener.id, "wired.chat.say": "Last", "wired.chat.message.id": "not a number"])
+        let last = try gardener.hear("wired.chat.say")
+        XCTAssertEqual(last.string(forField: "wired.chat.say"), "Last")
+        XCTAssertEqual(last.uint32(forField: "wired.user.id"), mallory)
+        XCTAssertNil(last.string(forField: "wired.chat.message.id"))
+        XCTAssertEqual(gardener.heard.compactMap(\.name), [])
+    }
+
     private func connect() throws -> P7Socket {
         let own = try XCTUnwrap(App.serverController.serverIdentity?.fingerprints)
         let socket = try LinkConnection.open(XCTUnwrap(ServerAddress("127.0.0.1:\(garden.port)")), as: .peer(server.id), password: server.password,

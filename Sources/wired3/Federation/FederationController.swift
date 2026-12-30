@@ -26,6 +26,8 @@ final class FederationController {
         var folders = LinkFolders()
         /// Those where its users may write.
         var writable: Set<String> = []
+        /// The public chats it can join, by number.
+        var chats: [UInt32: ChatShare] = [:]
         /// What was sent to it and not answered: the identifier it was sent with, by what it says.
         var unanswered: [String: String] = [:]
         var outgoing: OutgoingLink?
@@ -44,6 +46,7 @@ final class FederationController {
         var sharedWith: [String: [String]] = [:]
         /// How fast each user writes to other servers, by number of account.
         var writers: [Int64: LinkPace] = [:]
+        var chat = ChatState()
         var isRunning = false
     }
 
@@ -95,6 +98,7 @@ final class FederationController {
             let shares = try store.shares()
             let folders = try store.folderShares()
             let writable = try store.writableShares()
+            let chats = try store.chatShares()
             let servers = try store.servers()
             let invitations = try store.pendingInvitations()
             guard !servers.isEmpty || !invitations.isEmpty else {
@@ -109,6 +113,7 @@ final class FederationController {
                     link.shares = shares[server.id] ?? [:]
                     link.folders.shares = folders[server.id] ?? []
                     link.writable = writable[server.id] ?? []
+                    link.chats = chats[server.id] ?? [:]
                     state.links[server.id] = link
                 }
             }
@@ -123,6 +128,7 @@ final class FederationController {
     func stop() {
         let (links, visitors) = change { state -> ([Link], [P7Socket]) in
             state.isRunning = false
+            state.chat.people = RemotePeople()
             return (Array(state.links.values), Array(state.visitors.values))
         }
         links.forEach { link in
@@ -215,6 +221,7 @@ final class FederationController {
         link.incoming?.sayGoodbye()
         link.folders.stopDownloads()
         announce(from: before, to: nil)
+        chatsClosed(of: link)
         announceSharedWith()
         broadcastLinksChanged()
         // What it held back can come, now that it is gone.

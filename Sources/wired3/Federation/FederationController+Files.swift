@@ -31,7 +31,7 @@ extension FederationController {
     }
 
     /// Something in a branch.
-    struct Place {
+    struct FilePlace {
         let branch: Branch
         /// As the client will know it.
         let path: String
@@ -46,7 +46,7 @@ extension FederationController {
     }
 
     /// `nil` when `path` is one of this server.
-    private func place(of path: String, among branches: [Branch]) -> Place? {
+    private func place(of path: String, among branches: [Branch]) -> FilePlace? {
         guard let files = App?.filesController else { return nil }
         let names = DiskPath.names(files.normalizeVirtualPath(path))
         // Whatever the case, for nobody to put a folder next to it that looks the same.
@@ -56,7 +56,7 @@ extension FederationController {
             if branch.root == first { giveWay(branch) }
             return nil
         }
-        return Place(branch: branch, path: "/" + ([branch.root] + names.dropFirst()).joined(separator: "/"), names: Array(names.dropFirst()))
+        return FilePlace(branch: branch, path: "/" + ([branch.root] + names.dropFirst()).joined(separator: "/"), names: Array(names.dropFirst()))
     }
 
     // MARK: - Questions
@@ -78,7 +78,7 @@ extension FederationController {
         return false
     }
 
-    private func answer(_ message: P7Message, _ place: Place, from client: Client, _ user: User) {
+    private func answer(_ message: P7Message, _ place: FilePlace, from client: Client, _ user: User) {
         func isAllowed(_ privilege: String) -> Bool {
             user.hasPrivilege(name: "wired.account." + privilege) && place.branch.canRead(user)
         }
@@ -145,7 +145,7 @@ extension FederationController {
     /// Long lists are sent from there: a client that reads slowly holds back no other.
     private static let replies = DispatchQueue(label: "fr.read-write.wired3.federation-files", attributes: .concurrent)
 
-    private func list(_ place: Place, recursive: Bool, to client: Client, _ request: P7Message) {
+    private func list(_ place: FilePlace, recursive: Bool, to client: Client, _ request: P7Message) {
         // `path` is relative to the place.
         func finish(_ result: Result<[SharedFile], RemoteFileError>) {
             Self.replies.async {
@@ -209,7 +209,7 @@ extension FederationController {
         }
     }
 
-    private func sendList(_ files: [SharedFile], at place: Place, to client: Client, _ request: P7Message) {
+    private func sendList(_ files: [SharedFile], at place: FilePlace, to client: Client, _ request: P7Message) {
         for (index, file) in files.prefix(LinkLimits.listedFiles).enumerated() {
             // Many at once would pass for a client that does not read.
             if index % 500 == 499 { client.flush(timeout: 10) }
@@ -236,7 +236,7 @@ extension FederationController {
 
     // MARK: - One file
 
-    private func sendInfo(of place: Place, to client: Client, _ request: P7Message) {
+    private func sendInfo(of place: FilePlace, to client: Client, _ request: P7Message) {
         func send(_ file: SharedFile) {
             let message = fileMessage("wired.file.info", file, at: place.path, of: place.branch)
             message.addParameter(field: "wired.file.comment", value: file.comment)
@@ -269,7 +269,7 @@ extension FederationController {
 
     // MARK: - Previews
 
-    private func sendPreview(of place: Place, to client: Client, _ request: P7Message) {
+    private func sendPreview(of place: FilePlace, to client: Client, _ request: P7Message) {
         guard let remote = place.remote, LinkLimits.fileNames(remote.path) != nil else { return replyError(.notFound, to: client, request) }
         func send(_ data: Data) {
             let message = P7Message(withName: "wired.file.preview", spec: spec)

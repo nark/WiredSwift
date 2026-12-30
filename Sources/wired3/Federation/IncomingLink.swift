@@ -14,8 +14,10 @@ final class IncomingLink {
         case post(String, thread: String)
         case removedPost(String, thread: String)
         case folders
+        case chats
     }
 
+    let id = UUID()
     let server: LinkedServer
     private let socket: P7Socket
     private let controller: FederationController
@@ -34,6 +36,8 @@ final class IncomingLink {
     }
 
     static let maxWaiting = 1000
+    /// Messages of `tell` that wait.
+    private var untold = 0
 
     init(server: LinkedServer, socket: P7Socket, controller: FederationController) {
         self.server = server
@@ -46,8 +50,12 @@ final class IncomingLink {
         var pace = LinkPace(perSecond: 10, burst: 50)
         // What its users write stays here for good: some hundreds an hour.
         var writing = LinkPace(perSecond: 0.2, burst: 120)
+        // What they say in the chats, and the rest of what they do there.
+        var talking = LinkPace(perSecond: 2, burst: 60)
+        var moving = LinkPace(perSecond: 20, burst: 500)
         while let message = try? socket.readMessage(timeout: FederationTiming.current.silence, enforceDeadline: true) {
-            let wait = pace.spend(1)
+            let isAboutChat = message.name?.hasPrefix("wired.federation.chat_") == true
+            let wait = isAboutChat ? moving.spend(LinkPace.cost(of: message)) : pace.spend(1)
             if wait > 0 { Foundation.Thread.sleep(forTimeInterval: wait) }
             switch message.name {
             case "wired.federation.get_thread":
@@ -61,6 +69,14 @@ final class IncomingLink {
                     break
                 }
                 receiveSubmission(message)
+            case "wired.federation.chat_say", "wired.federation.chat_me", "wired.federation.chat_reaction":
+                guard talking.accepts(LinkPace.cost(of: message)) else {
+                    writer.sync { replyError("wired.error.link_busy", to: message) }
+                    break
+                }
+                receiveChat(message)
+            case _ where isAboutChat:
+                receiveChat(message)
             case "wired.federation.unlink":
                 controller.peerUnlinked(server.id)
                 return
@@ -87,6 +103,24 @@ final class IncomingLink {
         }
     }
 
+    private func receiveChat(_ message: P7Message) {
+        // What needs no answer gets none.
+        let isRequest = message.uint32(forField: "wired.transaction") != nil
+        switch controller.receiveChat(message, from: self) {
+        case .success(let announce):
+            if isRequest { writer.sync { reply(P7Message(withName: "wired.okay", spec: socket.spec), to: message) } }
+            announce()
+        case .failure(let refusal):
+            if isRequest {
+                writer.sync { replyError(refusal.name, to: message) }
+            } else if message.name == "wired.federation.chat_join", let chat = LinkLimits.uuid(message.uuid(forField: "wired.federation.chat")),
+                      let number = message.uint32(forField: "wired.federation.person") {
+                // Somebody who was there before a cut may not come back.
+                tell { [FederationController.kick(number, "", chat, self.controller.spec)] }
+            }
+        }
+    }
+
     func close() {
         socket.abort()
     }
@@ -100,6 +134,23 @@ final class IncomingLink {
     }
 
     // MARK: - Announcements
+
+    /// Sends what `messages` returns when its turn comes. A server that does not read is not waited for.
+    func tell(_ messages: @escaping () -> [P7Message]) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard untold < Self.maxWaiting else {
+            Logger.warning("Linked server \(server.name) does not read what it is sent: closing the connection")
+            return socket.abort()
+        }
+        untold += 1
+        writer.async {
+            for message in messages() where self.socket.connected { _ = self.socket.write(message) }
+            self.lock.lock()
+            self.untold -= 1
+            self.lock.unlock()
+        }
+    }
 
     func announce(_ announcement: Announcement) {
         lock.lock()
@@ -127,9 +178,14 @@ final class IncomingLink {
     }
 
     private func send(_ announcement: Announcement) {
-        guard announcement != .folders else {
+        switch announcement {
+        case .folders:
             _ = socket.write(FolderAnswers.announcement(controller.sharedFolders(with: server.id), spec: socket.spec))
             return
+        case .chats:
+            _ = socket.write(controller.chatsMessage(for: server.id))
+            return
+        default: break
         }
         let shared = controller.sharedBoards(with: server.id)
         switch announcement {
@@ -157,13 +213,14 @@ final class IncomingLink {
             message.addParameter(field: "wired.board.post", value: uuid)
             header.writeReplies(to: message)
             _ = socket.write(message)
-        case .folders:
+        case .folders, .chats:
             break
         }
     }
 
     private func sendAll(_ shared: SharedBoards) {
         _ = socket.write(FolderAnswers.announcement(controller.sharedFolders(with: server.id), spec: socket.spec))
+        _ = socket.write(controller.chatsMessage(for: server.id))
         let shares = P7Message(withName: "wired.federation.shares", spec: socket.spec)
         shares.addParameter(field: "wired.federation.share_ids", value: shared.entries.map(\.share))
         shares.addParameter(field: "wired.federation.share_paths", value: shared.entries.map(\.shownPath))

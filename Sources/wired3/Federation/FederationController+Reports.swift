@@ -4,6 +4,15 @@ import WiredSwift
 /// Reports about what is written on the boards of other servers. They go to those who look after this
 /// one, who may hide the branch or speak with the administrator of the other.
 extension FederationController {
+    /// Name of a chat of another server, with that of the server.
+    func title(ofChat chat: UInt32) -> String? {
+        read { state in
+            guard let chat = state.chat.remote[chat],
+                  let server = state.links.values.first(where: { $0.server.fingerprints.identity == chat.peer })?.server else { return nil }
+            return Self.fullNick(chat.name, of: server.name)
+        }
+    }
+
     /// Completes a report about a thread of another server, or one of its posts.
     /// - Parameter completion: Called later, from another thread. Its argument is `nil` when there is no
     ///   such post.

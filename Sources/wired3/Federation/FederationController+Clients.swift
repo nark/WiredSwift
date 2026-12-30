@@ -220,15 +220,21 @@ extension FederationController {
             state.links[server.id]?.server.branch = server.branch
         }
         announce(from: before, to: branch(server.id))
+        announceChats(of: server.fingerprints.identity)
         broadcastLinksChanged()
     }
 
-    /// Shows what a linked server shares. Call in `work`.
+    /// Shows what a linked server shares, or hides it. Call in `work`.
     /// - Returns: `false` when there is no such link.
-    func show(_ id: String) throws -> Bool {
+    func show(_ id: String, _ isShown: Bool = true) throws -> Bool {
         guard var server = link(id)?.server else { return false }
-        guard !server.shown else { return true }
-        server.shown = true
+        guard server.shown != isShown else { return true }
+        server.shown = isShown
+        guard isShown else {
+            try store.setBranch(server.branch, shown: false, of: id)
+            show(server)
+            return true
+        }
         // A board or a file may have taken the name while the branch was hidden.
         if isNameTaken(server.branch.name) { server.branch.name = freeBranchName(for: server) }
         try store.setBranch(server.branch, shown: true, of: id)

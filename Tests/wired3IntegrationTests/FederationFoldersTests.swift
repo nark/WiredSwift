@@ -301,6 +301,11 @@ final class FederationFoldersTests: SerializedIntegrationTestCase {
         XCTAssertEqual(try refusal("/Workshop/Tools"), "file_not_found")
         try gardener.ask("wired.federation.show_link", ["wired.federation.link": link])
         XCTAssertEqual(try paths("/Workshop"), ["/Workshop/Tools"])
+        try gardener.ask("wired.federation.show_link", ["wired.federation.link": link, "wired.federation.shown": false])
+        XCTAssertFalse(try paths("/").contains("/Workshop"))
+        XCTAssertEqual(try refusal("/Workshop/Tools"), "file_not_found")
+        try gardener.ask("wired.federation.show_link", ["wired.federation.link": link, "wired.federation.shown": true])
+        XCTAssertEqual(try paths("/Workshop"), ["/Workshop/Tools"])
     }
 
     /// A folder that comes from the disk is never hidden by a branch.

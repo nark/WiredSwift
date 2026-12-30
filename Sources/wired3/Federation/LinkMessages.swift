@@ -21,6 +21,13 @@ enum LinkLimits {
     static let reactionAuthors = 200
     static let boardDepth = 16
     static let boardPath = 1024
+    static let chats = 100
+    /// Something said in a chat.
+    static let chatText = 32 * 1024
+    static let status = 256
+    /// People of one server in the chats of another, and the size of all their icons.
+    static let people = 2000
+    static let icons = 8 * 1024 * 1024
 
     /// The beginning of `text`, `limit` bytes of UTF-8 at most, whole characters only.
     static func clip(_ text: String, _ limit: Int) -> String {
@@ -201,7 +208,8 @@ struct LinkPace {
     static func cost(of message: P7Message) -> Double {
         let text = message.string(forField: "wired.board.text")?.utf8.count ?? 0
         let icon = message.data(forField: "wired.user.icon")?.count ?? 0
-        return 1 + Double(text + icon) / 16384
+        let said = (message.string(forField: "wired.chat.say") ?? message.string(forField: "wired.chat.me"))?.utf8.count ?? 0
+        return 1 + Double(text + icon + said) / 16384
     }
 
     /// `false` when it is too much for now: nothing is spent.

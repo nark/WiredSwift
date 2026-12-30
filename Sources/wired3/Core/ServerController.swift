@@ -763,6 +763,11 @@ public class ServerController: ServerDelegate {
             return
         }
 
+        // So are their chats.
+        if message.name?.hasPrefix("wired.chat.") == true, App.federationController?.answersChat(message, from: client) == true {
+            return
+        }
+
         if message.name == "wired.client_info" {
             self.receiveClientInfo(client, message)
         } else if message.name == "wired.send_ping" {

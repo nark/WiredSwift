@@ -93,9 +93,9 @@ final class FederationFoldersUnitTests: XCTestCase {
 
     // MARK: - Database
 
-    /// Links made before folders could be shared, whether boards could be written in or not.
+    /// Links made before folders could be shared, by versions that knew what came after or not.
     func testDatabaseOfBefore() throws {
-        for isWritingKnown in [false, true] {
+        for later in [[], ["v24_federation_writing"], ["v24_federation_writing", "v25_federation_chats"]] {
             let queue = try DatabaseQueue()
             var migrator = DatabaseMigrator()
             WiredMigrations.register(into: &migrator)
@@ -106,9 +106,10 @@ final class FederationFoldersUnitTests: XCTestCase {
                     VALUES ('one', x'00', 'A', 'a.example', 'f', 'g', 'linked', 1, 1, 3, 'Shared by A')
                     """)
                 try db.execute(sql: "INSERT INTO federation_shares (id, peer_id, board_path) VALUES ('s', 'one', 'Board')")
-                guard isWritingKnown else { return }
-                try WiredMigrations.v24(db)
-                try db.execute(sql: "INSERT INTO grdb_migrations (identifier) VALUES ('v24_federation_writing')")
+                for name in later {
+                    if name.hasPrefix("v24") { try WiredMigrations.v24(db) } else { try WiredMigrations.v25(db) }
+                    try db.execute(sql: "INSERT INTO grdb_migrations (identifier) VALUES (?)", arguments: [name])
+                }
             }
             try migrator.migrate(queue)
             try queue.read { db in
@@ -117,6 +118,7 @@ final class FederationFoldersUnitTests: XCTestCase {
                 XCTAssertEqual([row["offered_folders"], row["downloads"], row["downloaded"]], [0, 0, 0])
                 XCTAssertEqual(try Bool.fetchOne(db, sql: "SELECT writable FROM federation_shares"), false)
                 XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM federation_folders"), 0)
+                XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM federation_chats"), 0)
             }
         }
     }

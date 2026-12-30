@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 @testable import WiredSwift
 
 final class CompatibilityTests: XCTestCase {
@@ -152,5 +155,37 @@ final class CompatibilityTests: XCTestCase {
         XCTAssertEqual(decoded.name, "wired.chat.send_say")
         XCTAssertNil(decoded.string(forField: "wired.chat.say"))
         XCTAssertEqual(decoded.uint32(forField: "wired.chat.id"), 1)
+    }
+
+    // MARK: - Wired 3.6
+
+    /// Links between servers, reports, and what older clients are not sent of them.
+    func testLinksBetweenServersAreNewIn36() throws {
+        XCTAssertEqual(spec.protocolVersion, "3.6")
+        let document = try XMLDocument(contentsOf: TestResources.specURL)
+        for kind in ["field", "message"] {
+            let new = try document.nodes(forXPath: "//*[local-name()='\(kind)'][starts-with(@name, 'wired.federation.') or starts-with(@name, 'wired.report.')]")
+            XCTAssertFalse(new.isEmpty)
+            for case let node as XMLElement in new {
+                XCTAssertEqual(node.attribute(forName: "version")?.stringValue, "3.6", node.attribute(forName: "name")?.stringValue ?? "")
+            }
+        }
+        // What was added to a message of before is optional, and dropped for a client that does not know it.
+        for (name, field) in [("wired.board.board_list", "wired.federation.origin"), ("wired.board.board_list", "wired.federation.shared_with"),
+                              ("wired.board.thread_list", "wired.federation.author"), ("wired.chat.chat_list", "wired.federation.origin"),
+                              ("wired.chat.chat_list", "wired.chat.writable"), ("wired.chat.user_join", "wired.federation.author")] {
+            let nodes = try document.nodes(forXPath: "//*[local-name()='message'][@name='\(name)']/*[@field='\(field)']")
+            let parameter = try XCTUnwrap(nodes.first as? XMLElement, "\(name) \(field)")
+            XCTAssertNil(parameter.attribute(forName: "use"), "\(name) \(field)")
+            XCTAssertEqual(parameter.attribute(forName: "version")?.stringValue, "3.6")
+        }
+        let message = P7Message(withName: "wired.chat.chat_list", spec: spec)
+        message.addParameter(field: "wired.chat.id", value: UInt32(7))
+        message.addParameter(field: "wired.chat.name", value: "Lounge")
+        message.addParameter(field: "wired.federation.origin", value: "The Workshop")
+        let origin = try XCTUnwrap(spec.fieldsByName["wired.federation.origin"]?.id.flatMap(UInt32.init))
+        let decoded = P7Message(withData: message.bin(omittingFieldIDs: [origin]), spec: spec)
+        XCTAssertEqual(decoded.string(forField: "wired.chat.name"), "Lounge")
+        XCTAssertNil(decoded.string(forField: "wired.federation.origin"))
     }
 }

@@ -191,12 +191,7 @@ extension ServerController {
         }
         App.serverController.replyOK(client: client, message: message)
 
-        if let oldEmoji = result.removedEmoji {
-            broadcastChatReaction(chat: chat, messageID: messageID, emoji: oldEmoji,
-                                  count: result.removedCount, nick: nick, added: false)
-        }
-        broadcastChatReaction(chat: chat, messageID: messageID, emoji: emoji,
-                              count: result.count, nick: nick, added: true)
+        broadcastChatReaction(result, emoji, on: messageID, in: chat, nick: nick, author: RemoteAuthor(login: login))
     }
 
     func receiveChatRemoveReaction(client: Client, message: P7Message) {
@@ -234,8 +229,7 @@ extension ServerController {
             return
         }
         App.serverController.replyOK(client: client, message: message)
-        broadcastChatReaction(chat: chat, messageID: messageID, emoji: emoji,
-                              count: result.count, nick: nick, added: false)
+        broadcastChatReaction(result, emoji, on: messageID, in: chat, nick: nick, author: RemoteAuthor(login: login))
     }
 
     func receiveChatGetReactions(client: Client, message: P7Message) {
@@ -278,6 +272,20 @@ extension ServerController {
     }
 
     // MARK: - Broadcast
+
+    /// Tells the members of a chat, on this server and the linked ones, what `ChatReactionsStore` did.
+    /// - Parameter author: Which server they are a user of: their nick is shown with it.
+    func broadcastChatReaction(_ result: ChatReactionsStore.ToggleResult, _ emoji: String, on messageID: String, in chat: Chat,
+                               nick: String, author: RemoteAuthor) {
+        let shown = author.server.map { FederationController.fullNick(nick, of: $0) } ?? nick
+        func broadcast(_ emoji: String, _ count: Int, added: Bool) {
+            broadcastChatReaction(chat: chat, messageID: messageID, emoji: emoji, count: count, nick: shown, added: added)
+            App.federationController?.relay(FederationController.ChatReaction(chat: chat.chatID, messageID: messageID, emoji: emoji, count: count, nick: nick,
+                                                                              author: author, added: added))
+        }
+        if let removed = result.removedEmoji { broadcast(removed, result.removedCount, added: false) }
+        broadcast(emoji, result.count, added: result.added)
+    }
 
     private func broadcastChatReaction(chat: Chat, messageID: String, emoji: String,
                                        count: Int, nick: String, added: Bool) {
