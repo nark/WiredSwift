@@ -20,6 +20,8 @@ final class OutgoingLink {
         let id: UInt32
         let thread: String
         var completions: [(RelayedThread?) -> Void]
+        /// Who asked, as many as `completions`.
+        var people: [String]
         var answer: RelayedThread?
         var icons = IconReader()
     }
@@ -49,7 +51,6 @@ final class OutgoingLink {
     /// Threads asked for: the first one is being answered.
     private var requests: [Request] = []
     private var lastRequest: UInt32 = 0
-    private static let maxRequests = 64
     /// The questions about files.
     let files = RemoteFileRequests()
     private var submissions: [UInt32: (Answer) -> Void] = [:]
@@ -132,7 +133,7 @@ final class OutgoingLink {
                 if refusals >= 3 { controller.linkChanged(server.id, to: .refused) }
             }
             // Servers that lost each other at the same moment must not all come back at the same one.
-            pause(refusals >= 3 ? timing.refusedRetry : delay * Double.random(in: 0.75...1.25))
+            pause(refusals >= 3 ? (refusals < 9 ? timing.refusedRetry : timing.longestRefusedRetry) : delay * Double.random(in: 0.75...1.25))
             delay = min(delay * 2, timing.longestRetry)
         }
     }
@@ -308,7 +309,7 @@ final class OutgoingLink {
             condition.unlock()
             return clock.async { completion(.refused("wired.error.link_unreachable")) }
         }
-        guard submissions.count < Self.maxRequests else {
+        guard submissions.count < LinkLimits.questions else {
             condition.unlock()
             return clock.async { completion(.refused("wired.error.link_busy")) }
         }
@@ -356,9 +357,11 @@ final class OutgoingLink {
     // MARK: - Text of threads
 
     /// Asks for a thread. `completion` is called once, on another thread, with `nil` when it did not come.
-    func read(thread: String, completion: @escaping (RelayedThread?) -> Void) {
+    func read(thread: String, for person: String, completion: @escaping (RelayedThread?) -> Void) {
         condition.lock()
-        guard isOpen, let socket, requests.reduce(0, { $0 + $1.completions.count }) < Self.maxRequests else {
+        let people = requests.flatMap(\.people)
+        guard isOpen, let socket, people.count < LinkLimits.questions,
+              people.filter({ $0 == person }).count < LinkLimits.questionsPerPerson else {
             condition.unlock()
             clock.async { completion(nil) }
             return
@@ -366,12 +369,13 @@ final class OutgoingLink {
         // Several users open the same thread at the same time, most often when it has just changed.
         if let index = requests.firstIndex(where: { $0.thread == thread }) {
             requests[index].completions.append(completion)
+            requests[index].people.append(person)
             condition.unlock()
             return
         }
         lastRequest &+= 1
         let id = lastRequest
-        requests.append(Request(id: id, thread: thread, completions: [completion]))
+        requests.append(Request(id: id, thread: thread, completions: [completion], people: [person]))
         if requests.count == 1 { ask(requests[0], on: socket) }
         condition.unlock()
 

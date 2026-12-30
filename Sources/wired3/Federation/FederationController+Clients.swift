@@ -94,7 +94,7 @@ extension FederationController {
             return replyError("wired.error.permission_denied", to: client, message)
         }
         guard isReading else { return submit(message, thread: thread, in: branch, from: client, user) }
-        read(thread, in: branch) { content in
+        read(thread, in: branch, for: client) { content in
             if message.name == "wired.board.get_thread" {
                 self.send(content, thread, in: branch, to: client, message)
             } else {
@@ -107,14 +107,14 @@ extension FederationController {
 
     /// `completion` is called with `nil` when the other server cannot be reached. The thread that serves
     /// the client goes on meanwhile.
-    func read(_ thread: String, in branch: Branch, completion: @escaping (RelayedThread?) -> Void) {
+    func read(_ thread: String, in branch: Branch, for client: Client, completion: @escaping (RelayedThread?) -> Void) {
         let (cached, outgoing) = change { state -> (RelayedThread?, OutgoingLink?) in
             (state.links[branch.id]?.cache.thread(thread), state.links[branch.id]?.outgoing)
         }
         if let cached {
             completion(cached)
         } else if let outgoing {
-            outgoing.read(thread: thread, completion: completion)
+            outgoing.read(thread: thread, for: Self.person(client), completion: completion)
         } else {
             completion(nil)
         }

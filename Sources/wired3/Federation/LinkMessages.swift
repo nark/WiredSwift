@@ -28,6 +28,15 @@ enum LinkLimits {
     /// People of one server in the chats of another, and the size of all their icons.
     static let people = 2000
     static let icons = 8 * 1024 * 1024
+    /// Previews being made, for all links.
+    static let previews = 16
+    /// What one user may have of the downloads of a link, and of the previews: the others need some too.
+    static let placesPerPerson = 3
+    /// The same for the questions that wait for an answer, each kind apart.
+    static let questions = 64
+    static let questionsPerPerson = 16
+    /// Addresses that one invitation makes this server call.
+    static let callbacks = 5
 
     /// The beginning of `text`, `limit` bytes of UTF-8 at most, whole characters only.
     static func clip(_ text: String, _ limit: Int) -> String {

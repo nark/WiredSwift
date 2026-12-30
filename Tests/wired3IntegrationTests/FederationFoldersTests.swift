@@ -90,8 +90,9 @@ final class FederationFoldersTests: SerializedIntegrationTestCase {
     private func refusal(_ path: String) throws -> String? { try gardener.refusal("wired.file.list_directory", ["wired.file.path": path]) }
 
     /// Asks for a file on a connection of its own.
-    private func ask(_ path: String, from offset: UInt64 = 0, resource: UInt64 = 0) throws -> P7Socket {
-        let client = try signIn()
+    private func ask(_ path: String, from offset: UInt64 = 0, resource: UInt64 = 0, as user: String? = nil) throws -> P7Socket {
+        if let user, App.usersController.user(withUsername: user) == nil { garden.ensurePrivilegedUser(username: user, password: "secret") }
+        let client = try user.map { try TestClient(port: garden.port, username: $0, password: "secret") } ?? signIn()
         let message = P7Message(withName: "wired.transfer.download_file", spec: client.socket.spec)
         message.addParameter(field: "wired.transaction", value: UInt32(7))
         message.addParameter(field: "wired.file.path", value: path)
@@ -691,8 +692,8 @@ final class FederationFoldersTests: SerializedIntegrationTestCase {
     func testOneLinkSendsSoManyFilesAtOnce() throws {
         try write("Tools/big.bin", random(40_000_000))
         try share()
-        let running = try (0..<LinkLimits.downloads).map { _ -> P7Socket in
-            let socket = try ask(branch + "/Tools/big.bin")
+        let running = try (0..<LinkLimits.downloads).map { index -> P7Socket in
+            let socket = try ask(branch + "/Tools/big.bin", as: "reader\(index)")
             _ = try answer(socket, "wired.transfer.download")
             return socket
         }
@@ -701,6 +702,25 @@ final class FederationFoldersTests: SerializedIntegrationTestCase {
         XCTAssertEqual(try answer(waiting, "wired.transfer.queue").uint32(forField: "wired.transfer.queue_position"), 1)
         XCTAssertEqual(try transfersThere().count, LinkLimits.downloads)
         running[3].disconnect()
+        _ = try answer(waiting, "wired.transfer.download")
+        running.forEach { $0.disconnect() }
+    }
+
+    func testOneUserDoesNotTakeAllThePlacesOfALink() throws {
+        try write("Tools/big.bin", random(40_000_000))
+        try share()
+        let running = try (0..<LinkLimits.placesPerPerson).map { _ -> P7Socket in
+            let socket = try ask(branch + "/Tools/big.bin")
+            _ = try answer(socket, "wired.transfer.download")
+            return socket
+        }
+        let waiting = try ask(branch + "/Tools/notes.txt")
+        defer { waiting.disconnect() }
+        XCTAssertEqual(try answer(waiting, "wired.transfer.queue").uint32(forField: "wired.transfer.queue_position"), 1)
+        let other = try ask(branch + "/Tools/notes.txt", as: "reader")
+        defer { other.disconnect() }
+        XCTAssertNotEqual(try other.readUntilAnswer().name, "wired.transfer.queue")
+        running[0].disconnect()
         _ = try answer(waiting, "wired.transfer.download")
         running.forEach { $0.disconnect() }
     }
@@ -735,5 +755,15 @@ final class FederationFoldersTests: SerializedIntegrationTestCase {
         XCTAssertLessThan(sent, 40_000_000)
         Foundation.Thread.sleep(forTimeInterval: 1)
         XCTAssertEqual(try transfersThere().first?.uint64(forField: "wired.transfer.transferred"), sent)
+    }
+}
+
+private extension P7Socket {
+    /// The first thing said about the download that `ask` asked for.
+    func readUntilAnswer() throws -> P7Message {
+        while true {
+            let message = try readMessage(timeout: 20, enforceDeadline: true)
+            if message.uint32(forField: "wired.transaction") == 7 { return message }
+        }
     }
 }

@@ -94,7 +94,7 @@ extension FederationController {
                 return replyError("wired.error.file_not_found", to: client, message)
             }
             App?.serverController?.relayDownload(place.path, client, message) { offset in
-                Relay(link: place.branch.id, share: remote.share, path: remote.path, offset: offset, controller: self)
+                Relay(link: place.branch.id, share: remote.share, path: remote.path, offset: offset, person: Self.person(client), controller: self)
             }
         case "wired.file.search" where isAllowed("file.search_files"):
             // What another server holds is not in the index.
@@ -156,13 +156,13 @@ extension FederationController {
             }
         }
         guard !place.names.isEmpty else {
-            return folders(of: place.branch) { folders in
+            return folders(of: place.branch, for: client) { folders in
                 guard recursive else { return finish(.success(folders)) }
-                self.addContents(of: folders[...], in: place.branch, to: [], then: finish)
+                self.addContents(of: folders[...], in: place.branch, to: [], for: client, then: finish)
             }
         }
         guard let remote = place.remote, remote.path.isEmpty || LinkLimits.fileNames(remote.path) != nil else { return finish(.failure(.notFound)) }
-        ask(.list(share: remote.share, path: remote.path, recursive: recursive), of: place.branch.id) { result in
+        ask(.list(share: remote.share, path: remote.path, recursive: recursive), of: place.branch.id, for: client) { result in
             finish(result.map { files in
                 let start = DiskPath.names(remote.path).count
                 return files.map { file in
@@ -175,8 +175,8 @@ extension FederationController {
     }
 
     /// The shared folders. What is known of them stays there when their server is away.
-    private func folders(of branch: Branch, then completion: @escaping ([SharedFile]) -> Void) {
-        ask(.folders, of: branch.id) { result in
+    private func folders(of branch: Branch, for client: Client, then completion: @escaping ([SharedFile]) -> Void) {
+        ask(.folders, of: branch.id, for: client) { result in
             let described = (try? result.get()) ?? []
             completion(branch.folders.entries.map { entry in
                 var file = described.first { $0.share == entry.id } ?? SharedFile(path: "", isDirectory: true)
@@ -187,10 +187,10 @@ extension FederationController {
     }
 
     /// One folder after the other: the whole is no longer than a list of this server.
-    private func addContents(of folders: ArraySlice<SharedFile>, in branch: Branch, to files: [SharedFile],
+    private func addContents(of folders: ArraySlice<SharedFile>, in branch: Branch, to files: [SharedFile], for client: Client,
                              then completion: @escaping (Result<[SharedFile], RemoteFileError>) -> Void) {
         guard let folder = folders.first, let share = folder.share, files.count < LinkLimits.listedFiles else { return completion(.success(files)) }
-        ask(.list(share: share, path: "", recursive: true), of: branch.id) { result in
+        ask(.list(share: share, path: "", recursive: true), of: branch.id, for: client) { result in
             switch result {
             case .success(let contents):
                 let inside = contents.map { file -> SharedFile in
@@ -198,10 +198,10 @@ extension FederationController {
                     file.path = folder.path + "/" + file.path
                     return file
                 }
-                self.addContents(of: folders.dropFirst(), in: branch, to: files + [folder] + inside, then: completion)
+                self.addContents(of: folders.dropFirst(), in: branch, to: files + [folder] + inside, for: client, then: completion)
             // It is not shared any more: this server will soon be told.
             case .failure(.notFound):
-                self.addContents(of: folders.dropFirst(), in: branch, to: files, then: completion)
+                self.addContents(of: folders.dropFirst(), in: branch, to: files, for: client, then: completion)
             // A list that lacks something would pass for whole.
             case .failure(let error):
                 completion(.failure(error))
@@ -246,7 +246,7 @@ extension FederationController {
         guard let remote = place.remote, remote.path.isEmpty || LinkLimits.fileNames(remote.path) != nil else {
             return replyError(.notFound, to: client, request)
         }
-        ask(.info(share: remote.share, path: remote.path), of: place.branch.id) { result in
+        ask(.info(share: remote.share, path: remote.path), of: place.branch.id, for: client) { result in
             switch result {
             case .success(let files):
                 if let file = files.first { send(file) } else { self.replyError(.failed, to: client, request) }
@@ -256,12 +256,17 @@ extension FederationController {
         }
     }
 
+    /// Who counts as one for what users share: an account, or an address for guests.
+    static func person(_ client: Client) -> String {
+        client.user.map { TransfersController.person(for: $0, address: client.ip ?? client.socket.getClientIP()) } ?? ""
+    }
+
     /// Asks the other server, unless it has just answered. `completion` is called on a thread that must not be kept.
-    private func ask(_ query: RemoteFileQuery, of id: String, then completion: @escaping RemoteFileRequests.Completion) {
+    private func ask(_ query: RemoteFileQuery, of id: String, for client: Client, then completion: @escaping RemoteFileRequests.Completion) {
         let (cached, outgoing) = read { ($0.links[id]?.folders.cache.answer(to: query), $0.links[id]?.outgoing) }
         if case .files(let files) = cached { return completion(.success(files)) }
         guard let outgoing else { return completion(.failure(.away)) }
-        outgoing.files.ask(query) { result in
+        outgoing.files.ask(query, for: Self.person(client)) { result in
             if case .success(let files) = result { self.change { $0.links[id]?.folders.cache.put(.files(files), to: query) } }
             completion(result)
         }
@@ -280,9 +285,20 @@ extension FederationController {
         let query = RemoteFileQuery.preview(share: remote.share, path: remote.path)
         if case .data(let data) = read({ $0.links[place.branch.id]?.folders.cache.answer(to: query) }) { return send(data) }
         // Each takes a thread, and the place of a download.
-        guard previewSlots.wait(timeout: .now()) == .success else { return replyError(.failed, to: client, request) }
+        let person = Self.person(client)
+        guard change({ state -> Bool in
+            guard state.previews.values.reduce(0, +) < LinkLimits.previews,
+                  state.previews[person, default: 0] < LinkLimits.placesPerPerson else { return false }
+            state.previews[person, default: 0] += 1
+            return true
+        }) else { return replyError(.failed, to: client, request) }
         Self.replies.async {
-            defer { self.previewSlots.signal() }
+            defer {
+                self.change { state in
+                    let left = state.previews[person, default: 1] - 1
+                    state.previews[person] = left > 0 ? left : nil
+                }
+            }
             do {
                 let data = try self.preview(remote, of: place.branch.id, for: client)
                 self.change { $0.links[place.branch.id]?.folders.cache.put(.data(data), to: query) }
@@ -296,7 +312,7 @@ extension FederationController {
     private func preview(_ remote: (share: String, path: String), of id: String, for client: Client) throws -> Data {
         let end = Date().addingTimeInterval(FederationTiming.current.reply)
         let listener = Relay.Listener(isThere: { client.socket.connected && Date() < end })
-        let relay = Relay(link: id, share: remote.share, path: remote.path, offset: 0, controller: self)
+        let relay = Relay(link: id, share: remote.share, path: remote.path, offset: 0, person: Self.person(client), controller: self)
         defer { relay.close() }
         let size = try relay.open(listener)
         guard size <= FilesController.maxPreviewSizeBytes else { throw RemoteFileError.denied }

@@ -78,6 +78,8 @@ final class RemoteFileRequests {
     private struct Request {
         let query: RemoteFileQuery
         var completions: [Completion]
+        /// Who asked, as many as `completions`.
+        var people: [String]
         var reader: RemoteFileReader
         var heardAt = Date()
         let expires = Date().addingTimeInterval(RemoteFileRequests.longest)
@@ -85,7 +87,6 @@ final class RemoteFileRequests {
 
     /// Numbers of these questions have this bit, those about threads do not.
     private static let mark: UInt32 = 0x8000_0000
-    static let limit = 64
     /// How many the other server is asked at once: each may bring a long list.
     static let atOnce = 4
     static let longest: TimeInterval = 60
@@ -116,9 +117,10 @@ final class RemoteFileRequests {
     // MARK: - Questions
 
     /// `completion` is called once, on a thread that must not be kept.
-    func ask(_ query: RemoteFileQuery, completion: @escaping Completion) {
+    func ask(_ query: RemoteFileQuery, for person: String, completion: @escaping Completion) {
         lock.lock()
-        let isFull = (Array(asked.values) + Array(requests.values)).reduce(0) { $0 + $1.completions.count } >= Self.limit
+        let people = (Array(asked.values) + Array(requests.values)).flatMap(\.people)
+        let isFull = people.count >= LinkLimits.questions || people.filter { $0 == person }.count >= LinkLimits.questionsPerPerson
         guard send != nil, !isFull else {
             lock.unlock()
             queue.async { completion(.failure(.away)) }
@@ -128,12 +130,14 @@ final class RemoteFileRequests {
         // Several users open the same folder at the same time, or one insists.
         if let id = asked.first(where: { $0.value.query == query })?.key {
             asked[id]?.completions.append(completion)
+            asked[id]?.people.append(person)
         } else if let id = requests.first(where: { $0.value.query == query })?.key {
             requests[id]?.completions.append(completion)
+            requests[id]?.people.append(person)
         } else {
             last = (last &+ 1) & ~Self.mark
             let id = last | Self.mark
-            requests[id] = Request(query: query, completions: [completion], reader: RemoteFileReader(query))
+            requests[id] = Request(query: query, completions: [completion], people: [person], reader: RemoteFileReader(query))
             waiting.append(id)
             askNext()
             watch(id)

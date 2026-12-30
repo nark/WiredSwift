@@ -155,6 +155,11 @@ extension FederationController {
               let statement = LinkStatement(.link, from: shown, to: own, session: socket, details: [number, name, declared]),
               proof.proves(statement), shown != own, let callback = socket.callbackPassword else { return refuse("invitation_invalid") }
 
+        // Whoever has the code could otherwise have this server knock at every door of its network.
+        guard change({ state -> Bool in
+            state.callbacks[number, default: 0] += 1
+            return state.callbacks[number, default: 0] <= LinkLimits.callbacks
+        }) else { return refuse("link_callback_failed") }
         // Kept aside while the other server is called: two at once would both find it unused.
         guard change({ $0.invitationsInUse.insert(number).inserted }) else { return refuse("invitation_used") }
         defer { change { $0.invitationsInUse.remove(number) } }
@@ -278,7 +283,9 @@ extension FederationController {
                 return false
             }
             let before = former.flatMap { branch($0.server.id) }
-            change { state in
+            // Its sessions and its downloads as they are at the moment it is replaced.
+            let replaced = change { state -> [Link] in
+                let replaced = state.links.values.filter { $0.server.fingerprints.identity == fingerprints.identity }
                 state.links = state.links.filter { $0.value.server.fingerprints.identity != fingerprints.identity }
                 var link = Link(server: server)
                 link.shares = former?.shares ?? [:]
@@ -288,10 +295,13 @@ extension FederationController {
                 link.folders = former?.folders.kept ?? LinkFolders()
                 link.isAvailable = former?.isAvailable ?? false
                 state.links[id] = link
+                return replaced
             }
-            former?.outgoing?.stop()
-            former?.incoming?.close()
-            former?.folders.stopDownloads()
+            for link in replaced {
+                link.outgoing?.stop()
+                link.incoming?.close()
+                link.folders.stopDownloads()
+            }
             announce(from: before, to: branch(id))
             announceSharedWith()
             announceFolderReaders()

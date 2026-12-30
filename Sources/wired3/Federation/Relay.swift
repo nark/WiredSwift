@@ -18,6 +18,8 @@ final class Relay {
     private let share: String
     private let path: String
     private let offset: UInt64
+    /// Who wants it.
+    let person: String
     private let controller: FederationController
 
     private let lock = NSLock()
@@ -33,11 +35,12 @@ final class Relay {
     static let block: UInt32 = 1024 * 1024
     private static let step: TimeInterval = 0.25
 
-    init(link: String, share: String, path: String, offset: UInt64, controller: FederationController) {
+    init(link: String, share: String, path: String, offset: UInt64, person: String, controller: FederationController) {
         self.link = link
         self.share = share
         self.path = path
         self.offset = offset
+        self.person = person
         self.controller = controller
     }
 
@@ -198,7 +201,7 @@ final class RelayedFileSource: DownloadSource {
     func close() { relay.close() }
 }
 
-/// The relays of a link: so many at once, in order of arrival.
+/// The relays of a link: so many at once, and so many for each person, in order of arrival.
 extension FederationController {
     /// - Returns: `false` when the other server is away.
     fileprivate func enter(_ relay: Relay) -> Bool {
@@ -212,7 +215,20 @@ extension FederationController {
     /// Zero when it has its place, `nil` when it has none.
     fileprivate func position(of relay: Relay) -> Int? {
         read { state in
-            state.links[relay.link]?.folders.relays.firstIndex { $0 === relay }.map { max(0, $0 + 1 - LinkLimits.downloads) }
+            guard let relays = state.links[relay.link]?.folders.relays else { return nil }
+            // One that has its place keeps it: those before it only become fewer.
+            var running = 0, waiting = 0, people: [String: Int] = [:]
+            for other in relays {
+                let hasPlace = running < LinkLimits.downloads && people[other.person, default: 0] < LinkLimits.placesPerPerson
+                if hasPlace {
+                    running += 1
+                    people[other.person, default: 0] += 1
+                } else {
+                    waiting += 1
+                }
+                if other === relay { return hasPlace ? 0 : waiting }
+            }
+            return nil
         }
     }
 

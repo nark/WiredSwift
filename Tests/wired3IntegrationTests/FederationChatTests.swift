@@ -355,6 +355,30 @@ final class FederationChatTests: SerializedIntegrationTestCase {
         for client in [gardener!, worker!] { XCTAssertFalse(client.heard.contains { ["wired.chat.user_leave", "wired.chat.user_join"].contains($0.name) }) }
     }
 
+    /// Somebody who is in the chat loses what let them see it, then has it back.
+    func testLosingTheRightToSeeAChat() throws {
+        let (link, chat) = try share()
+        try worker.addBoard("Tools")
+        try worker.share("Tools", with: [link])
+        let root = "Shared by The Workshop"
+        try eventually("the board is there") { try gardener.boards().contains(root + "/Tools") }
+        try gardener.ask("wired.account.create_group", ["wired.account.name": "singers"])
+        try gardener.ask("wired.account.create_user", ["wired.account.name": "reader", "wired.account.password": "reader".sha256(),
+                                                       "wired.account.group": "singers", "wired.account.board.read_boards": true])
+        try gardener.ask("wired.board.set_board_info", TestClient.permissions(root, everyone: false, group: "singers"))
+        let reader = try signIn("reader", "reader")
+        defer { reader.close() }
+        try reader.join(chat)
+        XCTAssertEqual(App.federationController.read { $0.chat.remote[chat]?.members.count }, 1)
+        try gardener.ask("wired.account.edit_user", ["wired.account.name": "reader", "wired.account.group": "",
+                                                     "wired.account.board.read_boards": true])
+        XCTAssertEqual(try reader.hear("wired.chat.public_chat_deleted").uint32(forField: "wired.chat.id"), chat)
+        XCTAssertEqual(App.federationController.read { $0.chat.remote[chat]?.members.count ?? 0 }, 0)
+        try gardener.ask("wired.account.edit_user", ["wired.account.name": "reader", "wired.account.group": "singers",
+                                                     "wired.account.board.read_boards": true])
+        XCTAssertEqual(try reader.hear("wired.chat.public_chat_created").uint32(forField: "wired.chat.id"), chat)
+    }
+
     func testHidingUnlinkingAndDeleting() throws {
         let (link, chat) = try share()
         let created = try worker.refusal("wired.chat.create_public_chat", ["wired.chat.name": "Second"])

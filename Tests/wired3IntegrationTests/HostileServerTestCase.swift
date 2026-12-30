@@ -83,13 +83,15 @@ class HostileServerTestCase: SerializedIntegrationTestCase {
     }
 
     /// Connects to the server, as the linked one.
-    func connect() throws -> P7Socket {
+    /// - Parameter prepare: Called once the session is open, before it says who it is.
+    func connect(prepare: () throws -> Void = {}) throws -> P7Socket {
         let own = try XCTUnwrap(App.serverController.serverIdentity?.fingerprints)
         let socket = try LinkConnection.open(XCTUnwrap(ServerAddress("127.0.0.1:\(garden.port)")), as: .peer(server.id), password: server.password,
                                              expecting: own, spec: App.spec)
         let statement = try XCTUnwrap(LinkStatement(.hello, from: server.fingerprints, to: own, session: socket, details: [server.id]))
         let hello = message("wired.federation.hello")
         hello.add(try XCTUnwrap(identity.linkProof(for: statement)))
+        try prepare()
         XCTAssertTrue(socket.write(hello))
         XCTAssertEqual(try socket.readMessage(timeout: 5, enforceDeadline: true).name, "wired.okay")
         return socket

@@ -98,7 +98,8 @@ extension ServerController {
 
         if let threadID = message.uuid(forField: "wired.board.thread") {
             if let federation = App.federationController,
-               federation.completes(report, onThread: threadID, message, user, then: { self.finishReport($0, client: client, message: message) }) { return }
+               federation.completes(report, onThread: threadID, message, user, from: client,
+                                    then: { self.finishReport($0, client: client, message: message) }) { return }
             // The same rule as for reading: a report must not tell whether a hidden thread exists.
             guard user.hasPrivilege(name: "wired.account.board.read_boards"),
                   let thread = App.boardsController.getThread(uuid: threadID),

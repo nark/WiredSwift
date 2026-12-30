@@ -42,10 +42,14 @@ final class FederationController {
         /// a password verifier by number of invitation.
         var expectedCallbacks: [String: String] = [:]
         var invitationsInUse: Set<String> = []
+        /// How many times each invitation made this server call an address.
+        var callbacks: [String: Int] = [:]
         /// Names of the servers that can read each board of this one, by path.
         var sharedWith: [String: [String]] = [:]
         /// The same for the shared folders.
         var folderReaders: [String: Set<String>] = [:]
+        /// Previews of files of other servers being made, by who asked.
+        var previews: [String: Int] = [:]
         /// How fast each user writes to other servers, by number of account.
         var writers: [Int64: LinkPace] = [:]
         var chat = ChatState()
@@ -56,8 +60,6 @@ final class FederationController {
     let boards: BoardsController
     let spec: P7Spec
     let attempts = LinkAttempts()
-    /// Previews of files of other servers being made.
-    let previewSlots = DispatchSemaphore(value: 16)
     private(set) var identity: ServerIdentity?
     let work = DispatchQueue(label: "fr.read-write.wired3.federation")
     /// Accepting an invitation takes time, and one at a time is enough.
@@ -199,7 +201,7 @@ final class FederationController {
         work.async {
             guard let link = self.link(id) else { return }
             self.perform("remove a link") { try self.store.remove(id) }
-            self.forget(link) { $0.links[id] = nil }
+            self.forget(link.server) { $0.links[id] = nil }
             Logger.info("Linked server \(link.server.name) (\(link.server.address)) undid the link")
             self.record(.federationUnlinkedServer, link.server)
         }
@@ -211,7 +213,7 @@ final class FederationController {
     func unlink(_ id: String) -> LinkedServer? {
         guard let link = link(id) else { return nil }
         perform("undo a link") { try store.setStatus(.unlinked, of: id) }
-        forget(link) { state in
+        forget(link.server) { state in
             var former = Link(server: link.server)
             former.server.status = .unlinked
             state.links[id] = former
@@ -219,9 +221,14 @@ final class FederationController {
         return link.server
     }
 
-    private func forget(_ link: Link, _ body: (inout State) -> Void) {
-        let before = branch(link.server.id)
-        change(body)
+    private func forget(_ server: LinkedServer, _ body: (inout State) -> Void) {
+        let before = branch(server.id)
+        // Its sessions and its downloads as they are at the moment it goes: one may have opened meanwhile,
+        // and none can from then on.
+        guard let link = change({ state -> Link? in
+            defer { body(&state) }
+            return state.links[server.id]
+        }) else { return }
         link.outgoing?.stop(saying: true)
         link.incoming?.sayGoodbye()
         link.folders.stopDownloads()

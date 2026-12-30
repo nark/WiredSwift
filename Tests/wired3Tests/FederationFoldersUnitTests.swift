@@ -37,7 +37,7 @@ final class FederationFoldersUnitTests: XCTestCase {
         var asked: [P7Message] = [], answers: [String] = []
         requests.open(spec: spec) { asked.append($0) }
         func ask(_ path: String) {
-            requests.ask(.list(share: "s", path: path, recursive: false)) { answers.append("\(path): \((try? $0.get())?.map(\.path) ?? ["away"])") }
+            requests.ask(.list(share: "s", path: path, recursive: false), for: "one") { answers.append("\(path): \((try? $0.get())?.map(\.path) ?? ["away"])") }
         }
         for path in ["a", "b", "c", "d", "e", "a"] { ask(path) }
         // So many at once, and the same one only once.
@@ -58,10 +58,17 @@ final class FederationFoldersUnitTests: XCTestCase {
         let requests = RemoteFileRequests()
         requests.open(spec: spec) { _ in }
         let refused = expectation(description: "refused")
-        for index in 0..<RemoteFileRequests.limit { requests.ask(.info(share: "s", path: "\(index)")) { _ in } }
-        requests.ask(.info(share: "s", path: "one more")) { result in
-            if case .failure(.away) = result { refused.fulfill() }
+        refused.expectedFulfillmentCount = 2
+        func ask(_ path: String, _ person: String, then completion: @escaping (Bool) -> Void) {
+            requests.ask(.info(share: "s", path: path), for: person) { result in
+                if case .failure(.away) = result { completion(true) }
+            }
         }
+        // One user does not take them all.
+        for index in 0..<LinkLimits.questionsPerPerson { ask("\(index)", "one") { _ in } }
+        ask("one more", "one") { _ in refused.fulfill() }
+        for index in LinkLimits.questionsPerPerson..<LinkLimits.questions { ask("\(index)", "person \(index)") { _ in } }
+        ask("one more", "somebody else") { _ in refused.fulfill() }
         wait(for: [refused], timeout: 5)
         requests.close()
     }

@@ -17,7 +17,8 @@ extension FederationController {
     /// - Parameter completion: Called later, from another thread. Its argument is `nil` when there is no
     ///   such post.
     /// - Returns: `false` when the thread is not one that this user reads in a branch.
-    func completes(_ report: Report, onThread thread: String, _ message: P7Message, _ user: User, then completion: @escaping (Report?) -> Void) -> Bool {
+    func completes(_ report: Report, onThread thread: String, _ message: P7Message, _ user: User, from client: Client,
+                   then completion: @escaping (Report?) -> Void) -> Bool {
         guard user.hasPrivilege(name: "wired.account.board.read_boards"), let thread = LinkLimits.uuid(thread),
               let branch = branches.first(where: { $0.boards.threads[thread] != nil && $0.canRead(user) }),
               let header = branch.boards.threads[thread] else { return false }
@@ -25,7 +26,7 @@ extension FederationController {
         var report = report
         report.origin = branch.server(of: header.author)
         report.place = "boards, \(branch.path(of: header.board)), thread “\(header.subject)”"
-        read(thread, in: branch) { content in
+        read(thread, in: branch, for: client) { content in
             // Without the other server, there is only the word of whoever reports.
             guard let content else { return completion(report) }
             report.isQuoteFromServer = true

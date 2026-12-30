@@ -284,7 +284,7 @@ final class FederationIntegrationTests: SerializedIntegrationTestCase {
         let outgoing = try XCTUnwrap(App.federationController.link(link.lowercased())?.outgoing)
         for thread in [secret, elsewhere, UUID().uuidString] {
             let answered = expectation(description: "answered")
-            outgoing.read(thread: thread.lowercased()) { content in
+            outgoing.read(thread: thread.lowercased(), for: "gardener") { content in
                 XCTAssertNil(content)
                 answered.fulfill()
             }
