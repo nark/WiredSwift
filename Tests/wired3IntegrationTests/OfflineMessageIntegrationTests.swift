@@ -1,7 +1,4 @@
 import XCTest
-#if canImport(FoundationXML)
-import FoundationXML
-#endif
 import GRDB
 import WiredSwift
 @testable import wired3Lib
@@ -472,14 +469,7 @@ final class OfflineMessageIntegrationTests: SerializedIntegrationTestCase {
     }
 
     private func spec(_ runtime: IntegrationServerRuntime, as version: String, without removed: [String]) throws -> String {
-        let document = try XMLDocument(contentsOf: URL(fileURLWithPath: runtime.specPath))
-        for old in removed {
-            for node in try document.nodes(forXPath: "//*[@version='\(old)']") where node !== document.rootElement() { node.detach() }
-        }
-        document.rootElement()?.attribute(forName: "version")?.stringValue = version
-        let url = runtime.filesURL.deletingLastPathComponent().appendingPathComponent("wired-\(version).xml")
-        try document.xmlData.write(to: url)
-        return url.path
+        try olderSpecification(version, without: removed, in: runtime.rootURL)
     }
 
     private func waitUntilAbsent(_ login: String) -> Bool {

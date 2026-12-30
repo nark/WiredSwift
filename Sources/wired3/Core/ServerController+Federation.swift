@@ -180,7 +180,8 @@ extension ServerController {
         guard let path = boardToShare(client, message, federation) else { return }
         let reply = P7Message(withName: "wired.federation.board_shares", spec: self.spec)
         reply.addParameter(field: "wired.board.board", value: path)
-        reply.addParameter(field: "wired.federation.links", value: federation.shares(of: path))
+        // Written as clients read the other identifiers.
+        reply.addParameter(field: "wired.federation.links", value: federation.shares(of: path).map { $0.uppercased() })
         self.reply(client: client, reply: reply, message: message)
     }
 

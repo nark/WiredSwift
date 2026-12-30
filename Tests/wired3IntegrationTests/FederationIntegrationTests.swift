@@ -1,0 +1,574 @@
+import Foundation
+import XCTest
+import WiredSwift
+@testable import wired3Lib
+
+/// Two real servers: The Workshop, in a process of its own, and Shared Garden, in this one.
+final class FederationIntegrationTests: SerializedIntegrationTestCase {
+    private var garden: IntegrationServerRuntime!
+    private var workshop: ServerProcess!
+    private var gardener: TestClient!
+    private var worker: TestClient!
+    private let branch = "Shared by The Workshop"
+
+    private var gardenAddress: String { "127.0.0.1:\(garden.port)" }
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        // Before the server starts: each link reads them once.
+        FederationTiming.current = FederationTiming(connect: 3, reply: 5, linking: 20, firstRetry: 0.2, longestRetry: 1, refusedRetry: 3600,
+                                                    ping: 1, silence: 5, grace: 0.3, thread: 3)
+        garden = try IntegrationServerRuntime()
+        workshop = try ServerProcess(name: "The Workshop")
+        try garden.start()
+        try workshop.start()
+        garden.ensurePrivilegedUser(username: "gardener", password: "secret")
+        gardener = try signIn()
+        worker = try workshop.signIn()
+    }
+
+    override func tearDownWithError() throws {
+        gardener?.close()
+        worker?.close()
+        try garden?.stop(cleanup: true)
+        workshop?.remove()
+        FederationTiming.current = FederationTiming()
+        try super.tearDownWithError()
+    }
+
+    private func signIn(specPath: String? = nil) throws -> TestClient {
+        try TestClient(port: garden.port, username: "gardener", password: "secret", specPath: specPath)
+    }
+
+    /// The Workshop invites, Shared Garden accepts.
+    /// - Returns: The number of the link.
+    @discardableResult
+    private func link() throws -> String {
+        let code = try XCTUnwrap(worker.invite(address: workshop.address).string(forField: "wired.federation.code"))
+        XCTAssertNil(try accept(code))
+        let link = try XCTUnwrap(gardener.links().first?.uuid(forField: "wired.federation.link"))
+        try eventually("both servers are connected") { try state(gardener) == 0 && state(worker) == 0 }
+        return link
+    }
+
+    private func accept(_ code: String, from address: String? = nil) throws -> String? {
+        try gardener.refusal("wired.federation.accept_invitation",
+                             ["wired.federation.code": code, "wired.federation.address": address ?? gardenAddress])
+    }
+
+    private func state(_ client: TestClient) throws -> UInt32? {
+        try client.links().first?.enumeration(forField: "wired.federation.state")
+    }
+
+    /// Links the servers and shares a board that has a thread.
+    private func share() throws -> (link: String, thread: String) {
+        let link = try self.link()
+        try worker.addBoard("Tools")
+        let thread = try worker.addThread("Lathes", in: "Tools", text: "Which one?")
+        try worker.share("Tools", with: [link])
+        try eventually("the board is there") { try gardener.boards().contains("\(branch)/Tools") }
+        return (link, thread)
+    }
+
+    // MARK: - Linking
+
+    func testInvitationLinksBothServers() throws {
+        let invitation = try worker.invite(address: workshop.address)
+        XCTAssertEqual(try worker.ask("wired.federation.list_invitations").count, 1)
+        // The link says the same as the code.
+        XCTAssertNil(try accept(XCTUnwrap(invitation.string(forField: "wired.federation.url"))))
+        XCTAssertEqual(try worker.ask("wired.federation.list_invitations").count, 0)
+
+        let here = try XCTUnwrap(gardener.links().first), there = try XCTUnwrap(worker.links().first)
+        XCTAssertEqual(here.uuid(forField: "wired.federation.link"), there.uuid(forField: "wired.federation.link"))
+        XCTAssertEqual(here.string(forField: "wired.federation.name"), "The Workshop")
+        XCTAssertEqual(here.string(forField: "wired.federation.address"), workshop.address)
+        XCTAssertEqual(there.string(forField: "wired.federation.name"), "Integration Test Server")
+        XCTAssertEqual(there.string(forField: "wired.federation.address"), gardenAddress)
+        XCTAssertEqual(there.string(forField: "wired.federation.fingerprint"), App.serverController.serverIdentity?.fingerprint)
+        // The one that accepted has seen the name of the other; the one that invited has not yet.
+        XCTAssertEqual(here.bool(forField: "wired.federation.shown"), true)
+        XCTAssertEqual(there.bool(forField: "wired.federation.shown"), false)
+        try eventually("both servers are connected") { try state(gardener) == 0 && state(worker) == 0 }
+        _ = try worker.hear("wired.federation.links_changed")
+
+        // Servers are no users.
+        XCTAssertEqual(App.clientsController.connectedClientsSnapshot().count, 1)
+        // The secrets are for the account of the server only.
+        let mode = try FileManager.default.attributesOfItem(atPath: garden.dbPath)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(mode?.intValue, 0o600)
+        for secret in [App.federationController.currentLinks[0].server.password] { XCTAssertFalse(workshop.log.contains(secret)) }
+    }
+
+    func testInvitationServesOnce() throws {
+        let code = try XCTUnwrap(worker.invite(address: workshop.address).string(forField: "wired.federation.code"))
+        XCTAssertNil(try accept(code))
+        XCTAssertEqual(try accept(code), "invitation_used")
+        XCTAssertEqual(try gardener.links().count, 1)
+        XCTAssertEqual(try worker.links().count, 1)
+    }
+
+    func testCancelledInvitation() throws {
+        let invitation = try worker.invite(address: workshop.address)
+        let number = try XCTUnwrap(invitation.uuid(forField: "wired.federation.invitation"))
+        try worker.ask("wired.federation.cancel_invitation", ["wired.federation.invitation": number])
+        XCTAssertEqual(try accept(XCTUnwrap(invitation.string(forField: "wired.federation.code"))), "invitation_cancelled")
+        XCTAssertEqual(try worker.refusal("wired.federation.cancel_invitation", ["wired.federation.invitation": number]), "invitation_cancelled")
+        XCTAssertEqual(try gardener.links().count, 0)
+    }
+
+    func testExpiredInvitation() throws {
+        // Made here, a day too early: the server in this process is the one that invites.
+        let (invitation, _) = try XCTUnwrap(App.federationController.createInvitation(address: XCTUnwrap(ServerAddress(gardenAddress)), name: "Garden"))
+        try App.databaseController.dbQueue.write { db in
+            try db.execute(sql: "UPDATE federation_invitations SET created_at = created_at - 86401, expires_at = expires_at - 86401")
+        }
+        let refusal = try worker.refusal("wired.federation.accept_invitation",
+                                         ["wired.federation.code": invitation.code, "wired.federation.address": workshop.address])
+        XCTAssertEqual(refusal, "invitation_expired")
+        XCTAssertEqual(try gardener.ask("wired.federation.list_invitations").count, 0)
+        XCTAssertEqual(try worker.links().count, 0)
+    }
+
+    func testWrongTokenWrongIdentityAndUnreachable() throws {
+        let code = try XCTUnwrap(worker.invite(address: workshop.address).string(forField: "wired.federation.code"))
+        let real = try XCTUnwrap(ServerInvitation(code))
+        func accept(token: Data? = nil, address: ServerAddress? = nil, fingerprints: ServerFingerprints? = nil) throws -> String? {
+            let forged = ServerInvitation(number: real.number, token: token ?? real.token, address: address ?? real.address,
+                                          fingerprints: fingerprints ?? real.fingerprints, name: "x")
+            return try self.accept(XCTUnwrap(forged).code)
+        }
+        XCTAssertEqual(try accept(token: Data(repeating: 1, count: 32)), "invitation_invalid")
+        let other = String(repeating: "a", count: 64)
+        XCTAssertEqual(try accept(fingerprints: ServerFingerprints(identity: other, postQuantum: real.fingerprints.postQuantum)), "link_identity_mismatch")
+        XCTAssertEqual(try accept(fingerprints: ServerFingerprints(identity: real.fingerprints.identity, postQuantum: other)), "link_identity_mismatch")
+        XCTAssertEqual(try accept(address: ServerAddress(host: "127.0.0.1", port: findAvailableLoopbackPort())), "link_unreachable")
+        XCTAssertEqual(try self.accept("WIRED1ABC"), "invitation_invalid")
+        // Failures do not use the invitation, nor keep the users of the address away.
+        XCTAssertNil(try self.accept(code))
+        try worker.close(); worker = try workshop.signIn()
+    }
+
+    func testWrongTokensDoNotBanTheAddress() throws {
+        let number = UUID().uuidString.lowercased()
+        let fingerprints = try XCTUnwrap(App.serverController.serverIdentity?.fingerprints)
+        for _ in 0..<12 {
+            XCTAssertThrowsError(try LinkConnection.open(XCTUnwrap(ServerAddress(gardenAddress)), as: .link(number), password: "wrong",
+                                                         expecting: fingerprints, spec: App.spec))
+        }
+        try eventually("the failures are counted") { App.federationController.attempts.isHeldBack("127.0.0.1") }
+        XCTAssertFalse(App.serverController.isRateLimited(ip: "127.0.0.1"))
+        try signIn().close()
+    }
+
+    func testCallbackRefusedKeepsTheInvitation() throws {
+        let code = try XCTUnwrap(worker.invite(address: workshop.address).string(forField: "wired.federation.code"))
+        XCTAssertEqual(try accept(code, from: "127.0.0.1:\(findAvailableLoopbackPort())"), "link_callback_failed")
+        // Another server answers there: this one does not have the identity of Shared Garden.
+        XCTAssertEqual(try accept(code, from: workshop.address), "link_callback_failed")
+        XCTAssertEqual(try worker.links().count, 0)
+        XCTAssertNil(try accept(code))
+    }
+
+    func testServerDoesNotLinkWithItself() throws {
+        let code = try XCTUnwrap(gardener.invite(address: gardenAddress).string(forField: "wired.federation.code"))
+        XCTAssertEqual(try accept(code), "invitation_invalid")
+    }
+
+    func testManagingLinksNeedsThePrivilege() throws {
+        garden.ensurePrivilegedUser(username: "visitor", password: "visitor", without: ["wired.account.settings.set_settings"])
+        let visitor = try TestClient(port: garden.port, username: "visitor", password: "visitor")
+        defer { visitor.close() }
+        let link = UUID().uuidString
+        for (name, fields) in [("create_invitation", ["wired.federation.address": "a.example"]), ("list_invitations", [:]), ("list_links", [:]),
+                               ("cancel_invitation", ["wired.federation.invitation": link]), ("unlink", ["wired.federation.link": link]),
+                               ("accept_invitation", ["wired.federation.code": "x", "wired.federation.address": "a"]),
+                               ("show_link", ["wired.federation.link": link]), ("get_shares", ["wired.board.board": "Welcome"]),
+                               ("set_shares", ["wired.board.board": "Welcome", "wired.federation.links": link])] {
+            XCTAssertEqual(try visitor.refusal("wired.federation." + name, fields.mapValues { $0 as Any }), "permission_denied", name)
+        }
+        // What servers say to each other means nothing from a client.
+        XCTAssertEqual(try gardener.refusal("wired.federation.get_thread", ["wired.board.thread": link]), "unrecognized_message")
+    }
+
+    // MARK: - Reading
+
+    func testReadingASharedBoard() throws {
+        let (link, thread) = try share()
+        XCTAssertEqual(try worker.ask("wired.federation.get_shares", ["wired.board.board": "Tools"]).first?.stringList(forField: "wired.federation.links"), [link])
+
+        let boards = try gardener.ask("wired.board.get_boards")
+        let root = try XCTUnwrap(boards.first { $0.string(forField: "wired.board.board") == branch })
+        let board = try XCTUnwrap(boards.first { $0.string(forField: "wired.board.board") == "\(branch)/Tools" })
+        for message in [root, board] {
+            XCTAssertEqual(message.string(forField: "wired.federation.origin"), "The Workshop")
+            XCTAssertEqual(message.bool(forField: "wired.federation.available"), true)
+            XCTAssertEqual(message.bool(forField: "wired.board.writable"), false)
+        }
+        XCTAssertNil(boards.first { $0.string(forField: "wired.board.board") == "Welcome" }?.string(forField: "wired.federation.origin"))
+
+        let header = try XCTUnwrap(gardener.threads(in: "\(branch)/Tools").first)
+        XCTAssertEqual(header.string(forField: "wired.board.subject"), "Lathes")
+        XCTAssertEqual(header.string(forField: "wired.user.nick"), "Inès")
+        XCTAssertEqual(header.string(forField: "wired.federation.author"), "The Workshop")
+        XCTAssertEqual(header.bool(forField: "wired.board.own_thread"), false)
+        XCTAssertTrue(try gardener.ask("wired.board.get_threads").contains { $0.uuid(forField: "wired.board.thread")?.lowercased() == thread.lowercased() })
+
+        try worker.ask("wired.board.add_post", ["wired.board.thread": thread, "wired.board.text": "The small one"])
+        try worker.ask("wired.board.add_reaction", ["wired.board.thread": thread, "wired.board.reaction.emoji": "👍"])
+        try eventually("the thread is complete") { try gardener.texts(thread) == ["Which one?", "The small one"] }
+        try eventually("the reaction is there") {
+            try gardener.ask("wired.board.get_reactions", ["wired.board.thread": thread]).first?.string(forField: "wired.board.reaction.emoji") == "👍"
+        }
+        let info = try XCTUnwrap(gardener.ask("wired.board.get_board_info", ["wired.board.board": branch]).first)
+        XCTAssertEqual(info.bool(forField: "wired.board.everyone.write"), false)
+    }
+
+    func testChangesAtTheOriginAreAnnounced() throws {
+        let (link, thread) = try share()
+        let board = "\(branch)/Tools"
+
+        let second = try worker.addThread("Saws", in: "Tools", text: "Band or circular?")
+        let added = try gardener.hear("wired.board.thread_added")
+        XCTAssertEqual(added.string(forField: "wired.board.board"), board)
+        XCTAssertEqual(added.string(forField: "wired.board.text"), "Band or circular?")
+        XCTAssertEqual(added.string(forField: "wired.federation.author"), "The Workshop")
+
+        try worker.ask("wired.board.edit_thread", ["wired.board.thread": thread, "wired.board.subject": "Old lathes", "wired.board.text": "Which?"])
+        _ = try gardener.hear("wired.board.thread_changed") { $0.string(forField: "wired.board.subject") == "Old lathes" }
+        XCTAssertEqual(try gardener.texts(thread), ["Which?"])
+
+        try worker.ask("wired.board.add_post", ["wired.board.thread": thread, "wired.board.text": "This one"])
+        let posted = try gardener.hear("wired.board.thread_changed") { $0.string(forField: "wired.board.text") == "This one" }
+        XCTAssertEqual(posted.uint32(forField: "wired.board.replies"), 1)
+        XCTAssertEqual(try gardener.texts(thread), ["Which?", "This one"])
+
+        let post = try XCTUnwrap(posted.uuid(forField: "wired.board.post"))
+        try worker.ask("wired.board.edit_post", ["wired.board.post": post, "wired.board.text": "That one"])
+        _ = try gardener.hear("wired.board.thread_changed") { $0.string(forField: "wired.board.text") == "That one" }
+        XCTAssertEqual(try gardener.texts(thread), ["Which?", "That one"])
+        try worker.ask("wired.board.delete_post", ["wired.board.post": post])
+        _ = try gardener.hear("wired.board.thread_changed") { $0.uint32(forField: "wired.board.replies") == 0 }
+        XCTAssertEqual(try gardener.texts(thread), ["Which?"])
+
+        try worker.ask("wired.board.delete_thread", ["wired.board.thread": second])
+        _ = try gardener.hear("wired.board.thread_deleted")
+        XCTAssertEqual(try gardener.refusal("wired.board.get_thread", ["wired.board.thread": second]), "thread_not_found")
+
+        try worker.ask("wired.board.rename_board", ["wired.board.board": "Tools", "wired.board.new_board": "Machines"])
+        _ = try gardener.hear("wired.board.board_added") { $0.string(forField: "wired.board.board") == "\(self.branch)/Machines" }
+        XCTAssertEqual(try gardener.subjects(in: "\(branch)/Machines"), ["Old lathes"])
+        XCTAssertFalse(try gardener.boards().contains(board))
+        XCTAssertEqual(try worker.ask("wired.federation.get_shares", ["wired.board.board": "Machines"]).first?.stringList(forField: "wired.federation.links"), [link])
+
+        try worker.ask("wired.board.delete_board", ["wired.board.board": "Machines"])
+        try eventually("nothing is shared any more") { try !gardener.boards().contains { $0.hasPrefix(branch) } }
+        XCTAssertEqual(try gardener.links().first?.uint32(forField: "wired.federation.offered"), 0)
+    }
+
+    func testPrivateBoardsDoNotLeak() throws {
+        let (link, _) = try share()
+        try worker.addBoard("Tools/Staff", everyone: false)
+        try worker.addBoard("Tools/Staff/Open")
+        try worker.addBoard("Tools/Wood")
+        try worker.addBoard("Elsewhere")
+        let secret = try worker.addThread("Salaries", in: "Tools/Staff")
+        let elsewhere = try worker.addThread("Nothing to see", in: "Elsewhere")
+        try eventually("the open board is there") { try gardener.boards().contains("\(branch)/Tools/Wood") }
+        XCTAssertEqual(try gardener.boards().filter { $0.hasPrefix(branch) }, [branch, "\(branch)/Tools", "\(branch)/Tools/Wood"])
+        XCTAssertFalse(try gardener.ask("wired.board.get_threads").contains { $0.string(forField: "wired.board.subject") == "Salaries" })
+
+        // A server that asks for it by its identifier learns nothing, not even that it exists.
+        let outgoing = try XCTUnwrap(App.federationController.link(link.lowercased())?.outgoing)
+        for thread in [secret, elsewhere, UUID().uuidString] {
+            let answered = expectation(description: "answered")
+            outgoing.read(thread: thread.lowercased()) { content in
+                XCTAssertNil(content)
+                answered.fulfill()
+            }
+            wait(for: [answered], timeout: 5)
+        }
+
+        // Ticked itself, it is shared, with the boards below it that everyone reads.
+        try worker.share("Tools/Staff", with: [link])
+        try eventually("the ticked board is there") { try gardener.boards().contains("\(branch)/Tools/Staff/Open") }
+        XCTAssertEqual(try gardener.subjects(in: "\(branch)/Tools/Staff"), ["Salaries"])
+        try worker.share("Tools/Staff", with: [])
+        try eventually("it is gone") { try !gardener.boards().contains { $0.contains("Staff") } }
+
+        // One that stops being for everyone goes as well, and so does a thread moved out.
+        try worker.ask("wired.board.set_board_info", TestClient.permissions("Tools/Wood", everyone: false))
+        try eventually("the restricted board is gone") { try !gardener.boards().contains("\(branch)/Tools/Wood") }
+        let moved = try worker.addThread("Moving", in: "Tools")
+        try eventually("the thread is there") { try gardener.subjects(in: "\(branch)/Tools").contains("Moving") }
+        try worker.ask("wired.board.move_thread", ["wired.board.thread": moved, "wired.board.new_board": "Elsewhere"])
+        try eventually("the moved thread is gone") { try !gardener.subjects(in: "\(branch)/Tools").contains("Moving") }
+    }
+
+    func testNothingIsWrittenInASharedBoard() throws {
+        let (_, thread) = try share()
+        let board = "\(branch)/Tools"
+        try worker.ask("wired.board.add_post", ["wired.board.thread": thread, "wired.board.text": "A post"])
+        let post = try XCTUnwrap(gardener.hear("wired.board.thread_changed").uuid(forField: "wired.board.post"))
+        try gardener.addBoard("Local")
+        let local = try gardener.addThread("Local", in: "Local")
+
+        let old = try signIn(specPath: olderSpecification("3.5", without: ["3.6"], in: garden.rootURL))
+        defer { old.close() }
+        for client in [gardener!, old] {
+            for (name, fields) in [
+                ("add_thread", ["wired.board.board": board, "wired.board.subject": "x", "wired.board.text": "x"]),
+                ("add_thread", ["wired.board.board": branch, "wired.board.subject": "x", "wired.board.text": "x"]),
+                ("edit_thread", ["wired.board.thread": thread, "wired.board.subject": "x", "wired.board.text": "x"]),
+                ("move_thread", ["wired.board.thread": thread, "wired.board.new_board": "Local"]),
+                ("move_thread", ["wired.board.thread": local, "wired.board.new_board": board]),
+                ("delete_thread", ["wired.board.thread": thread]),
+                ("add_post", ["wired.board.thread": thread, "wired.board.text": "x"]),
+                ("edit_post", ["wired.board.post": post, "wired.board.text": "x"]),
+                ("delete_post", ["wired.board.post": post]),
+                ("add_reaction", ["wired.board.thread": thread, "wired.board.reaction.emoji": "👍"]),
+                ("add_reaction", ["wired.board.thread": thread, "wired.board.post": post, "wired.board.reaction.emoji": "👍"]),
+                ("delete_board", ["wired.board.board": board]),
+                ("rename_board", ["wired.board.board": board, "wired.board.new_board": "Mine"]),
+                ("move_board", ["wired.board.board": "Local", "wired.board.new_board": board + "/Local"])
+            ] {
+                XCTAssertEqual(try client.refusal("wired.board." + name, fields), "permission_denied", name)
+            }
+            XCTAssertEqual(try client.refusal("wired.board.add_board", TestClient.permissions(board + "/New", everyone: true)), "permission_denied")
+        }
+        XCTAssertEqual(try worker.texts(thread), ["Which one?", "A post"])
+        // Nor is it shared again.
+        let link = try XCTUnwrap(gardener.links().first?.uuid(forField: "wired.federation.link"))
+        XCTAssertEqual(try gardener.refusal("wired.federation.set_shares", ["wired.board.board": board, "wired.federation.links": [link]]), "permission_denied")
+        // The boards of this server are as before.
+        XCTAssertEqual(try gardener.texts(local), ["Text"])
+    }
+
+    func testOlderClientReadsASharedBoard() throws {
+        let (_, thread) = try share()
+        let old = try signIn(specPath: olderSpecification("3.5", without: ["3.6"], in: garden.rootURL))
+        defer { old.close() }
+        XCTAssertEqual(old.socket.remoteVersion, "3.6")
+        XCTAssertTrue(try old.boards().contains("\(branch)/Tools"))
+        let header = try XCTUnwrap(old.threads(in: "\(branch)/Tools").first)
+        XCTAssertEqual(header.string(forField: "wired.user.nick"), "Inès · The Workshop")
+        try worker.ask("wired.board.add_post", ["wired.board.thread": thread, "wired.board.text": "A post"])
+        let changed = try old.hear("wired.board.thread_changed")
+        XCTAssertEqual(changed.string(forField: "wired.user.nick"), "Inès · The Workshop")
+        XCTAssertEqual(try old.texts(thread), ["Which one?", "A post"])
+        let post = try XCTUnwrap(old.ask("wired.board.get_thread", ["wired.board.thread": thread]).last)
+        XCTAssertEqual(post.string(forField: "wired.user.nick"), "Inès · The Workshop")
+
+        // Away, in words it can show.
+        workshop.stop()
+        try eventually("the server is away") { try state(gardener) == 1 }
+        App.federationController.change { state in state.links.keys.forEach { state.links[$0]?.cache = ThreadCache() } }
+        XCTAssertEqual(try old.refusal("wired.board.get_thread", ["wired.board.thread": thread]), "internal_error")
+        XCTAssertEqual(try gardener.refusal("wired.board.get_thread", ["wired.board.thread": thread]), "link_unreachable")
+    }
+
+    // MARK: - The branch
+
+    func testInviterShowsOnceThenOwnsTheBranch() throws {
+        let link = try self.link()
+        // Shared Garden accepted: here it is the other way round, The Workshop has to click.
+        try gardener.addBoard("Seeds")
+        try gardener.addThread("Tomatoes", in: "Seeds")
+        try gardener.share("Seeds", with: [link])
+        try eventually("the offer is known") { try worker.links().first?.uint32(forField: "wired.federation.offered") == 1 }
+        XCTAssertFalse(try worker.boards().contains { $0.hasPrefix("Shared by") })
+        try worker.ask("wired.federation.show_link", ["wired.federation.link": link])
+        let root = "Shared by Integration Test Server"
+        XCTAssertEqual(try worker.subjects(in: root + "/Seeds"), ["Tomatoes"])
+
+        try worker.ask("wired.board.rename_board", ["wired.board.board": root, "wired.board.new_board": "Garden"])
+        _ = try worker.hear("wired.board.board_added") { $0.string(forField: "wired.board.board") == "Garden/Seeds" }
+        XCTAssertEqual(try worker.subjects(in: "Garden/Seeds"), ["Tomatoes"])
+        XCTAssertEqual(try worker.refusal("wired.board.rename_board", ["wired.board.board": "Garden", "wired.board.new_board": "Welcome"]), "board_exists")
+        XCTAssertEqual(try worker.refusal("wired.board.rename_board", ["wired.board.board": "Garden", "wired.board.new_board": "Welcome/Garden"]), "permission_denied")
+        XCTAssertEqual(try worker.refusal("wired.board.add_board", TestClient.permissions("Garden", everyone: true)), "board_exists")
+
+        // Restricted to a group: whoever is not in it does not see it.
+        try worker.ask("wired.account.create_user", ["wired.account.name": "reader", "wired.account.password": "reader".sha256(),
+                                                     "wired.account.board.read_boards": true])
+        let reader = try TestClient(port: workshop.port, username: "reader", password: "reader")
+        defer { reader.close() }
+        XCTAssertTrue(try reader.boards().contains("Garden/Seeds"))
+        try worker.ask("wired.board.set_board_info", TestClient.permissions("Garden", everyone: false))
+        XCTAssertFalse(try reader.boards().contains { $0.hasPrefix("Garden") })
+        XCTAssertEqual(try reader.refusal("wired.board.get_threads", ["wired.board.board": "Garden/Seeds"]), "permission_denied")
+        XCTAssertTrue(try worker.boards().contains("Garden/Seeds"))
+
+        try worker.ask("wired.board.delete_board", ["wired.board.board": "Garden"])
+        XCTAssertFalse(try worker.boards().contains { $0.hasPrefix("Garden") })
+        XCTAssertEqual(try worker.links().first?.bool(forField: "wired.federation.shown"), false)
+        // Hidden, not lost: neither its name nor its restriction, even after a restart.
+        worker.close()
+        workshop.stop()
+        try workshop.start()
+        worker = try workshop.signIn()
+        try worker.ask("wired.federation.show_link", ["wired.federation.link": link])
+        try eventually("the branch is back") { try worker.boards().contains("Garden/Seeds") }
+    }
+
+    // MARK: - Cuts
+
+    func testDisconnectionAndReturn() throws {
+        let (_, thread) = try share()
+        XCTAssertEqual(try gardener.texts(thread), ["Which one?"])
+        gardener.forget()
+        worker.close()
+        workshop.stop()
+        let away = try gardener.hear("wired.board.board_info_changed")
+        XCTAssertEqual(away.string(forField: "wired.board.board"), branch)
+        XCTAssertEqual(away.bool(forField: "wired.federation.available"), false)
+        XCTAssertEqual(try state(gardener), 1)
+        // The branch stays, and what was read just before too.
+        XCTAssertEqual(try gardener.subjects(in: "\(branch)/Tools"), ["Lathes"])
+        XCTAssertEqual(try gardener.texts(thread), ["Which one?"])
+
+        try workshop.start()
+        worker = try workshop.signIn()
+        let back = try gardener.hear("wired.board.board_info_changed") { $0.bool(forField: "wired.federation.available") == true }
+        XCTAssertEqual(back.string(forField: "wired.board.board"), branch)
+        try worker.ask("wired.board.add_post", ["wired.board.thread": thread, "wired.board.text": "Back"])
+        try eventually("what is new comes") { try gardener.texts(thread) == ["Which one?", "Back"] }
+    }
+
+    func testRestartOfTheServerThatReads() throws {
+        _ = try share()
+        gardener.close()
+        try garden.stop()
+        garden = try IntegrationServerRuntime(existingRoot: garden.rootURL, port: garden.port)
+        try garden.start()
+        gardener = try signIn()
+        // The branch is there at once, its content as soon as the other server has answered.
+        XCTAssertTrue(try gardener.boards().contains(branch))
+        try eventually("the boards are back") { try gardener.boards().contains("\(branch)/Tools") }
+        XCTAssertEqual(try gardener.subjects(in: "\(branch)/Tools"), ["Lathes"])
+        try eventually("The Workshop comes back too") { try state(worker) == 0 }
+    }
+
+    // MARK: - Unlinking
+
+    func testUnlinkingFromTheServerThatReads() throws {
+        let (link, thread) = try share()
+        try gardener.ask("wired.federation.unlink", ["wired.federation.link": link])
+        XCTAssertFalse(try gardener.boards().contains { $0.hasPrefix(branch) })
+        XCTAssertEqual(try gardener.refusal("wired.board.get_thread", ["wired.board.thread": thread]), "thread_not_found")
+        XCTAssertEqual(try gardener.links().count, 0)
+        try eventually("the other server knows") { try worker.links().isEmpty }
+        XCTAssertEqual(try gardener.refusal("wired.federation.unlink", ["wired.federation.link": link]), "link_not_found")
+        // And they can be linked again.
+        XCTAssertNotEqual(try self.link(), link)
+    }
+
+    func testUnlinkingFromTheOriginWhileTheOtherIsAway() throws {
+        let (link, _) = try share()
+        gardener.close()
+        try garden.stop()
+        try worker.ask("wired.federation.unlink", ["wired.federation.link": link])
+        garden = try IntegrationServerRuntime(existingRoot: garden.rootURL, port: garden.port)
+        try garden.start()
+        gardener = try signIn()
+        try eventually("the server that comes back is told") { try gardener.links().isEmpty }
+        XCTAssertFalse(try gardener.boards().contains { $0.hasPrefix(branch) })
+    }
+
+    // MARK: - Identity
+
+    func testChangedIdentitySuspendsTheLink() throws {
+        let (link, _) = try share()
+        worker.close()
+        workshop.stop()
+        for file in try FileManager.default.contentsOfDirectory(at: workshop.root, includingPropertiesForKeys: nil)
+        where file.lastPathComponent.contains("identity") {
+            try FileManager.default.removeItem(at: file)
+        }
+        try workshop.start()
+        worker = try workshop.signIn()
+        try eventually("the link is suspended") { try state(gardener) == 3 }
+        // Nothing is erased: the branch is away.
+        let boards = try gardener.ask("wired.board.get_boards")
+        XCTAssertEqual(boards.first { $0.string(forField: "wired.board.board") == "\(branch)/Tools" }?.bool(forField: "wired.federation.available"), false)
+        XCTAssertNil(App.federationController.link(link.lowercased())?.outgoing)
+        // The administrator undoes it and makes it again.
+        try gardener.ask("wired.federation.unlink", ["wired.federation.link": link])
+        XCTAssertEqual(try gardener.links().count, 0)
+    }
+
+    /// Whoever has the secret of a link, a copy of the database for instance, still needs the identity.
+    func testSecretWithoutTheIdentityIsNotEnough() throws {
+        let (link, _) = try share()
+        let server = try XCTUnwrap(App.federationController.link(link.lowercased())?.server)
+        let own = try XCTUnwrap(App.serverController.serverIdentity?.fingerprints)
+        let folder = garden.rootURL.appendingPathComponent("thief")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let thief = try XCTUnwrap(ServerIdentity(workingDirectory: folder.path))
+        let socket = try LinkConnection.open(XCTUnwrap(ServerAddress(gardenAddress)), as: .peer(link.lowercased()), password: server.password, expecting: own, spec: App.spec)
+        defer { socket.disconnect() }
+
+        // The keys of the real server are public, its signature is not to be had.
+        let hello = P7Message(withName: "wired.federation.hello", spec: socket.spec)
+        let statement = try XCTUnwrap(LinkStatement(.hello, from: XCTUnwrap(thief.fingerprints), to: own, session: socket, details: [link.lowercased()]))
+        var proof = try XCTUnwrap(thief.linkProof(for: statement))
+        proof = LinkProof(identityKey: proof.identityKey, postQuantumIdentityKey: proof.postQuantumIdentityKey,
+                          signature: proof.signature, postQuantumSignature: Data(repeating: 0, count: proof.postQuantumSignature.count))
+        hello.add(proof)
+        XCTAssertTrue(socket.write(hello))
+        XCTAssertEqual(try socket.readMessage(timeout: 5, enforceDeadline: true).errorName, "wired.error.permission_denied")
+        XCTAssertEqual(try state(gardener), 0)
+    }
+
+    /// A session of a server gives access to nothing that a user has.
+    func testLinkedServerCannotUseTheMessagesOfUsers() throws {
+        let link = try self.link()
+        let server = try XCTUnwrap(App.federationController.link(link.lowercased())?.server)
+        let own = try XCTUnwrap(App.serverController.serverIdentity?.fingerprints)
+        for name in ["wired.client_info", "wired.send_login", "wired.board.get_boards", "wired.federation.get_thread"] {
+            let socket = try LinkConnection.open(XCTUnwrap(ServerAddress(gardenAddress)), as: .peer(link.lowercased()), password: server.password, expecting: own, spec: App.spec)
+            defer { socket.disconnect() }
+            XCTAssertTrue(socket.write(P7Message(withName: name, spec: socket.spec)))
+            XCTAssertEqual(try socket.readMessage(timeout: 5, enforceDeadline: true).errorName, "wired.error.message_out_of_sequence", name)
+            XCTAssertThrowsError(try socket.readMessage(timeout: 5, enforceDeadline: true))
+        }
+    }
+
+    // MARK: - Names kept for servers
+
+    func testReservedNamesAreRefused() throws {
+        for name in ["link:x", "Peer:\(UUID().uuidString)", " LINK:a"] {
+            XCTAssertEqual(try gardener.refusal("wired.account.create_user", ["wired.account.name": name, "wired.account.password": "x".sha256()]), "invalid_message", name)
+            XCTAssertEqual(try gardener.refusal("wired.account.edit_user", ["wired.account.name": "guest", "wired.account.new_name": name]), "invalid_message", name)
+        }
+        // An account from before: neither P7 nor the login look at it.
+        let name = "peer:" + UUID().uuidString.lowercased()
+        garden.ensurePrivilegedUser(username: name, password: "secret")
+        XCTAssertThrowsError(try garden.connectClient(username: name, password: "secret"))
+        XCTAssertEqual(try App.federationController.store.reservedAccounts(), [name])
+        let socket = try garden.connectClient(username: "gardener", password: "secret")
+        defer { socket.disconnect() }
+        try sendClientInfoAndExpectServerInfo(socket: socket)
+        XCTAssertEqual(try sendLoginAndExpectError(socket: socket, username: name, password: "secret").name, "wired.error")
+        // It can be given another name.
+        XCTAssertNil(try gardener.refusal("wired.account.edit_user", ["wired.account.name": name, "wired.account.new_name": "someone"]))
+    }
+
+    // MARK: - Without a link
+
+    func testServerWithoutLinkIsAsBefore() throws {
+        XCTAssertTrue(App.federationController.read { $0.links.isEmpty && $0.visitors.isEmpty })
+        let mode = try FileManager.default.attributesOfItem(atPath: garden.dbPath)[.posixPermissions] as? NSNumber
+        XCTAssertNotEqual(mode?.intValue, 0o600, "The files of a server that has no link are left alone")
+        try gardener.addBoard("Local")
+        let thread = try gardener.addThread("Hello", in: "Local")
+        let listed = try XCTUnwrap(gardener.ask("wired.board.get_boards").first { $0.string(forField: "wired.board.board") == "Local" })
+        XCTAssertNil(listed.string(forField: "wired.federation.origin"))
+        XCTAssertNil(listed.bool(forField: "wired.federation.available"))
+        XCTAssertNil(try gardener.threads(in: "Local").first?.string(forField: "wired.federation.author"))
+        XCTAssertEqual(try gardener.refusal("wired.board.delete_post", ["wired.board.post": UUID().uuidString]), "post_not_found")
+        XCTAssertEqual(try gardener.refusal("wired.board.get_thread", ["wired.board.thread": UUID().uuidString]), "thread_not_found")
+        XCTAssertEqual(try gardener.texts(thread), ["Text"])
+        XCTAssertEqual(try gardener.links().count, 0)
+    }
+}
