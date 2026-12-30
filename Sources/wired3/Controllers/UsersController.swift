@@ -464,14 +464,14 @@ public class UsersController: TableController, SocketPasswordDelegate {
 
                 // Privileges utilisateur (admin = tout à true)
                 for field in App.spec.accountPrivileges ?? [] {
-                    guard App.spec.fieldsByName[field]?.type == .bool else { continue }
+                    guard App.spec.fieldsByName[field]?.type == .bool, field != "wired.account.user.cannot_set_nick" else { continue }
                     var priv = UserPrivilege(name: field, value: true, userId: adminId)
                     try priv.insert(db)
                 }
 
                 // Privileges groupe (admin = tout à true)
                 for field in App.spec.accountPrivileges ?? [] {
-                    guard App.spec.fieldsByName[field]?.type == .bool else { continue }
+                    guard App.spec.fieldsByName[field]?.type == .bool, field != "wired.account.user.cannot_set_nick" else { continue }
                     var priv = GroupPrivilege(name: field, value: true, groupId: adminGroupId)
                     try priv.insert(db)
                 }

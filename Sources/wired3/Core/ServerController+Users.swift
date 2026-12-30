@@ -66,11 +66,31 @@ extension ServerController {
         string.count > limit ? String(string.prefix(limit)) : string
     }
 
+    /// Everybody has a nick once logged in: that of the account when it may not choose, or the one asked for,
+    /// or else one made here. Never the login, which is not for the others to see.
+    /// - Returns: Whether the user has one of their own.
+    func settleNick(of client: Client, _ user: User) -> Bool {
+        let name = ServerController.clipped(user.fullName ?? "", to: ServerController.nickLengthLimit)
+        if !LinkLimits.line(name).isEmpty, user.hasPrivilege(name: "wired.account.user.cannot_set_nick") { client.nick = name }
+        guard client.nick == nil else { return true }
+        client.nick = client.shownNick
+        return false
+    }
+
     func receiveUserSetNick(_ client: Client, _ message: P7Message) {
         let previousNick = client.nick ?? ""
-        if let nick = message.string(forField: "wired.user.nick") {
-            client.nick = ServerController.clipped(nick, to: ServerController.nickLengthLimit)
+        let asked = ServerController.clipped(message.string(forField: "wired.user.nick") ?? "", to: ServerController.nickLengthLimit)
+        let isVisible = !LinkLimits.line(asked).isEmpty
+        // Before the login, clients take an error for the answer to it: an empty nick is left out, and one is given then.
+        if client.state == .LOGGED_IN, asked != previousNick {
+            guard isVisible else {
+                return replyError(client: client, error: "wired.error.invalid_message", message: message)
+            }
+            guard client.user?.hasPrivilege(name: "wired.account.user.cannot_set_nick") != true else {
+                return replyError(client: client, error: "wired.error.permission_denied", message: message)
+            }
         }
+        if isVisible { client.nick = asked }
 
         let response = P7Message(withName: "wired.okay", spec: self.spec)
 

@@ -29,6 +29,8 @@ public class Client {
     public var ip: String?
     public var host: String?
     public var nick: String?
+    /// What the others see, never the login.
+    var shownNick: String { nick ?? "User \(userID)" }
     public var status: String?
     public var icon: Data?
     public var idle: Bool = false

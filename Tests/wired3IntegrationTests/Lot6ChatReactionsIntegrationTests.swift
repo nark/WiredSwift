@@ -69,7 +69,8 @@ final class Lot6ChatReactionsIntegrationTests: SerializedIntegrationTestCase {
         XCTAssertEqual(added.string(forField: "wired.chat.message.id"), messageID)
         XCTAssertEqual(added.string(forField: "wired.chat.reaction.emoji"), "👍")
         XCTAssertEqual(added.uint32(forField: "wired.chat.reaction.count"), 1)
-        XCTAssertEqual(added.string(forField: "wired.chat.reaction.nick"), "it_admin_2")
+        // It sent no nick: the one it was given is shown, not its login.
+        XCTAssertEqual(added.string(forField: "wired.chat.reaction.nick")?.hasPrefix("User "), true)
 
         // c1 fetches the reaction list and checks isOwn=false (c1 didn't react).
         let get = P7Message(withName: "wired.chat.get_reactions", spec: c1.spec)

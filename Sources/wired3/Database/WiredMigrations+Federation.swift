@@ -97,4 +97,15 @@ extension WiredMigrations {
             try db.execute(sql: "UPDATE federation_written SET digests = ? WHERE rowid = ?", arguments: [WrittenText.converted(digests), id])
         }
     }
+
+    // v29: Administrators were given all the rights, with this one, which takes something away. It had no effect
+    //      until now: it is withdrawn from those who may change accounts, their own included.
+    static func v29(_ db: Database) throws {
+        for (table, owner) in [("user_privileges", "user_id"), ("group_privileges", "group_id")] {
+            try db.execute(sql: """
+                UPDATE \(table) SET value = 0 WHERE name = 'wired.account.user.cannot_set_nick' AND \(owner) IN
+                (SELECT \(owner) FROM \(table) WHERE name = 'wired.account.account.edit_users' AND value = 1)
+                """)
+        }
+    }
 }

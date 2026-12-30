@@ -182,7 +182,7 @@ extension ServerController {
             App.serverController.replyError(client: client, error: "wired.error.invalid_message", message: message)
             return
         }
-        let nick = client.nick ?? user.username ?? ""
+        let nick = client.shownNick
         let login = user.username ?? ""
         guard let result = store.add(messageID: messageID, emoji: emoji, login: login, nick: nick) else {
             // Unknown message id — likely evicted from the ring buffer.
@@ -223,7 +223,7 @@ extension ServerController {
             return
         }
         let login = user.username ?? ""
-        let nick = client.nick ?? login
+        let nick = client.shownNick
         guard let result = store.remove(messageID: messageID, emoji: emoji, login: login) else {
             App.serverController.replyError(client: client, error: "wired.error.invalid_message", message: message)
             return

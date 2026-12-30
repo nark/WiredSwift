@@ -278,7 +278,7 @@ final class IntegrationServerRuntime {
         try? FileManager.default.removeItem(at: rootURL)
     }
 
-    func ensurePrivilegedUser(username: String, password plainPassword: String, without refused: Set<String> = []) {
+    func ensurePrivilegedUser(username: String, password plainPassword: String, without refused: Set<String> = [], keepsNick: Bool = false) {
         if let existing = app.usersController.user(withUsername: username) {
             _ = app.usersController.delete(user: existing)
         }
@@ -298,7 +298,7 @@ final class IntegrationServerRuntime {
 
         // The other fields are limits, where 1 would mean one transfer, or one byte per second.
         for privilege in app.spec.accountPrivileges ?? [] where app.spec.fieldsByName[privilege]?.type == .bool {
-            XCTAssertTrue(app.usersController.setUserPrivilege(privilege, value: !refused.contains(privilege), for: refreshed))
+            XCTAssertTrue(app.usersController.setUserPrivilege(privilege, value: privilege == "wired.account.user.cannot_set_nick" ? keepsNick : !refused.contains(privilege), for: refreshed))
         }
     }
 

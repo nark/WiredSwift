@@ -164,6 +164,7 @@ extension ServerController {
         loginAttemptsLock.unlock()
 
         client.user     = user
+        let hasOwnNick = settleNick(of: client, user)
         client.socket.incomingMessageLimit = ServerController.messageLimitAfterLogin
         if let username = user.username {
             App.usersController.noteLogin(username: username)
@@ -182,7 +183,7 @@ extension ServerController {
         client.idleTime = client.loginTime
 
         try? App.databaseController.dbQueue.write { db in
-            if let nick = client.nick, !nick.isEmpty {
+            if hasOwnNick, let nick = client.nick {
                 try db.execute(
                     sql: "UPDATE users SET last_login_at = ?, last_nick = ? WHERE username = ?",
                     arguments: [Date().timeIntervalSince1970, nick, login]

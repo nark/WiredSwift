@@ -261,6 +261,30 @@ final class FederationTests: XCTestCase {
         XCTAssertEqual(try queue.read { try String.fetchOne($0, sql: "SELECT username FROM users") }, "link:old")
     }
 
+    func testAdministratorsMayStillChangeTheirNick() throws {
+        let queue = try DatabaseQueue()
+        var migrator = DatabaseMigrator()
+        WiredMigrations.register(into: &migrator)
+        try migrator.migrate(queue, upTo: "v28_federation_versions")
+        try queue.write { db in
+            for (id, name, edits) in [(1, "admin", true), (2, "kiosk", false)] {
+                try db.execute(sql: "INSERT INTO users (id, username, password) VALUES (?, ?, 'x')", arguments: [id, name])
+                try db.execute(sql: "INSERT INTO groups (id, name) VALUES (?, ?)", arguments: [id, name])
+                for (table, owner) in [("user_privileges", "user_id"), ("group_privileges", "group_id")] {
+                    for (right, value) in [("wired.account.user.cannot_set_nick", true), ("wired.account.account.edit_users", edits)] {
+                        try db.execute(sql: "INSERT INTO \(table) (name, value, \(owner)) VALUES (?, ?, ?)", arguments: [right, value, id])
+                    }
+                }
+            }
+        }
+        try migrator.migrate(queue)
+        for (table, owner) in [("user_privileges", "user_id"), ("group_privileges", "group_id")] {
+            let kept = try queue.read { try Int.fetchAll($0, sql: "SELECT \(owner) FROM \(table) WHERE name = 'wired.account.user.cannot_set_nick' AND value = 1") }
+            XCTAssertEqual(kept, [2], table)
+            XCTAssertEqual(try queue.read { try Int.fetchAll($0, sql: "SELECT \(owner) FROM \(table) WHERE name = 'wired.account.account.edit_users' AND value = 1") }, [1])
+        }
+    }
+
     func testWhatWasWrittenBeforeVersionsIsStillKnown() throws {
         let queue = try DatabaseQueue()
         var migrator = DatabaseMigrator()

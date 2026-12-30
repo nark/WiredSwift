@@ -611,7 +611,7 @@ extension ServerController {
             board: boardPath,
             subject: subject,
             text: text,
-            nick: client.nick ?? username,
+            nick: client.shownNick,
             login: username,
             icon: client.icon
         ) else {
@@ -848,7 +848,7 @@ extension ServerController {
         guard let post = App.boardsController.addPost(
             threadUUID: threadUUID,
             text: text,
-            nick: client.nick ?? username,
+            nick: client.shownNick,
             login: username,
             icon: client.icon
         ),
@@ -1104,7 +1104,7 @@ extension ServerController {
             return
         }
 
-        let nick = client.nick ?? username
+        let nick = client.shownNick
         guard let result = App.boardsController.toggleReaction(
             threadUUID: threadUUID, postUUID: postUUID,
             emoji: emoji, login: username, nick: nick

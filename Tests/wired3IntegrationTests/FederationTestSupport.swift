@@ -120,7 +120,7 @@ final class TestClient {
     /// Topic of the chat joined last.
     var lastTopic: String?
 
-    init(port: Int, username: String, password: String, nick shown: String = "Inès", specPath: String? = nil) throws {
+    init(port: Int, username: String, password: String, nick shown: String? = "Inès", specPath: String? = nil) throws {
         let spec = P7Spec(withPath: specPath ?? integrationPackageRoot().appendingPathComponent("Sources/WiredSwift/Resources/wired.xml").path)
         socket = P7Socket(hostname: "127.0.0.1", port: port, spec: spec)
         socket.cipherType = .ECDH_CHACHA20_POLY1305
@@ -130,9 +130,11 @@ final class TestClient {
         socket.password = password
         try socket.connect()
         try sendClientInfoAndExpectServerInfo(socket: socket)
-        let nick = P7Message(withName: "wired.user.set_nick", spec: socket.spec)
-        nick.addParameter(field: "wired.user.nick", value: shown)
-        XCTAssertTrue(socket.write(nick))
+        if let shown {
+            let nick = P7Message(withName: "wired.user.set_nick", spec: socket.spec)
+            nick.addParameter(field: "wired.user.nick", value: shown)
+            XCTAssertTrue(socket.write(nick))
+        }
         id = try sendLoginAndExpectSuccess(socket: socket, username: username, password: password).uint32(forField: "wired.user.id") ?? 0
         if username != "guest" { XCTAssertNil(try ask("wired.board.subscribe_boards").first) }
     }
