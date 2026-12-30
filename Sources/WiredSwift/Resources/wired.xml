@@ -1808,6 +1808,13 @@
                 [field:wired.federation.offered] still tells how many there are.
             </p7:documentation>
         </p7:field>
+        <p7:field name="wired.federation.shared_with" type="list" listtype="string" id="12028" version="3.6">
+            <p7:documentation>
+                Set on a board of this server that linked servers can read: their names, sorted. What is written
+                there may be read by their users. A board below a shared one has it too, unless it stays out. A
+                server that is away counts. Absent when no other server can read the board.
+            </p7:documentation>
+        </p7:field>
     </p7:fields>
     
     <p7:collections>
@@ -2691,6 +2698,7 @@
             <p7:parameter field="wired.board.writable" use="required" version="2.0" />
             <p7:parameter field="wired.federation.origin" version="3.6" />
             <p7:parameter field="wired.federation.available" version="3.6" />
+            <p7:parameter field="wired.federation.shared_with" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.board.board_list.done" id="6002" version="2.0">
@@ -2803,6 +2811,7 @@
             <p7:parameter field="wired.board.writable" use="required" version="2.0" />
             <p7:parameter field="wired.federation.origin" version="3.6" />
             <p7:parameter field="wired.federation.available" version="3.6" />
+            <p7:parameter field="wired.federation.shared_with" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.board.rename_board" id="6012" version="2.0">
@@ -2903,6 +2912,7 @@
             <p7:parameter field="wired.board.writable" use="required" version="2.0" />
             <p7:parameter field="wired.federation.origin" version="3.6" />
             <p7:parameter field="wired.federation.available" version="3.6" />
+            <p7:parameter field="wired.federation.shared_with" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.board.add_thread" id="6022" version="2.0">
