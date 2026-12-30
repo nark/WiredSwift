@@ -314,6 +314,7 @@ final class BoardsControllerTests: XCTestCase {
         XCTAssertTrue(replaceThread.added)
         XCTAssertEqual(replaceThread.replacedEmoji, "👍")
         XCTAssertEqual(controller.getThreadReactionEmojis(threadUUID: thread.uuid), "🔥")
+        XCTAssertEqual(controller.threadEmojis(), [thread.uuid.lowercased(): "🔥"])
 
         let addPost = try XCTUnwrap(
             controller.toggleReaction(

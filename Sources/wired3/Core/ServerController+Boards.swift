@@ -92,6 +92,8 @@ extension ServerController {
                 .flatMap { App.boardsController.getThreads(forBoard: $0.path) }
         }
 
+        // At once: each reading opens the database.
+        let emojis = threads.isEmpty ? [:] : App.boardsController.threadEmojis()
         for thread in threads {
             let reply = P7Message(withName: "wired.board.thread_list", spec: self.spec)
             reply.addParameter(field: "wired.board.board", value: thread.board)
@@ -110,8 +112,7 @@ extension ServerController {
             if let latestReplyDate = thread.latestReplyDate {
                 reply.addParameter(field: "wired.board.latest_reply_date", value: latestReplyDate)
             }
-            let emojiSummary = App.boardsController.getThreadReactionEmojis(threadUUID: thread.uuid)
-            if !emojiSummary.isEmpty {
+            if let emojiSummary = emojis[thread.uuid.lowercased()] {
                 reply.addParameter(field: "wired.board.reaction.emojis", value: emojiSummary)
             }
             self.reply(client: client, reply: reply, message: message)

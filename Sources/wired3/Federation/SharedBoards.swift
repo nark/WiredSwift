@@ -227,7 +227,8 @@ extension BoardsController {
         return Dictionary(grouping: rows, by: \.target).mapValues { $0.map(\.text) }
     }
 
-    private func threadEmojis() -> [String: String] {
+    /// The emojis put on the text of each thread, the first used first, without the threads that have none.
+    func threadEmojis() -> [String: String] {
         let rows = rows("""
             SELECT target_uuid, emoji, COUNT(*) FROM board_reactions WHERE target_type = 'thread'
             GROUP BY target_uuid, emoji ORDER BY MIN(reaction_date);
