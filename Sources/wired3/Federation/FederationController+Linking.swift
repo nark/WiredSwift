@@ -136,7 +136,8 @@ extension FederationController {
             return nil
         }
         let now = Date()
-        let stored = StoredInvitation(id: invitation.number.uuidString.lowercased(), verifier: token.linkPassword.sha256(), address: address,
+        let stored = StoredInvitation(id: invitation.number.uuidString.lowercased(), verifier: token.linkPassword.sha256(),
+                                      tokenDigest: StoredInvitation.digest(of: token), address: address,
                                       createdAt: now, expiresAt: now.addingTimeInterval(Self.invitationLifetime))
         try store.purge()
         try store.add(stored)
@@ -149,6 +150,10 @@ extension FederationController {
 
         guard let invitation = try? store.invitation(number) else { return refuse("invitation_invalid") }
         if let reason = Self.reasonToRefuse(invitation) { return refuse(reason) }
+        // Who reads the database can open the session: the token is not in it.
+        guard message.data(forField: "wired.federation.token").map(StoredInvitation.digest) == invitation.tokenDigest else {
+            return refuse("invitation_invalid")
+        }
         guard let own = identity?.fingerprints, LinkLimits.uuid(message.uuid(forField: "wired.federation.invitation")) == number,
               let name = message.string(forField: "wired.federation.name"), let declared = message.string(forField: "wired.federation.address"),
               let address = ServerAddress(declared), let proof = message.linkProof, let shown = proof.fingerprints,
@@ -226,6 +231,8 @@ extension FederationController {
 
         let message = P7Message(withName: "wired.federation.link", spec: socket.spec)
         message.addParameter(field: "wired.federation.invitation", value: number)
+        // To the server that was named, and no other: its identity was checked when the session opened.
+        message.addParameter(field: "wired.federation.token", value: invitation.token)
         message.addParameter(field: "wired.federation.name", value: details[1])
         message.addParameter(field: "wired.federation.address", value: details[2])
         message.add(proof)
@@ -258,6 +265,21 @@ extension FederationController {
         return name.isEmpty ? "Wired Server" : name
     }
 
+    /// The name a linked server gives itself, unless it is that of this one or of another: it says whose users write what.
+    /// - Parameter fingerprint: That of its identity. Linked again, it is not in its own way.
+    func freeServerName(_ name: String, at address: ServerAddress, except fingerprint: String) -> String {
+        let taken = Set(([ownName] + currentLinks.filter { $0.server.fingerprints.identity != fingerprint }.map(\.server.name)).map { $0.lowercased() })
+        let cleaned = LinkLimits.line(name)
+        let name = cleaned.isEmpty ? LinkLimits.line(address.host) : cleaned
+        // Whole, for the end to never be cut elsewhere.
+        func ended(_ end: String) -> String { LinkLimits.clip(name, LinkLimits.name - end.utf8.count) + end }
+        let withAddress = " (" + LinkLimits.clip(address.description, LinkLimits.name / 2) + ")"
+        func isFree(_ name: String) -> Bool { !taken.contains(name.lowercased()) }
+        if isFree(name) { return name }
+        if isFree(ended(withAddress)) { return ended(withAddress) }
+        return (2...).lazy.map { ended("\(withAddress) \($0)") }.first(where: isFree) ?? name
+    }
+
     /// Records a link that both servers agreed on, and connects to the other one.
     ///
     /// A server that is linked already, known by its identity, keeps its place: what is shared with it,
@@ -267,8 +289,7 @@ extension FederationController {
         work.sync {
             guard read({ $0.isRunning && $0.links[id] == nil }) else { return false }
             let former = currentLinks.first { $0.server.fingerprints.identity == fingerprints.identity }
-            let cleaned = LinkLimits.line(name)
-            let name = cleaned.isEmpty ? address.host : cleaned
+            let name = freeServerName(name, at: address, except: fingerprints.identity)
             var server = LinkedServer(id: id, secret: secret, name: name, address: address, fingerprints: fingerprints,
                                       shown: former?.server.isHidden != true, isHidden: former?.server.isHidden ?? false,
                                       offered: former?.server.offered ?? 0, offeredFolders: former?.server.offeredFolders ?? 0,

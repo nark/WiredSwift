@@ -122,11 +122,15 @@ struct MirroredReactions {
     private var messages: [String: [String: Reaction]] = [:]
     /// The oldest first.
     private var order: [String] = []
+    /// Of all the reactions.
+    private(set) var nickCount = 0
 
     mutating func register(_ message: String) {
-        guard messages.updateValue([:], forKey: message) == nil else { return }
+        guard messages[message] == nil else { return }
+        messages[message] = [:]
         order.append(message)
-        if order.count > Self.limit { messages[order.removeFirst()] = nil }
+        guard order.count > Self.limit, let forgotten = messages.removeValue(forKey: order.removeFirst()) else { return }
+        nickCount -= forgotten.values.reduce(0) { $0 + $1.nicks.count }
     }
 
     func reactions(to message: String) -> [(emoji: String, reaction: Reaction)]? {
@@ -137,8 +141,10 @@ struct MirroredReactions {
     /// - Returns: `false` for something that was not said here.
     mutating func note(_ emoji: String, on message: String, added: Bool, count: UInt32, nick: String, own: Data?) -> Bool {
         guard var known = messages[message] else { return false }
+        let former = known[emoji]?.nicks.count ?? 0
         guard count > 0 else {
             known[emoji] = nil
+            nickCount -= former
             messages[message] = known
             return true
         }
@@ -146,12 +152,15 @@ struct MirroredReactions {
         var reaction = known[emoji] ?? Reaction(count: 0, nicks: [])
         reaction.count = count
         if added {
-            if !reaction.nicks.contains(nick), reaction.nicks.count < LinkLimits.reactionAuthors { reaction.nicks.append(nick) }
+            if !reaction.nicks.contains(nick), reaction.nicks.count < LinkLimits.reactionAuthors, nickCount < LinkLimits.chatReactions {
+                reaction.nicks.append(nick)
+            }
             if let own { reaction.own.insert(own) }
         } else {
             reaction.nicks.removeAll { $0 == nick }
             if let own { reaction.own.remove(own) }
         }
+        nickCount += reaction.nicks.count - former
         known[emoji] = reaction
         messages[message] = known
         return true

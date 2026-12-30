@@ -344,6 +344,10 @@ extension FederationController {
               !emoji.isEmpty, LinkLimits.line(emoji, 64) == emoji, let added = message.bool(forField: "wired.federation.added"),
               let author = person.author, let store = App?.chatsController?.reactionsStore(for: chat) else { return .failure(LinkRefusal("invalid_message")) }
         let login = RemoteLogin(server: person.key.peer, author: author).login
+        // Whoever comes back under another account may react again: the number is that of their server.
+        guard !added || store.count(ofLoginsWithPrefix: RemoteLogin.prefix(person.key.peer)) < LinkLimits.chatReactions else {
+            return .failure(LinkRefusal("link_busy"))
+        }
         // Several nicks are told in one text: the server is in it.
         let nick = Self.fullNick(person.card.nick, of: person.server).replacingOccurrences(of: "|", with: "-")
         guard let result = added ? store.add(messageID: messageID, emoji: emoji, login: login, nick: nick)

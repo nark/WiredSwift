@@ -118,7 +118,8 @@ final class FederationConflictTests: HostileServerTestCase {
             let socket = try LinkConnection.open(XCTUnwrap(ServerAddress("127.0.0.1:\(garden.port)")), as: .link(number),
                                                  password: invitation.token.linkPassword, expecting: own, spec: App.spec)
             defer { socket.disconnect() }
-            let request = message("wired.federation.link", ["wired.federation.invitation": number, "wired.federation.name": "x", "wired.federation.address": address])
+            let request = message("wired.federation.link", ["wired.federation.invitation": number, "wired.federation.token": invitation.token,
+                                                                    "wired.federation.name": "x", "wired.federation.address": address])
             let statement = try XCTUnwrap(LinkStatement(.link, from: server.fingerprints, to: own, session: socket, details: [number, "x", address]))
             request.add(try XCTUnwrap(identity.linkProof(for: statement)))
             XCTAssertTrue(socket.write(request))

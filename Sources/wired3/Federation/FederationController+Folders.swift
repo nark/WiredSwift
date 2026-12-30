@@ -24,6 +24,8 @@ extension FederationController {
         return SharedFolder(share, files: files)
     }
 
+    func isShared(folder share: String, with id: String) -> Bool { folderShares(with: id).contains { $0.id == share } }
+
     func folderShares(with id: String) -> [FolderShare] {
         read { state in
             guard let link = state.links[id], link.server.status == .active else { return [] }

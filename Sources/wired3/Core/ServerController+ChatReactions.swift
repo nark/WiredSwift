@@ -98,6 +98,12 @@ public final class ChatReactionsStore {
         return ToggleResult(added: false, count: count, removedEmoji: nil, removedCount: 0)
     }
 
+    /// How many reactions, to all the messages, are from logins that begin with `prefix`.
+    func count(ofLoginsWithPrefix prefix: String) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return buffer.reduce(0) { $0 + $1.reactions.keys.filter { $0.hasPrefix(prefix) }.count }
+    }
+
     public struct Summary {
         public let emoji: String
         public let count: Int

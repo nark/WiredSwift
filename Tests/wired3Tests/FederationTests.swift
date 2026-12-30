@@ -237,6 +237,62 @@ final class FederationTests: XCTestCase {
         XCTAssertFalse(attempts.isHeldBack("a", now: now.addingTimeInterval(LinkAttempts.duration + 1)))
     }
 
+    func testAnswerAboutAThread() throws {
+        func received(_ name: String, _ fields: [String: Any]) -> P7Message {
+            let message = P7Message(withName: "wired.federation." + name, spec: spec)
+            fields.forEach { message.addParameter(field: $0.key, value: $0.value) }
+            return P7Message(withData: message.bin(), spec: spec)
+        }
+        func text(_ text: String = "x") -> P7Message { received("thread", ["wired.board.text": text]) }
+        func post(_ fields: [String: Any] = [:]) -> P7Message {
+            received("post_list", ["wired.board.post": UUID().uuidString, "wired.board.text": "", "wired.user.nick": "", "wired.board.post_date": Date()]
+                .merging(fields) { $1 })
+        }
+        func reader(_ messages: P7Message...) -> (ThreadReader, [Bool]) {
+            var reader = ThreadReader()
+            return (reader, messages.map { reader.add($0) })
+        }
+        XCTAssertEqual(reader(text(), post(), post()).1, [true, true, true])
+        XCTAssertEqual(reader(post()).1, [false])
+        XCTAssertEqual(reader(text(), text()).1, [true, false])
+        for wrong in [["wired.board.post": UUID().uuidString], ["wired.board.text": "x"], [:]] { XCTAssertEqual(reader(text(), received("post_list", wrong)).1, [true, false]) }
+        XCTAssertEqual(reader(text(), post(["wired.board.post_date": Date(timeIntervalSince1970: 0)])).1, [true, false])
+
+        // All that comes counts, kept or not: the icons under new numbers, and what is too large to be one.
+        for size in [LinkLimits.icon, LinkLimits.icon * 8] {
+            var reader = ThreadReader(), count: UInt32 = 0
+            XCTAssertTrue(reader.add(text()))
+            while count < 3000, reader.add(post(["wired.federation.icon": count, "wired.user.icon": Data(count: size)])) { count += 1 }
+            XCTAssertEqual(Int(count), LinkLimits.threadAnswer / size - 1, accuracy: 1)
+        }
+        var short = ThreadReader(), count = 0
+        XCTAssertTrue(short.add(text()))
+        while count < 3000, short.add(post()) { count += 1 }
+        XCTAssertEqual(count, LinkLimits.posts)
+
+        // What an honest server sends at most is read.
+        var honest = ThreadReader(), writer = IconWriter()
+        let posts = (0..<LinkLimits.posts).map { number in
+            RelayedPost(uuid: UUID().uuidString.lowercased(), text: String(repeating: "a", count: 3000), nick: "Zoé", icon: Data(repeating: UInt8(number % 50), count: 900),
+                        postDate: Date(), reactions: (0..<LinkLimits.reactions).map { RelayedPost.Reaction(emoji: "👍🏽\($0)", count: 9) })
+        }
+        XCTAssertTrue(honest.add(text(String(repeating: "a", count: LinkLimits.text))))
+        for post in IncomingLink.latest(posts, within: LinkLimits.threadSize) {
+            let message = P7Message(withName: "wired.federation.post_list", spec: spec)
+            post.write(to: message, thread: UUID().uuidString)
+            writer.write(post.icon, to: message)
+            RelayedPost.Reaction.write(post.reactions, by: (0..<20).map { String(repeating: "f", count: 48) + " \($0)" }, to: message)
+            guard honest.add(P7Message(withData: message.bin(), spec: spec)) else { return XCTFail("refused after \(honest.thread?.posts.count ?? 0)") }
+        }
+        XCTAssertEqual(honest.thread?.posts.count, LinkLimits.posts)
+    }
+
+    func testWhatIsReceivedCounts() {
+        let message = P7Message(withName: "wired.federation.chat_topic", spec: spec)
+        message.addParameter(field: "wired.chat.topic.topic", value: String(repeating: "a", count: 1_000_000))
+        XCTAssertGreaterThan(LinkPace.cost(of: P7Message(withData: message.bin(), spec: spec)), 60)
+    }
+
     func testLatestPostsThatFit() {
         let posts = (0..<10).map { RelayedPost(uuid: "\($0)", text: String(repeating: "a", count: 744), nick: "", icon: Data(), postDate: Date()) }
         XCTAssertEqual(IncomingLink.latest(posts, within: 3500).map(\.uuid), ["7", "8", "9"])
@@ -261,7 +317,35 @@ final class FederationTests: XCTestCase {
         XCTAssertEqual(try queue.read { try String.fetchOne($0, sql: "SELECT username FROM users") }, "link:old")
     }
 
-    func testAdministratorsMayStillChangeTheirNick() throws {
+    func testInvitationsFromBeforeTokensAreCancelled() throws {
+        let queue = try DatabaseQueue()
+        var migrator = DatabaseMigrator()
+        WiredMigrations.register(into: &migrator)
+        try migrator.migrate(queue, upTo: "v29_nicks_may_change")
+        try queue.write { db in
+            for status in ["pending", "used"] {
+                try db.execute(sql: "INSERT INTO federation_invitations VALUES (?, 'v', 'a.example', ?, 0, 0)", arguments: [status, status])
+            }
+        }
+        try migrator.migrate(queue)
+        let after = try queue.read { try Row.fetchAll($0, sql: "SELECT status, token_digest FROM federation_invitations ORDER BY id") }
+        XCTAssertEqual(after.map { $0["status"] as String }, ["cancelled", "used"])
+        // No token has this digest.
+        XCTAssertEqual(after.map { $0["token_digest"] as Data }, [Data(), Data()])
+    }
+
+    func testIdentifierOfWhatIsSubmitted() {
+        let proposal = "0f8fad5b-d9cb-469f-a165-70867728950e"
+        let one = SubmissionIdentifier.derived(from: proposal, of: "aa")
+        XCTAssertEqual(one, "980bbd8f-9491-8ef4-b6eb-4a3974ee594a")
+        XCTAssertEqual(LinkLimits.uuid(one), one)
+        XCTAssertNotEqual(SubmissionIdentifier.derived(from: proposal, of: "ab"), one)
+        XCTAssertNotEqual(SubmissionIdentifier.derived(from: "0f8fad5b-d9cb-469f-a165-70867728950f", of: "aa"), one)
+        // A server cannot ask for one: neither that of something else, nor its own again.
+        XCTAssertNotEqual(SubmissionIdentifier.derived(from: one, of: "aa"), one)
+    }
+
+    func testNobodyKeepsTheirNickWithoutKnowing() throws {
         let queue = try DatabaseQueue()
         var migrator = DatabaseMigrator()
         WiredMigrations.register(into: &migrator)
@@ -280,7 +364,7 @@ final class FederationTests: XCTestCase {
         try migrator.migrate(queue)
         for (table, owner) in [("user_privileges", "user_id"), ("group_privileges", "group_id")] {
             let kept = try queue.read { try Int.fetchAll($0, sql: "SELECT \(owner) FROM \(table) WHERE name = 'wired.account.user.cannot_set_nick' AND value = 1") }
-            XCTAssertEqual(kept, [2], table)
+            XCTAssertEqual(kept, [], table)
             XCTAssertEqual(try queue.read { try Int.fetchAll($0, sql: "SELECT \(owner) FROM \(table) WHERE name = 'wired.account.account.edit_users' AND value = 1") }, [1])
         }
     }
@@ -368,7 +452,7 @@ final class FederationTests: XCTestCase {
 
     func testInvitationIsUsedOnce() throws {
         let database = makeDatabaseController(tempDir: folder), store = FederationStore(database: database)
-        let invitation = StoredInvitation(id: "i", verifier: "v", address: try XCTUnwrap(ServerAddress("a.example")),
+        let invitation = StoredInvitation(id: "i", verifier: "v", tokenDigest: Data("t".utf8), address: try XCTUnwrap(ServerAddress("a.example")),
                                           createdAt: Date(timeIntervalSince1970: 1_000), expiresAt: Date().addingTimeInterval(60))
         try store.add(invitation)
         XCTAssertEqual(try store.pendingInvitations().map(\.id), ["i"])

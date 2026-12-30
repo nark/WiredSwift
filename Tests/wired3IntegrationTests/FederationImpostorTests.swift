@@ -41,6 +41,30 @@ final class FederationImpostorTests: HostileServerTestCase {
         return try XCTUnwrap(request)
     }
 
+    /// What a new thread is called once submitted.
+    private func identifier(of submitted: P7Message) throws -> String {
+        SubmissionIdentifier.derived(from: try XCTUnwrap(LinkLimits.uuid(submitted.uuid(forField: "wired.federation.submission"))),
+                                     of: try XCTUnwrap(App.federationController.identity?.fingerprints?.identity))
+    }
+
+    /// Written with an earlier version, which gave the identifier itself.
+    func testWhatWasWrittenBeforeIsStillTheirs() throws {
+        share([])
+        let user = try XCTUnwrap(App.usersController.user(withUsername: "gardener")?.id), former = UUID().uuidString.lowercased()
+        let seal = try XCTUnwrap(App.federationController.read { $0.links[server.id]?.outgoing?.seal })
+        var written = WrittenText(user: user, nick: "Inès")
+        written.add(.subject, Data("Roses".utf8))
+        XCTAssertNotNil(try App.federationController.store.noteWritten(former, on: server.fingerprints.identity, written, isNew: true))
+        _ = socket.write(signed("thread_put", former, "Roses", seal.id(of: user)))
+        let shown = try gardener.hear("wired.board.thread_added")
+        XCTAssertEqual(shown.bool(forField: "wired.board.own_thread"), true)
+        XCTAssertNil(shown.string(forField: "wired.federation.author"))
+        let edited = try answering("submit_edit") {
+            try gardener.ask("wired.board.edit_thread", ["wired.board.thread": former, "wired.board.subject": "Thorns", "wired.board.text": "Red"])
+        }
+        XCTAssertEqual(edited.uuid(forField: "wired.board.thread")?.lowercased(), former)
+    }
+
     private func share(_ headers: [P7Message]) {
         _ = socket.write(message("wired.federation.shares", ["wired.federation.share_ids": [UUID().uuidString], "wired.federation.share_paths": ["Board"],
                                                              "wired.federation.writable_paths": ["Board"]]))
@@ -82,7 +106,7 @@ final class FederationImpostorTests: HostileServerTestCase {
         let written = try answering("submit_thread") {
             try gardener.ask("wired.board.add_thread", ["wired.board.board": board, "wired.board.subject": "Roses", "wired.board.text": "Red"])
         }
-        let author = try XCTUnwrap(written.data(forField: "wired.federation.author_id")), roses = try XCTUnwrap(written.uuid(forField: "wired.federation.submission"))
+        let author = try XCTUnwrap(written.data(forField: "wired.federation.author_id")), roses = try identifier(of: written)
         _ = socket.write(signed("thread_put", roses, "Roses", author))
         _ = try gardener.hear("wired.board.thread_added")
 
@@ -131,6 +155,25 @@ final class FederationImpostorTests: HostileServerTestCase {
         try eventually("the former subject is not theirs any more") {
             try gardener.threads(in: board).first?.string(forField: "wired.federation.author") == "Hostile"
         }
+    }
+
+    /// Those who come and go in a list that never ends are not kept.
+    func testAListOfPeopleThatDoesNotEnd() throws {
+        let share = UUID().uuidString, federation = try XCTUnwrap(App.federationController)
+        func about(_ name: String, _ fields: [String: Any] = [:]) { _ = socket.write(message("wired.federation.chat_" + name, ["wired.federation.chat": share].merging(fields) { $1 })) }
+        _ = socket.write(message("wired.federation.chats", ["wired.federation.chat_ids": [share], "wired.federation.chat_names": ["Lounge"]]))
+        try eventually("the chat is there") { try gardener.chats().count == 2 }
+        let chat = try XCTUnwrap(gardener.chats().last?.uint32(forField: "wired.chat.id"))
+        _ = try answering("chat_join") { try gardener.join(chat) }
+        for number in 0..<200 {
+            about("users", ["wired.federation.person": UInt32(number % 2), "wired.user.nick": "\(number)", "wired.user.status": "", "wired.user.idle": false])
+            about("leave", ["wired.federation.person": UInt32(number % 2)])
+        }
+        about("users", ["wired.federation.person": UInt32(5), "wired.user.nick": "Last", "wired.user.status": "", "wired.user.idle": false])
+        _ = try gardener.hear("wired.chat.user_join") { $0.string(forField: "wired.user.nick") == "Last" }
+        XCTAssertEqual(federation.read { $0.chat.remote[chat]?.listed?.count }, 1)
+        about("users.done")
+        eventually("the list is over") { federation.read { $0.chat.remote[chat]?.listed == nil && $0.chat.people.people(in: chat).count == 1 } }
     }
 
     func testNobodyIsMadeToSpeakInAChat() throws {
@@ -186,7 +229,7 @@ final class FederationImpostorTests: HostileServerTestCase {
         let written = try answering("submit_thread") {
             try gardener.ask("wired.board.add_thread", ["wired.board.board": branch + "/Board", "wired.board.subject": "Roses", "wired.board.text": "Red"])
         }
-        let author = try XCTUnwrap(written.data(forField: "wired.federation.author_id")), roses = try XCTUnwrap(written.uuid(forField: "wired.federation.submission"))
+        let author = try XCTUnwrap(written.data(forField: "wired.federation.author_id")), roses = try identifier(of: written)
 
         // Their thread, with their name whatever the other server says.
         gardener.forget()

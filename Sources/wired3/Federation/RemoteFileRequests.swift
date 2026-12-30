@@ -39,12 +39,15 @@ struct RemoteFileReader {
     private var directories: Set<String> = []
     private var count = 0
     private var size = 0
+    private var received = 0
 
     init(_ query: RemoteFileQuery) { self.query = query }
 
     /// - Returns: `false` when the answer is longer than any server makes.
     mutating func add(_ message: P7Message) -> Bool {
         count += 1
+        received += message.size
+        guard received <= LinkLimits.listSize * 2 else { return false }
         guard count <= LinkLimits.listedFiles, let file = SharedFile(from: message) else { return count <= LinkLimits.listedFiles }
         size += file.path.utf8.count + file.comment.utf8.count
         guard size <= LinkLimits.listSize else { return false }

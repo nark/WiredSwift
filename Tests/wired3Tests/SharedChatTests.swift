@@ -62,6 +62,39 @@ final class SharedChatTests: XCTestCase {
         XCTAssertNotNil(reactions.reactions(to: "0"))
     }
 
+    func testNicksOfReactionsHaveALimit() {
+        var reactions = MirroredReactions()
+        func fill(_ message: String) {
+            reactions.register(message)
+            for emoji in 0..<LinkLimits.reactions {
+                for nick in 0..<300 { XCTAssertTrue(reactions.note("\(emoji)", on: message, added: true, count: 300, nick: "\(nick)", own: nil)) }
+            }
+        }
+        fill("a")
+        fill("b")
+        func nicks(_ message: String) -> Int { reactions.reactions(to: message)?.reduce(0) { $0 + $1.reaction.nicks.count } ?? 0 }
+        XCTAssertEqual([nicks("a"), nicks("b"), reactions.nickCount], [LinkLimits.chatReactions, 0, LinkLimits.chatReactions])
+        // Room comes back with what goes.
+        XCTAssertTrue(reactions.note("0", on: "a", added: false, count: 299, nick: "5", own: nil))
+        XCTAssertEqual(reactions.nickCount, LinkLimits.chatReactions - 1)
+        XCTAssertTrue(reactions.note("0", on: "a", added: false, count: 0, nick: "6", own: nil))
+        XCTAssertEqual(reactions.nickCount, LinkLimits.chatReactions - LinkLimits.reactionAuthors)
+        for number in 0..<MirroredReactions.limit { reactions.register("\(number)") }
+        XCTAssertEqual(reactions.nickCount, 0)
+    }
+
+    func testReactionsOfAServerAreCounted() {
+        let store = ChatReactionsStore(capacity: 2)
+        store.register(messageID: "a")
+        store.register(messageID: "b")
+        for (message, login) in [("a", "peer:x:1"), ("a", "peer:x:2"), ("b", "peer:x:1"), ("b", "peer:xy:1"), ("b", "zoe")] {
+            _ = store.add(messageID: message, emoji: "👍", login: login, nick: "")
+        }
+        XCTAssertEqual(store.count(ofLoginsWithPrefix: "peer:x:"), 3)
+        store.register(messageID: "c")
+        XCTAssertEqual(store.count(ofLoginsWithPrefix: "peer:x:"), 1)
+    }
+
     func testVisitorsAreNoAccounts() {
         let seal = AuthorSeal(secret: Data(repeating: 3, count: 32))
         XCTAssertEqual(seal.visitor(5), seal.visitor(5))

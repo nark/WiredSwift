@@ -98,14 +98,20 @@ extension WiredMigrations {
         }
     }
 
-    // v29: Administrators were given all the rights, with this one, which takes something away. It had no effect
-    //      until now: it is withdrawn from those who may change accounts, their own included.
+    // v29: This right had no effect until now, and many have it without knowing. With it, somebody is seen under the
+    //      name of their account, often their real one: an administrator gives it again to those it is meant for.
     static func v29(_ db: Database) throws {
-        for (table, owner) in [("user_privileges", "user_id"), ("group_privileges", "group_id")] {
-            try db.execute(sql: """
-                UPDATE \(table) SET value = 0 WHERE name = 'wired.account.user.cannot_set_nick' AND \(owner) IN
-                (SELECT \(owner) FROM \(table) WHERE name = 'wired.account.account.edit_users' AND value = 1)
-                """)
+        for table in ["user_privileges", "group_privileges"] {
+            try db.execute(sql: "UPDATE \(table) SET value = 0 WHERE name = 'wired.account.user.cannot_set_nick'")
         }
+    }
+
+    // v30: Whoever accepts an invitation shows its token, and not only what is kept of it. What is needed for that is
+    //      not known for those that are there: they are cancelled.
+    static func v30(_ db: Database) throws {
+        try db.alter(table: "federation_invitations") { t in
+            t.add(column: "token_digest", .blob).notNull().defaults(to: Data())
+        }
+        try db.execute(sql: "UPDATE federation_invitations SET status = 'cancelled' WHERE status = 'pending'")
     }
 }

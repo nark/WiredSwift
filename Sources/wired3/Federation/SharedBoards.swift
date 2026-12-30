@@ -115,9 +115,14 @@ struct RelayedPost: Equatable {
         let count: UInt32
         /// On the server that reads: numbers of the accounts of its users who reacted so.
         var users: Set<Int64> = []
+
+        static func size(_ reactions: [Reaction]) -> Int { reactions.reduce(0) { $0 + $1.emoji.utf8.count + $1.users.count * 16 + 64 } }
     }
 
-    var size: Int { text.utf8.count + icon.count + 256 }
+    var size: Int { text.utf8.count + icon.count + Reaction.size(reactions) + 256 }
+
+    /// Whether the other server can read it: it refuses the whole thread otherwise.
+    var isValid: Bool { LinkLimits.uuid(uuid) != nil && LinkLimits.date(postDate) != nil }
 
     /// A text with the names of the files attached to it, which stay on this server: one line each, at
     /// the end. A long text is cut before them, for them not to be what is lost.
@@ -139,7 +144,7 @@ struct RelayedThread: Equatable {
     var reactions: [RelayedPost.Reaction] = []
     var posts: [RelayedPost] = []
 
-    var size: Int { posts.reduce(text.utf8.count + icon.count + 256) { $0 + $1.size } }
+    var size: Int { posts.reduce(text.utf8.count + icon.count + RelayedPost.Reaction.size(reactions) + 256) { $0 + $1.size } }
 }
 
 /// Copies taken at once: the other threads of the server change boards, threads and posts meanwhile.

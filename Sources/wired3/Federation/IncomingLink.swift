@@ -289,7 +289,7 @@ final class IncomingLink {
         RelayedPost.Reaction.write(thread.reactions, by: authors[uuid], to: message)
         reply(message, to: request)
 
-        for post in Self.latest(thread.posts, within: LinkLimits.threadSize) {
+        for post in Self.latest(thread.posts.filter(\.isValid), within: LinkLimits.threadSize) {
             guard socket.connected else { return }
             let message = P7Message(withName: "wired.federation.post_list", spec: socket.spec)
             post.write(to: message, thread: uuid)

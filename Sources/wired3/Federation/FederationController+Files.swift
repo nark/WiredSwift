@@ -190,6 +190,8 @@ extension FederationController {
     private func addContents(of folders: ArraySlice<SharedFile>, in branch: Branch, to files: [SharedFile], for client: Client,
                              then completion: @escaping (Result<[SharedFile], RemoteFileError>) -> Void) {
         guard let folder = folders.first, let share = folder.share, files.count < LinkLimits.listedFiles else { return completion(.success(files)) }
+        // Each list has its limit, but not all of them together.
+        guard RemoteFileCache.Answer.files(files).size <= LinkLimits.listSize else { return completion(.failure(.failed)) }
         ask(.list(share: share, path: "", recursive: true), of: branch.id, for: client) { result in
             switch result {
             case .success(let contents):

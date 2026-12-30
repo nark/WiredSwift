@@ -25,6 +25,8 @@ extension FederationController {
                         ?? RemoteChat.number(peer: peer, share: entry.share) { state.chat.remote[$0] != nil || own.contains($0) }
                     var chat = state.chat.remote[number] ?? RemoteChat(peer: peer, share: entry.share, name: entry.name, isWritable: entry.isWritable)
                     (chat.name, chat.isWritable) = (entry.name, entry.isWritable)
+                    // A list that a cut left without its end.
+                    if isNewSession { chat.listed = nil }
                     state.chat.remote[number] = chat
                 }
                 return Set(known.values.map(\.name)) != Set(offered.entries.map(\.name))
@@ -78,7 +80,11 @@ extension FederationController {
         case "wired.federation.chat_users.done":
             return listed(number)
         case "wired.federation.chat_leave":
-            let gone = change { state in key.flatMap { state.chat.people[$0] }.flatMap { state.chat.people.remove($0.id) } }
+            let gone = change { state -> RemotePerson? in
+                guard let person = key.flatMap({ state.chat.people[$0] }) else { return nil }
+                state.chat.remote[number]?.listed?.remove(person.id)
+                return state.chat.people.remove(person.id)
+            }
             if let gone { announceDeparture(of: gone.id, from: number) }
         case "wired.federation.chat_user_changed":
             if let key { changed(key, message) }

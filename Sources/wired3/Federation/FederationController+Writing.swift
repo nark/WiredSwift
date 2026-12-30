@@ -102,7 +102,7 @@ extension FederationController {
         guard fields["wired.board.text"].map({ ($0 as? String ?? "").utf8.count <= LinkLimits.text }) != false else {
             return replyError("wired.error.invalid_message", to: client, request)
         }
-        guard let outgoing = read({ $0.links[branch.id]?.outgoing }), let seal = outgoing.seal else {
+        guard let outgoing = read({ $0.links[branch.id]?.outgoing }), let seal = outgoing.seal, let own = identity?.fingerprints?.identity else {
             return replyError("wired.error.link_unreachable", to: client, request)
         }
         let message = P7Message(withName: "wired.federation." + name, spec: spec)
@@ -119,7 +119,7 @@ extension FederationController {
         if let submission { message.addParameter(field: "wired.federation.submission", value: submission) }
         // Before it leaves: when it comes back, it is known to be theirs.
         let peer = outgoing.server.fingerprints.identity
-        let uuid = submission ?? (fields["wired.board.post"] ?? fields["wired.board.thread"]) as? String
+        let uuid = submission.map { SubmissionIdentifier.derived(from: $0, of: own) } ?? (fields["wired.board.post"] ?? fields["wired.board.thread"]) as? String
         var sending: UInt32?
         if isNew || name == "submit_edit", let uuid {
             do {
@@ -193,7 +193,7 @@ extension FederationController {
         }
     }
 
-    /// The identifier of a new thread or post, the same as long as nobody said what became of it.
+    /// What a new thread or post is submitted with, the same as long as nobody said what became of it.
     private func submission(_ key: String, to link: String) -> String {
         change { state in
             if let known = state.links[link]?.unanswered[key] { return known }
@@ -218,7 +218,7 @@ extension FederationController {
               let nick = message.string(forField: "wired.user.nick").map({ LinkLimits.line($0) }), !nick.isEmpty,
               (message.string(forField: "wired.board.text") ?? "").utf8.count <= LinkLimits.text else { return .failure(LinkRefusal("invalid_message")) }
         let writer = Writer(login: RemoteLogin(server: server.fingerprints.identity, author: author).login, nick: nick, server: server.name,
-                            icon: LinkLimits.icon(message.data(forField: "wired.user.icon")))
+                            fingerprint: server.fingerprints.identity, icon: LinkLimits.icon(message.data(forField: "wired.user.icon")))
         // In turn with the changes of the shares: nothing comes in once one is closed.
         return work.sync {
             guard link(server.id) != nil else { return .failure(LinkRefusal("permission_denied")) }
@@ -243,6 +243,7 @@ extension FederationController {
         let login: String
         let nick: String
         let server: String
+        let fingerprint: String
         let icon: Data
 
         var fullNick: String { FederationController.fullNick(nick, of: server) }
@@ -250,13 +251,18 @@ extension FederationController {
 
     private static let failure = Result<() -> Void, LinkRefusal>.failure(LinkRefusal("internal_error"))
 
+    /// The identifier of a new thread or post: the same each time it is sent.
+    private func identifier(of message: P7Message, by writer: Writer) -> String? {
+        LinkLimits.uuid(message.uuid(forField: "wired.federation.submission")).map { SubmissionIdentifier.derived(from: $0, of: writer.fingerprint) }
+    }
+
     /// Whether something here has this identifier, and who wrote it.
     private func author(of uuid: String) -> String? {
         boards.getThread(uuid: uuid)?.login ?? boards.post(uuid)?.login
     }
 
     private func recordThread(_ message: P7Message, by writer: Writer, _ shared: SharedBoards) -> Result<() -> Void, LinkRefusal> {
-        guard let uuid = LinkLimits.uuid(message.uuid(forField: "wired.federation.submission")), let shown = message.string(forField: "wired.board.board"),
+        guard let uuid = identifier(of: message, by: writer), let shown = message.string(forField: "wired.board.board"),
               let subject = message.string(forField: "wired.board.subject"), let text = message.string(forField: "wired.board.text") else {
             return .failure(LinkRefusal("invalid_message"))
         }
@@ -274,7 +280,7 @@ extension FederationController {
     }
 
     private func recordPost(_ message: P7Message, by writer: Writer, in thread: Thread) -> Result<() -> Void, LinkRefusal> {
-        guard let uuid = LinkLimits.uuid(message.uuid(forField: "wired.federation.submission")), let text = message.string(forField: "wired.board.text") else {
+        guard let uuid = identifier(of: message, by: writer), let text = message.string(forField: "wired.board.text") else {
             return .failure(LinkRefusal("invalid_message"))
         }
         if let author = author(of: uuid) { return author == writer.login ? .success({}) : .failure(LinkRefusal("invalid_message")) }

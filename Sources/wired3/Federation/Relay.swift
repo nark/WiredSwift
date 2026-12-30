@@ -120,6 +120,8 @@ final class Relay {
             switch message.name {
             case "wired.transfer.queue":
                 listener.isWaiting(Int(clamping: min(message.uint32(forField: "wired.transfer.queue_position") ?? 1, 10_000)))
+                // The client is told each time: not faster than its place changes on an honest server.
+                Foundation.Thread.sleep(forTimeInterval: Self.step)
             case "wired.transfer.download":
                 guard let data = message.uint64(forField: "wired.transfer.data"), data <= UInt64(Int64.max) - min(offset, UInt64(Int64.max)),
                       message.uint64(forField: "wired.transfer.rsrc") ?? 0 == 0 else { throw RemoteFileError.failed }

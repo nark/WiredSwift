@@ -1,3 +1,4 @@
+import Crypto
 import Foundation
 import GRDB
 import WiredSwift
@@ -89,12 +90,17 @@ struct StoredInvitation: Equatable {
     }
 
     let id: String
-    /// What P7 compares: the SHA-256 of the token. The token itself is in the code alone.
+    /// What P7 compares: the SHA-256 of the token as a password. It is enough to open a session.
     let verifier: String
+    /// What the token given in the session is compared with. The token itself is in the code alone.
+    let tokenDigest: Data
     let address: ServerAddress
     var status = Status.pending
     let createdAt: Date
     let expiresAt: Date
+
+    /// Another one than P7 makes, from which nothing can be found of this one.
+    static func digest(of token: Data) -> Data { Data(SHA256.hash(data: Data("wired-federation-token\u{0}".utf8) + token)) }
 }
 
 /// The tables of the links.
@@ -260,9 +266,10 @@ final class FederationStore {
     func add(_ invitation: StoredInvitation) throws {
         try protect()
         try queue.write { db in
-            try db.execute(sql: "INSERT INTO federation_invitations (id, verifier, address, status, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
-                           arguments: [invitation.id, invitation.verifier, invitation.address.description, invitation.status.rawValue,
-                                       invitation.createdAt.timeIntervalSince1970, invitation.expiresAt.timeIntervalSince1970])
+            try db.execute(sql: """
+                INSERT INTO federation_invitations (id, verifier, token_digest, address, status, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, arguments: [invitation.id, invitation.verifier, invitation.tokenDigest, invitation.address.description, invitation.status.rawValue,
+                                 invitation.createdAt.timeIntervalSince1970, invitation.expiresAt.timeIntervalSince1970])
         }
     }
 
@@ -291,7 +298,7 @@ final class FederationStore {
 
     private static func invitation(_ row: Row) -> StoredInvitation? {
         guard let address = ServerAddress(row["address"]), let status = StoredInvitation.Status(rawValue: row["status"]) else { return nil }
-        return StoredInvitation(id: row["id"], verifier: row["verifier"], address: address, status: status,
+        return StoredInvitation(id: row["id"], verifier: row["verifier"], tokenDigest: row["token_digest"], address: address, status: status,
                                 createdAt: Date(timeIntervalSince1970: row["created_at"]), expiresAt: Date(timeIntervalSince1970: row["expires_at"]))
     }
 

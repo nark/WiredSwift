@@ -62,6 +62,20 @@ struct RemoteLogin: Equatable {
     static func prefix(_ server: String) -> String { "peer:" + server + ":" }
 }
 
+/// The identifier of a thread or a post that a linked server submits. Its proposal is not taken as it is: it could be
+/// that of something on a third server, and stand in its way. Both ends find the same one.
+enum SubmissionIdentifier {
+    /// - Parameter fingerprint: That of the identity of the server that submits.
+    /// - Parameter proposal: `wired.federation.submission`, in lower case.
+    static func derived(from proposal: String, of fingerprint: String) -> String {
+        var bytes = Array(SHA256.hash(data: Data("wired-federation-submission\u{0}\(fingerprint)\u{0}\(proposal)".utf8)).prefix(16))
+        // As RFC 9562 wants for one that is made in one's own way.
+        bytes[6] = bytes[6] & 0x0F | 0x80
+        bytes[8] = bytes[8] & 0x3F | 0x80
+        return NSUUID(uuidBytes: bytes).uuidString.lowercased()
+    }
+}
+
 /// Makes the identifiers that stand for the accounts of this server towards a linked one, and reads
 /// them back: it alone can. They hold the number of the account, which stays when the login changes and
 /// is never given to another account.

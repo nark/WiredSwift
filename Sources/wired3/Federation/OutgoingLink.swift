@@ -22,8 +22,7 @@ final class OutgoingLink {
         var completions: [(RelayedThread?) -> Void]
         /// Who asked, as many as `completions`.
         var people: [String]
-        var answer: RelayedThread?
-        var icons = IconReader()
+        var reader = ThreadReader()
     }
 
     /// What became of something a user wrote.
@@ -232,9 +231,9 @@ final class OutgoingLink {
         var knowsChats = false
         while let message = try? socket.readMessage(timeout: timing.silence, enforceDeadline: true) {
             guard !stopped else { return .over }
-            // Asked for: it costs nothing.
-            guard !files.receive(message) else { continue }
-            Self.rest(pace.spend(Self.cost(of: message)))
+            // Asked for: it costs nothing, and each question ends once its answer is longer than any server makes.
+            guard !files.receive(message), !receiveAnswer(message, on: socket) else { continue }
+            Self.rest(pace.spend(LinkPace.cost(of: message)))
             switch message.name {
             case "wired.federation.unlink":
                 controller.peerUnlinked(server.id)
@@ -250,13 +249,12 @@ final class OutgoingLink {
                 if let boards = snapshot { noteTold(controller.received(boards, from: server.id)) }
                 snapshot = nil
             case "wired.okay", "wired.error":
-                if !receiveOutcome(message) { receiveAnswer(message, on: socket) }
-            case "wired.federation.thread", "wired.federation.post_list", "wired.federation.post_list.done":
-                receiveAnswer(message, on: socket)
+                receiveOutcome(message)
             case _ where receiveChat(message, knowsChats):
                 knowsChats = knowsChats || message.name == "wired.federation.chats"
             case "wired.send_ping":
-                writer.async { _ = socket.write(P7Message(withName: "wired.ping", spec: socket.spec)) }
+                // One that asks without end and hardly reads must not make them pile up.
+                tell(P7Message(withName: "wired.ping", spec: socket.spec))
             default:
                 // Another message is one of a later version, or an announcement.
                 noteTold(controller.receivedAnnouncement(message, from: server.id, seal: seal), message)
@@ -289,14 +287,6 @@ final class OutgoingLink {
 
     private static func rest(_ duration: TimeInterval) {
         if duration > 0 { Foundation.Thread.sleep(forTimeInterval: min(duration, 60)) }
-    }
-
-    private static func cost(of message: P7Message) -> Double {
-        switch message.name {
-        // Asked for, one at a time.
-        case "wired.federation.thread", "wired.federation.post_list", "wired.federation.post_list.done": return 0
-        default: return LinkPace.cost(of: message)
-        }
     }
 
     // MARK: - What users write
@@ -347,11 +337,9 @@ final class OutgoingLink {
         return submissions.removeValue(forKey: id)
     }
 
-    /// - Returns: `false` when it does not answer something a user wrote.
-    private func receiveOutcome(_ message: P7Message) -> Bool {
-        guard let completion = message.uint32(forField: "wired.transaction").flatMap(takeSubmission) else { return false }
+    private func receiveOutcome(_ message: P7Message) {
+        guard let completion = message.uint32(forField: "wired.transaction").flatMap(takeSubmission) else { return }
         completion(message.name == "wired.okay" ? .recorded : .refused(message.errorName ?? "wired.error.internal_error"))
-        return true
     }
 
     // MARK: - Text of threads
@@ -402,32 +390,31 @@ final class OutgoingLink {
         request.completions.forEach { $0(answer) }
     }
 
-    private func receiveAnswer(_ message: P7Message, on socket: P7Socket) {
+    /// - Returns: `false` when it does not answer the question asked last. One that came too late has nobody waiting for it any more.
+    private func receiveAnswer(_ message: P7Message, on socket: P7Socket) -> Bool {
         condition.lock()
-        // One that came too late has nobody waiting for it any more.
-        guard var request = requests.first, message.uint32(forField: "wired.transaction") == request.id else {
+        guard let id = requests.first?.id, message.uint32(forField: "wired.transaction") == id else {
             condition.unlock()
-            return
+            return false
         }
-        var isOver = false
+        var answer: RelayedThread?
         switch message.name {
-        case "wired.federation.thread":
-            let icon = request.icons.read(from: message)
-            request.answer = RelayedThread(text: LinkLimits.clip(message.string(forField: "wired.board.text") ?? "", LinkLimits.text), icon: icon,
-                                           reactions: RelayedPost.Reaction.read(from: message, seal: seal))
-        case "wired.federation.post_list":
-            let icon = request.icons.read(from: message)
-            if let post = RelayedPost(from: message, icon: icon, seal: seal) { request.answer?.posts.append(post) }
-            if let answer = request.answer, answer.posts.count > LinkLimits.posts || answer.size > LinkLimits.threadSize * 2 {
-                request.answer = nil
-                isOver = true
+        case "wired.federation.thread", "wired.federation.post_list":
+            if requests[0].reader.add(message, seal: seal) {
+                condition.unlock()
+                return true
             }
+            Logger.warning("Linked server \(server.name) answers with something else than a thread: left out")
+        case "wired.federation.post_list.done":
+            answer = requests[0].reader.thread
+        case "wired.okay", "wired.error":
+            break
         default:
-            if message.name != "wired.federation.post_list.done" { request.answer = nil }
-            isOver = true
+            condition.unlock()
+            return false
         }
-        requests[0] = request
         condition.unlock()
-        if isOver { finish(request.id, with: request.answer, on: socket) }
+        finish(id, with: answer, on: socket)
+        return true
     }
 }

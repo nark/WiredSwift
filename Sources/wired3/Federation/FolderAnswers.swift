@@ -21,6 +21,8 @@ final class FolderAnswers {
         self.write = write
     }
 
+    var isIdle: Bool { lock.withLock { pending == 0 } }
+
     /// `wired.federation.folders`, as the folders are now.
     static func announcement(_ folders: SharedFolders, spec: P7Spec) -> P7Message {
         let message = P7Message(withName: "wired.federation.folders", spec: spec)
@@ -50,10 +52,13 @@ final class FolderAnswers {
     private func sendList(for request: P7Message) {
         guard let share = request.uuid(forField: "wired.federation.share") else { return sendFolders(for: request) }
         // The same answer for what does not exist and for what is not shared.
+        var isShared = true
         guard let folder = LinkLimits.uuid(share).flatMap({ controller.sharedFolder($0, with: id) }),
-              folder.list(request.string(forField: "wired.file.path") ?? "", recursive: request.bool(forField: "wired.file.recursive") ?? false, {
-                  send($0, to: request)
-              }) else { return refuse(request) }
+              folder.list(request.string(forField: "wired.file.path") ?? "", recursive: request.bool(forField: "wired.file.recursive") ?? false, { file in
+                  // It may be closed in the middle of a long list.
+                  isShared = controller.isShared(folder: folder.share.id, with: id)
+                  return isShared && send(file, to: request)
+              }), isShared else { return refuse(request) }
         _ = reply(P7Message(withName: "wired.federation.file_list.done", spec: spec), to: request)
     }
 

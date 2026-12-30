@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import SocketSwift
 import XCTest
 import WiredSwift
@@ -32,9 +33,13 @@ final class FederationHostileTests: HostileServerTestCase {
     private final class Guest {
         let identity: ServerIdentity
         let listener: Socket
+        private let name: String
+        /// What it shows as the token of the invitation.
+        var token: Data?
         private let mayAnswer = DispatchSemaphore(value: 0)
 
-        init(_ folder: URL) throws {
+        init(_ folder: URL, name: String = "Guest") throws {
+            self.name = name
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             identity = try XCTUnwrap(ServerIdentity(workingDirectory: folder.path))
             listener = try Socket.tcpListening(port: 0, address: "127.0.0.1")
@@ -49,10 +54,11 @@ final class FederationHostileTests: HostileServerTestCase {
                                                  expecting: invitation.fingerprints, spec: App.spec)
             defer { socket.disconnect() }
             let statement = try XCTUnwrap(LinkStatement(.link, from: XCTUnwrap(identity.fingerprints), to: invitation.fingerprints, session: socket,
-                                                        details: [number, "Guest", address]))
+                                                        details: [number, name, address]))
             let request = P7Message(withName: "wired.federation.link", spec: App.spec)
             request.addParameter(field: "wired.federation.invitation", value: number)
-            request.addParameter(field: "wired.federation.name", value: "Guest")
+            request.addParameter(field: "wired.federation.token", value: token ?? invitation.token)
+            request.addParameter(field: "wired.federation.name", value: name)
             request.addParameter(field: "wired.federation.address", value: address)
             request.add(try XCTUnwrap(identity.linkProof(for: statement)))
             let secret = Secret(try XCTUnwrap(socket.callbackPassword).sha256())
@@ -120,6 +126,67 @@ final class FederationHostileTests: HostileServerTestCase {
         }
         XCTAssertEqual(recorded.all.filter { $0 }.count, 1)
         XCTAssertEqual(recorded.all.count, 8)
+    }
+
+    /// Who has read the database, and that alone, cannot accept an invitation that waits there.
+    func testWhatIsKeptOfAnInvitationDoesNotAcceptIt() throws {
+        let federation = try XCTUnwrap(App.federationController)
+        let invitation = try XCTUnwrap(federation.createInvitation(address: XCTUnwrap(ServerAddress("127.0.0.1:\(garden.port)")), name: "Garden")).invitation
+        let kept = try XCTUnwrap(federation.store.invitation(invitation.number.uuidString.lowercased()))
+        let everything = try App.databaseController.dbQueue.read { try Row.fetchOne($0, sql: "SELECT * FROM federation_invitations") }.map { "\($0)" } ?? ""
+        for form in [invitation.token.hexadecimal, invitation.token.base64EncodedString()] { XCTAssertFalse(everything.lowercased().contains(form.lowercased())) }
+        XCTAssertNotEqual(kept.tokenDigest.hexadecimal, kept.verifier)
+
+        let guest = try Guest(garden.rootURL.appendingPathComponent("thief"))
+        defer { guest.listener.shutdown(); guest.listener.close() }
+        // The session opens with what P7 compares: only the token itself is missing.
+        for shown in [kept.tokenDigest, Data(kept.verifier.utf8), Data(hexadecimal: kept.verifier) ?? Data(), Data(), Data(count: 32)] {
+            guest.token = shown
+            XCTAssertEqual(try guest.accept(invitation).errorName, "wired.error.invitation_invalid")
+        }
+        XCTAssertEqual(try federation.store.invitation(kept.id)?.status, .pending)
+        // They spoil nothing for the one that was invited.
+        let invited = try Guest(garden.rootURL.appendingPathComponent("invited"))
+        defer { invited.listener.shutdown(); invited.listener.close() }
+        invited.letAnswer()
+        XCTAssertEqual(try invited.accept(invitation).name, "wired.federation.link_done")
+    }
+
+    /// It is shown next to what its users write, and in the list of the administrator.
+    func testAServerCannotTakeTheNameOfAnother() throws {
+        let federation = try XCTUnwrap(App.federationController), own = federation.ownName
+        func link(_ folder: String, as name: String) throws -> (name: String, address: String) {
+            let invitation = try XCTUnwrap(federation.createInvitation(address: XCTUnwrap(ServerAddress("127.0.0.1:\(garden.port)")), name: "Garden")).invitation
+            let guest = try Guest(garden.rootURL.appendingPathComponent(folder), name: name)
+            defer { guest.listener.shutdown(); guest.listener.close() }
+            guest.letAnswer()
+            let id = try XCTUnwrap(LinkLimits.uuid(guest.accept(invitation).uuid(forField: "wired.federation.link")))
+            return (try XCTUnwrap(federation.link(id)?.server.name), "127.0.0.1:\(try guest.listener.port())")
+        }
+        let asOwn = try link("own", as: own.uppercased())
+        XCTAssertEqual(asOwn.name, "\(own.uppercased()) (\(asOwn.address))")
+        let asOther = try link("other", as: server.name)
+        XCTAssertEqual(asOther.name, "\(server.name) (\(asOther.address))")
+        XCTAssertEqual(try link("free", as: "Meadow").name, "Meadow")
+        // Linked again, it is not in its own way, but still in that of the others.
+        XCTAssertEqual(try link("free", as: "MEADOW").name, "MEADOW")
+        let again = try link("free", as: own)
+        XCTAssertEqual(again.name, "\(own) (\(again.address))")
+        // One that takes the name with the address beforehand.
+        XCTAssertEqual(federation.freeServerName("Meadow", at: server.address, except: "nobody"), "Meadow")
+        for name in ["Meadow", "Meadow (\(server.address))"] {
+            let other = LinkedServer(id: name, secret: Data(count: 32), name: name, address: server.address,
+                                     fingerprints: try XCTUnwrap(ServerIdentity(workingDirectory: self.folder(name).path)?.fingerprints), shown: true,
+                                     branch: LinkedServer.Branch(name: name))
+            federation.change { $0.links[name] = FederationController.Link(server: other) }
+        }
+        XCTAssertEqual(federation.freeServerName("meadow", at: server.address, except: "nobody"), "meadow (\(server.address)) 2")
+        let long = String(repeating: "é", count: LinkLimits.name / 2)
+        XCTAssertEqual(try link("long", as: long).name, long)
+        let cut = try link("long too", as: long)
+        XCTAssertTrue(cut.name.hasSuffix("é (\(cut.address))"))
+        XCTAssertLessThanOrEqual(cut.name.utf8.count, LinkLimits.name)
+        XCTAssertEqual(Set(federation.currentLinks.map { $0.server.name.lowercased() }).count, federation.currentLinks.count)
     }
 
     private final class Records {
@@ -598,20 +665,31 @@ final class FederationHostileTests: HostileServerTestCase {
         XCTAssertEqual(try submit("delete", ["wired.board.thread": open]), "permission_denied")
         XCTAssertEqual(try post(open, by: Data([1])), "invalid_message")
         XCTAssertEqual(try post(open, ["wired.user.nick": "\u{202E}\n"]), "invalid_message")
-        // It cannot take the place of what exists.
-        XCTAssertEqual(try post(open, ["wired.federation.submission": hidden]), "invalid_message")
+        // It cannot take the place of what exists: what it proposes is not the identifier.
         XCTAssertEqual(try gardener.posts(open).count, 0)
+        XCTAssertNil(try post(open, ["wired.federation.submission": hidden]))
+        XCTAssertEqual(try gardener.posts(open).count, 1)
+        XCTAssertEqual(try gardener.texts(hidden), ["Text"])
 
         // Once, however many times it is said; and by its author only.
-        let mine = UUID().uuidString
-        for _ in 0..<3 { XCTAssertNil(try post(open, ["wired.federation.submission": mine])) }
-        XCTAssertEqual(try post(open, ["wired.federation.submission": mine], by: other), "invalid_message")
-        XCTAssertEqual(try gardener.posts(open).count, 1)
+        let proposal = UUID().uuidString, mine = SubmissionIdentifier.derived(from: proposal.lowercased(), of: server.fingerprints.identity)
+        for _ in 0..<3 { XCTAssertNil(try post(open, ["wired.federation.submission": proposal])) }
+        XCTAssertEqual(try post(open, ["wired.federation.submission": proposal], by: other), "invalid_message")
+        XCTAssertEqual(try gardener.posts(open).count, 2)
         let edit = ["wired.board.thread": open, "wired.board.post": mine, "wired.board.text": "changed"]
         XCTAssertEqual(try submit("edit", edit, by: other), "permission_denied")
         XCTAssertEqual(try submit("edit", edit.merging(["wired.board.thread": closed]) { $1 }), "permission_denied")
         XCTAssertNil(try submit("edit", edit))
-        XCTAssertEqual(try gardener.texts(open), ["Text", "changed"])
+        XCTAssertEqual(try gardener.texts(open), ["Text", "x", "changed"])
+
+        // Written with an earlier version, under the identifier that was proposed: still its author's, and theirs only.
+        let former = UUID().uuidString.lowercased(), login = RemoteLogin(server: server.fingerprints.identity, author: mallory).login
+        XCTAssertNotNil(App.boardsController.addThread(board: "Open", subject: "Former", text: "x", nick: "Mallory", login: login, icon: Data(), uuid: former,
+                                                       origin: server.name))
+        XCTAssertEqual(try submit("edit", text.merging(["wired.board.thread": former]) { $1 }, by: other), "permission_denied")
+        XCTAssertNil(try submit("edit", ["wired.board.thread": former, "wired.board.subject": "Former", "wired.board.text": "again"]))
+        XCTAssertEqual(try gardener.texts(former), ["again"])
+        XCTAssertNil(try submit("delete", ["wired.board.thread": former]))
 
         // It writes too much: it is told so, and the others go on.
         var refusal: String?

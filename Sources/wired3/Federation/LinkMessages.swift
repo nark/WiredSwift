@@ -15,10 +15,14 @@ enum LinkLimits {
     static let threadsPerShare = 1000
     static let posts = 2000
     static let threadSize = 8 * 1024 * 1024
+    /// All that is received for one thread: the names, the dates and the reactions too.
+    static let threadAnswer = 2 * threadSize
     static let cachedThreads = 32
     static let cacheSize = 8 * 1024 * 1024
     static let reactions = 32
     static let reactionAuthors = 200
+    /// In one chat: the nicks known for all the reactions, and the reactions of the users of one server.
+    static let chatReactions = 2000
     static let boardDepth = 16
     static let boardPath = 1024
     static let chats = 100
@@ -199,6 +203,30 @@ struct IconReader {
     }
 }
 
+/// Reads the answer to a question about a thread: its text, once, then its posts.
+struct ThreadReader {
+    private(set) var thread: RelayedThread?
+    /// Each belongs to something that is kept.
+    private var icons = IconReader()
+    private var size = 0
+
+    /// - Returns: `false` when no server answers so, or not at such length.
+    mutating func add(_ message: P7Message, seal: AuthorSeal? = nil) -> Bool {
+        size += message.size
+        guard size <= LinkLimits.threadAnswer else { return false }
+        let icon = icons.read(from: message)
+        if message.name == "wired.federation.thread" {
+            guard thread == nil else { return false }
+            thread = RelayedThread(text: LinkLimits.clip(message.string(forField: "wired.board.text") ?? "", LinkLimits.text), icon: icon,
+                                   reactions: RelayedPost.Reaction.read(from: message, seal: seal))
+            return true
+        }
+        guard let count = thread?.posts.count, count < LinkLimits.posts, let post = RelayedPost(from: message, icon: icon, seal: seal) else { return false }
+        thread?.posts.append(post)
+        return true
+    }
+}
+
 /// Slows down whoever reads for a linked server that sends too much: what it sends next waits in the
 /// connection, and it alone is delayed.
 struct LinkPace {
@@ -218,7 +246,8 @@ struct LinkPace {
         let text = message.string(forField: "wired.board.text")?.utf8.count ?? 0
         let icon = message.data(forField: "wired.user.icon")?.count ?? 0
         let said = (message.string(forField: "wired.chat.say") ?? message.string(forField: "wired.chat.me"))?.utf8.count ?? 0
-        return 1 + Double(text + icon + said) / 16384
+        // One that was received counts for all it holds, even what is not understood.
+        return 1 + Double(max(message.size, text + icon + said)) / 16384
     }
 
     /// `false` when it is too much for now: nothing is spent.

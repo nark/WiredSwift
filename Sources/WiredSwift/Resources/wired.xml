@@ -1913,8 +1913,11 @@
         </p7:field>
         <p7:field name="wired.federation.submission" type="uuid" id="12032" version="3.6">
             <p7:documentation>
-                Between servers. Identifier of the thread or post being submitted, given by the server of its author. One
-                that is sent again, when no answer came, is recorded once.
+                Between servers. Chosen by the server of the author for a new thread or post. One that is sent again,
+                when no answer came, is recorded once. The identifier of the thread or post is made from it, by both
+                servers: the first 16 bytes of the SHA-256 of "wired-federation-submission", a zero byte, the
+                fingerprint of the identity of the server of the author, a zero byte and this value, both as lower
+                case text, with the version (8) and the variant of a UUID.
             </p7:documentation>
         </p7:field>
         <p7:field name="wired.federation.reaction_authors" type="list" listtype="string" id="12033" version="3.6">
@@ -1968,6 +1971,12 @@
             <p7:documentation>
                 Names of the public chats a linked server shares. Empty when they are not known, like
                 [field:wired.federation.offered_boards].
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.token" type="data" id="12043" version="3.6">
+            <p7:documentation>
+                Between servers. Token of an invitation (32 bytes). The password of the session shows that the server
+                that connects knows what the other one keeps of it, this one that it was invited.
             </p7:documentation>
         </p7:field>
     </p7:fields>
@@ -4495,12 +4504,14 @@
         
         <p7:message name="wired.federation.link" id="12000" version="3.6">
             <p7:documentation>
-                Between servers. Accepts an invitation: sent by the invited server, on a session opened as "link:".
-                The other one checks the signatures, connects back to [field:wired.federation.address] to see that the
+                Between servers. Accepts an invitation: sent by the invited server, on a session opened as "link:",
+                once it has recognised the identity named in the invitation.
+                The other one checks the token and the signatures, connects back to [field:wired.federation.address] to see that the
                 same server answers there, then replies with [message:wired.federation.link_done].
             </p7:documentation>
             <p7:parameter field="wired.transaction" version="3.6" />
             <p7:parameter field="wired.federation.invitation" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.token" use="required" version="3.6" />
             <p7:parameter field="wired.federation.name" use="required" version="3.6" />
             <p7:parameter field="wired.federation.address" use="required" version="3.6" />
             <p7:parameter field="wired.federation.identity_key" use="required" version="3.6" />
