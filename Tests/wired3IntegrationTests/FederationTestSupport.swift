@@ -109,6 +109,10 @@ final class TestClient {
     let socket: P7Socket
     private(set) var heard: [P7Message] = []
     private var transaction: UInt32 = 1000
+    /// Number of the session.
+    private(set) var id: UInt32 = 0
+    /// Topic of the chat joined last.
+    var lastTopic: String?
 
     init(port: Int, username: String, password: String, specPath: String? = nil) throws {
         let spec = P7Spec(withPath: specPath ?? integrationPackageRoot().appendingPathComponent("Sources/WiredSwift/Resources/wired.xml").path)
@@ -123,8 +127,8 @@ final class TestClient {
         let nick = P7Message(withName: "wired.user.set_nick", spec: socket.spec)
         nick.addParameter(field: "wired.user.nick", value: "Inès")
         XCTAssertTrue(socket.write(nick))
-        _ = try sendLoginAndExpectSuccess(socket: socket, username: username, password: password)
-        XCTAssertNil(try ask("wired.board.subscribe_boards").first)
+        id = try sendLoginAndExpectSuccess(socket: socket, username: username, password: password).uint32(forField: "wired.user.id") ?? 0
+        if username != "guest" { XCTAssertNil(try ask("wired.board.subscribe_boards").first) }
     }
 
     func close() { socket.disconnect() }
@@ -141,7 +145,8 @@ final class TestClient {
         for (field, value) in fields { message.addParameter(field: field, value: value) }
         XCTAssertTrue(socket.write(message))
         var answers: [P7Message] = []
-        let single = ["wired.federation.invitation", "wired.federation.board_shares", "wired.board.board_info"]
+        let single = ["wired.federation.invitation", "wired.federation.board_shares", "wired.board.board_info",
+                      "wired.federation.chat_shares", "wired.user.info", "wired.chat.chat_created"]
         while true {
             let reply = try socket.readMessage(timeout: timeout, enforceDeadline: true)
             guard reply.uint32(forField: "wired.transaction") == transaction else {
