@@ -82,8 +82,6 @@ extension FederationController {
         sessions.forEach { $0.announce(announcement) }
     }
 
-    private var sharesNothing: Bool { read { state in state.links.values.allSatisfy(\.shares.isEmpty) } }
-
     // MARK: - What the users of this server are told
 
     /// Names of the linked servers that can read each board, by path. Those that are away count.
@@ -130,30 +128,33 @@ extension FederationController {
     /// A board appeared, or its permissions changed.
     func boardsChanged() { tell(.all) }
 
-    func boardMoved(from path: String, to newPath: String) {
-        guard !sharesNothing else { return }
-        work.async {
-            self.perform("move the shares of a board") {
-                try self.store.moveShares(from: path, to: newPath)
-                try self.reloadShares()
+    /// Deletes a board, or gives it another path. Call in `work`.
+    ///
+    /// Another board may take the path at once, a private one: nothing is shared under it from the moment this
+    /// begins, and nothing on disk is left there.
+    /// - Parameter newPath: `nil` when it is deleted.
+    /// - Parameter body: Does it, answers whoever asked, and returns whether it is done.
+    func moveShares(of path: String, to newPath: String?, around body: () -> Bool) throws {
+        let concerned = Set(currentLinks.filter { !$0.shares.isEmpty }.map(\.server.id))
+        change { state in
+            for id in concerned {
+                state.links[id]?.shares[path] = nil
+                state.links[id]?.writable.remove(path)
             }
-            self.tell(.all)
-            self.announceSharedWith()
         }
-    }
-
-    func boardDeleted(_ path: String) {
-        guard !sharesNothing else { return }
-        work.async {
-            let concerned = Set(self.read { state in state.links.filter { !$0.value.shares.isEmpty }.map(\.key) })
-            self.perform("remove the shares of a board") {
-                try self.store.removeShares(of: path)
-                try self.reloadShares()
-            }
+        defer {
+            perform("read the shares") { try reloadShares() }
             // Those that have nothing left to read are told too.
-            self.tell(.all) { concerned.contains($0.server.id) }
-            self.announceSharedWith()
+            tell(.all) { concerned.contains($0.server.id) }
+            announceSharedWith()
         }
+        guard let newPath else {
+            try store.removeShares(of: path)
+            _ = body()
+            return
+        }
+        try store.moveShares(from: path, to: newPath)
+        if !body() { try store.moveShares(from: newPath, to: path) }
     }
 
     func threadAdded(_ uuid: String) { tell(.thread(uuid.lowercased(), isNew: true)) }

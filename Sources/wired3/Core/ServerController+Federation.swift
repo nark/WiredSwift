@@ -204,6 +204,11 @@ extension ServerController {
                 self.replyError(client: client, error: "wired.error.link_not_found", message: message)
                 return
             }
+            // Deleted meanwhile: another one could take its path, and its shares.
+            guard App.boardsController.getBoardInfo(path: path) != nil else {
+                self.replyError(client: client, error: "wired.error.board_not_found", message: message)
+                return
+            }
             do {
                 let (opened, closed) = try federation.setShares(of: path, with: Set(links.compactMap { $0 }), writable: writable)
                 self.replyOK(client: client, message: message)
@@ -233,6 +238,21 @@ extension ServerController {
             } catch {
                 self.replyFailure(client, message, error)
                 federation.announceSharedWith()
+            }
+        }
+    }
+
+    /// Deletes a board, or gives it another path, once nothing is shared under the one it has.
+    func changePath(of path: String, to newPath: String?, client: Client, message: P7Message, _ change: @escaping () -> Bool) {
+        guard let federation = App.federationController, !federation.currentLinks.isEmpty else {
+            _ = change()
+            return
+        }
+        federation.work.async {
+            do {
+                try federation.moveShares(of: path, to: newPath, around: change)
+            } catch {
+                self.replyFailure(client, message, error)
             }
         }
     }

@@ -356,16 +356,18 @@ extension ServerController {
             return
         }
 
-        guard App.boardsController.deleteBoard(path: path) else {
-            App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
-            return
-        }
-        App.attachmentsController.removeOrphanedBoardAttachments()
+        changePath(of: path, to: nil, client: client, message: message) {
+            guard App.boardsController.deleteBoard(path: path) else {
+                App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
+                return false
+            }
+            App.attachmentsController.removeOrphanedBoardAttachments()
 
-        App.serverController.replyOK(client: client, message: message)
-        broadcastBoardDeleted(path: path)
-        App.federationController?.boardDeleted(path)
-        self.recordEvent(.boardDeletedBoard, client: client, parameters: [path])
+            App.serverController.replyOK(client: client, message: message)
+            self.broadcastBoardDeleted(path: path)
+            self.recordEvent(.boardDeletedBoard, client: client, parameters: [path])
+            return true
+        }
     }
 
     func receiveBoardRenameBoard(client: Client, message: P7Message) {
@@ -399,15 +401,18 @@ extension ServerController {
             return
         }
 
-        guard App.boardsController.renameBoard(path: path, newPath: newPath) else {
-            App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
-            return
-        }
+        changePath(of: path, to: newPath, client: client, message: message) {
+            // It may have been taken while waiting.
+            guard App.boardsController.getBoardInfo(path: newPath) == nil, App.boardsController.renameBoard(path: path, newPath: newPath) else {
+                App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
+                return false
+            }
 
-        App.serverController.replyOK(client: client, message: message)
-        broadcastBoardRenamed(path: path, newPath: newPath)
-        App.federationController?.boardMoved(from: path, to: newPath)
-        self.recordEvent(.boardRenamedBoard, client: client, parameters: [path, newPath])
+            App.serverController.replyOK(client: client, message: message)
+            self.broadcastBoardRenamed(path: path, newPath: newPath)
+            self.recordEvent(.boardRenamedBoard, client: client, parameters: [path, newPath])
+            return true
+        }
     }
 
     func receiveBoardMoveBoard(client: Client, message: P7Message) {
@@ -441,15 +446,18 @@ extension ServerController {
             return
         }
 
-        guard App.boardsController.moveBoard(path: path, newPath: newPath) else {
-            App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
-            return
-        }
+        changePath(of: path, to: newPath, client: client, message: message) {
+            // It may have been taken while waiting.
+            guard App.boardsController.getBoardInfo(path: newPath) == nil, App.boardsController.moveBoard(path: path, newPath: newPath) else {
+                App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
+                return false
+            }
 
-        App.serverController.replyOK(client: client, message: message)
-        broadcastBoardMoved(path: path, newPath: newPath)
-        App.federationController?.boardMoved(from: path, to: newPath)
-        self.recordEvent(.boardMovedBoard, client: client, parameters: [path, newPath])
+            App.serverController.replyOK(client: client, message: message)
+            self.broadcastBoardMoved(path: path, newPath: newPath)
+            self.recordEvent(.boardMovedBoard, client: client, parameters: [path, newPath])
+            return true
+        }
     }
 
     func receiveBoardGetBoardInfo(client: Client, message: P7Message) {
