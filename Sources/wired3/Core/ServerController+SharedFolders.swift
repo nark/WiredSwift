@@ -103,7 +103,9 @@ extension ServerController {
         transfer.rsrcOffset = 0
         transfer.describe(dataSize: 0, rsrcSize: 0, from: dataOffset)
         var told = (position: 0, date: Date.distantPast)
-        transfer.source = RelayedFileSource(relay(dataOffset), Relay.Listener(isThere: { transfers.isWaiting(client, message) }, isWaiting: { position in
+        // A message to the client in the middle of the file would be taken for a part of it.
+        func isThere() -> Bool { transfer.hasStarted ? client.socket.peerActivity() != .hasLeft : transfers.isWaiting(client, message) }
+        transfer.source = RelayedFileSource(relay(dataOffset), Relay.Listener(isThere: isThere, isWaiting: { position in
             guard position != told.position || Date().timeIntervalSince(told.date) >= TransfersController.positionInterval else { return }
             told = (position, Date())
             transfer.queuePosition = position

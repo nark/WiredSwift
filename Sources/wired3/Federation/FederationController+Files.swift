@@ -102,11 +102,13 @@ extension FederationController {
         case "wired.file.subscribe_directory" where isAllowed("file.list_files"):
             // Told when the other server comes, goes, or shares something else.
             guard let files = App?.filesController, files.addSubscription(of: client, to: place.path, at: files.watchedPath(place.path)) else {
-                return replyError("wired.error.internal_error", to: client, message) }
+                return replyError("wired.error.internal_error", to: client, message)
+            }
             reply(P7Message(withName: "wired.okay", spec: spec), to: client, message)
         case "wired.file.unsubscribe_directory":
             guard let files = App?.filesController, files.removeSubscription(of: client, to: place.path, at: files.watchedPath(place.path)) else {
-                return replyError("wired.error.not_subscribed", to: client, message) }
+                return replyError("wired.error.not_subscribed", to: client, message)
+            }
             reply(P7Message(withName: "wired.okay", spec: spec), to: client, message)
         default:
             // Read and downloaded, nothing else.
@@ -278,7 +280,7 @@ extension FederationController {
         let query = RemoteFileQuery.preview(share: remote.share, path: remote.path)
         if case .data(let data) = read({ $0.links[place.branch.id]?.folders.cache.answer(to: query) }) { return send(data) }
         // Each takes a thread, and the place of a download.
-        guard previewSlots.wait(timeout: .now()) == .success else { return replyError(.away, to: client, request) }
+        guard previewSlots.wait(timeout: .now()) == .success else { return replyError(.failed, to: client, request) }
         Self.replies.async {
             defer { self.previewSlots.signal() }
             do {

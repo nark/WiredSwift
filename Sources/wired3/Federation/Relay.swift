@@ -85,7 +85,7 @@ final class Relay {
         }
         do {
             let socket = try LinkConnection.open(server.address, as: .peer(link), password: server.password, expecting: server.fingerprints,
-                                                 spec: controller.spec, compression: Self.compression) { socket in
+                                                 spec: controller.spec) { socket in
                 lock.withLock {
                     self.socket = socket
                     // `stop()` came first.
@@ -106,8 +106,6 @@ final class Relay {
             throw RemoteFileError.away
         }
     }
-
-    static let compression = P7Socket.Compression.LZ4
 
     private func start(on socket: P7Socket, _ listener: Listener) throws -> UInt64 {
         while true {

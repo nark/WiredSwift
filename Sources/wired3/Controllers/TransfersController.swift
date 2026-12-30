@@ -470,7 +470,8 @@ public class TransfersController {
         reply.addParameter(field: "wired.file.path", value: transfer.pathTold ?? transfer.path)
         reply.addParameter(field: "wired.transfer.data", value: transfer.remainingDataSize)
         reply.addParameter(field: "wired.transfer.rsrc", value: transfer.remainingRsrcSize)
-        reply.addParameter(field: "wired.transfer.finderinfo", value: transfer.source.map(\.finderInfo) ?? FileManager.default.finderInfo(atPath: transfer.realDataPath))
+        reply.addParameter(field: "wired.transfer.finderinfo",
+                           value: transfer.source.map(\.finderInfo) ?? FileManager.default.finderInfo(atPath: transfer.realDataPath))
 
         if let t = message.uint32(forField: "wired.transaction") {
             reply.addParameter(field: "wired.transaction", value: t)

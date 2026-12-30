@@ -1170,13 +1170,11 @@ public class P7Socket: NSObject {
         maxLength len: Int,
         timeout: TimeInterval = 1.0,
         enforceDeadline: Bool = false,
-        stallTimeout: TimeInterval = P7Socket.writeStallTimeout,
         isPatient: Bool = false
     ) -> Int {
         guard len > 0 else { return 0 }
         return withOpenSocket { socket in
-            write(buffer, to: socket, maxLength: len, timeout: timeout, enforceDeadline: enforceDeadline, stallTimeout: stallTimeout,
-                  isPatient: isPatient)
+            write(buffer, to: socket, maxLength: len, timeout: timeout, enforceDeadline: enforceDeadline, isPatient: isPatient)
         } ?? 0
     }
 
@@ -1186,10 +1184,10 @@ public class P7Socket: NSObject {
         maxLength len: Int,
         timeout: TimeInterval,
         enforceDeadline: Bool,
-        stallTimeout: TimeInterval,
         isPatient: Bool
     ) -> Int {
         var written = 0
+        let stallTimeout = isPatient ? max(timeout, Self.writeStallTimeout) : Self.writeStallTimeout
         let watch = !enforceDeadline && (opensConnection || isPatient) ? PeerWatch() : nil
         let start = Date()
         var lastProgress = start
@@ -1457,8 +1455,7 @@ public class P7Socket: NSObject {
         // A client therefore goes on as long as the block progresses, however long it takes in all.
         let isUpload = opensConnection || isPatient
         connectionStateLock.withLock { isInsideBlock = isUpload }
-        guard self.write(frame, maxLength: frame.count, timeout: timeout, enforceDeadline: !isUpload,
-                         stallTimeout: isUpload ? max(timeout, Self.writeStallTimeout) : Self.writeStallTimeout, isPatient: isPatient) == frame.count else {
+        guard self.write(frame, maxLength: frame.count, timeout: timeout, enforceDeadline: !isUpload, isPatient: isUpload) == frame.count else {
             throw P7SocketError.writeFailed("Cannot write OOB data")
         }
         connectionStateLock.withLock { isInsideBlock = false }

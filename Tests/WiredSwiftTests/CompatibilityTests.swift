@@ -77,6 +77,26 @@ final class CompatibilityTests: XCTestCase {
         XCTAssertTrue(diff.fieldsUnknownToLocal.contains(99999))
     }
 
+    /// The folders of linked servers: an older client gets the messages it knows, without the fields it does not.
+    func testSharedFoldersStayUnknownToOlderClients() throws {
+        let xml = try XCTUnwrap(spec.xml)
+        // All that has a number of this part came with 3.6.
+        let added = xml.components(separatedBy: "\n").filter { $0.range(of: "<p7:(field|message) .*id=\"122[0-9][0-9]\"", options: .regularExpression) != nil }
+        XCTAssertEqual(added.count, 16)
+        for line in added { XCTAssertTrue(line.contains("version=\"3.6\""), line) }
+
+        let older = try XCTUnwrap(P7Spec(withString: xml.replacingOccurrences(of: "<p7:field name=\"wired.federation.[^>]*>", with: "<p7:field name=\"x\" type=\"bool\" id=\"1\">",
+                                                                              options: .regularExpression)))
+        let unknown = CompatibilityDiff.diff(local: spec, remote: older).fieldsUnknownToRemote
+        XCTAssertTrue(unknown.isSuperset(of: [12021, 12022]))
+        let file = P7Message(withName: "wired.file.file_list", spec: spec)
+        file.addParameter(field: "wired.file.path", value: "/a")
+        let plain = file.bin(omittingFieldIDs: unknown)
+        file.addParameter(field: "wired.federation.origin", value: "Elsewhere")
+        file.addParameter(field: "wired.federation.available", value: true)
+        XCTAssertEqual(file.bin(omittingFieldIDs: unknown), plain)
+    }
+
     // MARK: - Receiver tolerance
 
     func testUnknownFieldIDInBinaryStreamIsRecordedAndAborts() {
