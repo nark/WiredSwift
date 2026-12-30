@@ -370,57 +370,6 @@ public class UsersController: TableController, SocketPasswordDelegate {
         } catch { return false }
     }
 
-    // MARK: - Transfer limits
-
-    /// Limits written in an account or a group itself.
-    func ownTransferLimits(of user: User) -> TransferLimits {
-        guard let id = user.id else { return .none }
-        return (try? databaseController.dbQueue.read { try TransferLimits.read(from: "user_privileges", owner: "user_id", id: id, $0) }) ?? .none
-    }
-
-    func ownTransferLimits(of group: Group) -> TransferLimits {
-        guard let id = group.id else { return .none }
-        return (try? databaseController.dbQueue.read { try TransferLimits.read(from: "group_privileges", owner: "group_id", id: id, $0) }) ?? .none
-    }
-
-    /// Limits that apply to an account: the strictest of its own and those of all its groups.
-    func transferLimits(of user: User) -> TransferLimits {
-        let groups = user.effectiveGroupNames()
-        return (try? databaseController.dbQueue.read { db in
-            var limits = TransferLimits.none
-            if let id = user.id { limits = try .read(from: "user_privileges", owner: "user_id", id: id, db) }
-            for id in try Group.filter(groups.contains(Column("name"))).fetchAll(db).compactMap(\.id) {
-                let ofGroup = try TransferLimits.read(from: "group_privileges", owner: "group_id", id: id, db)
-                for field in TransferLimits.accountFields.values { limits.restrict(field, to: ofGroup[keyPath: field]) }
-            }
-            return limits
-        }) ?? .none
-    }
-
-    @discardableResult
-    func setTransferLimit(_ name: String, value: UInt32, for user: User) -> Bool {
-        setLimit(name, value: value, in: "user_privileges", owner: "user_id", id: user.id)
-    }
-
-    @discardableResult
-    func setTransferLimit(_ name: String, value: UInt32, for group: Group) -> Bool {
-        setLimit(name, value: value, in: "group_privileges", owner: "group_id", id: group.id)
-    }
-
-    /// Limits are numbers kept in the same table as the privileges, whose values are true or false.
-    private func setLimit(_ name: String, value: UInt32, in table: String, owner column: String, id: Int64?) -> Bool {
-        guard let id, TransferLimits.accountFields[name] != nil else { return false }
-        do {
-            try databaseController.dbQueue.write { db in
-                try db.execute(sql: "UPDATE \(table) SET value = ? WHERE \(column) = ? AND name = ?", arguments: [Int64(value), id, name])
-                if db.changesCount == 0 {
-                    try db.execute(sql: "INSERT INTO \(table) (name, value, \(column)) VALUES (?, ?, ?)", arguments: [name, Int64(value), id])
-                }
-            }
-            return true
-        } catch { return false }
-    }
-
     // MARK: - Seeding (appelé une seule fois à la première exécution)
 
     /// Seeds the default `admin` and `guest` users and groups on a fresh database.
@@ -862,5 +811,58 @@ public class UsersController: TableController, SocketPasswordDelegate {
             .joined(separator: "-")
             .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
         return cleaned.isEmpty ? "user" : cleaned
+    }
+}
+
+// MARK: - Transfer limits
+
+extension UsersController {
+    /// Limits written in an account or a group itself.
+    func ownTransferLimits(of user: User) -> TransferLimits {
+        guard let id = user.id else { return .none }
+        return (try? databaseController.dbQueue.read { try TransferLimits.read(from: "user_privileges", owner: "user_id", id: id, $0) }) ?? .none
+    }
+
+    func ownTransferLimits(of group: Group) -> TransferLimits {
+        guard let id = group.id else { return .none }
+        return (try? databaseController.dbQueue.read { try TransferLimits.read(from: "group_privileges", owner: "group_id", id: id, $0) }) ?? .none
+    }
+
+    /// Limits that apply to an account: the strictest of its own and those of all its groups.
+    func transferLimits(of user: User) -> TransferLimits {
+        let groups = user.effectiveGroupNames()
+        return (try? databaseController.dbQueue.read { db in
+            var limits = TransferLimits.none
+            if let id = user.id { limits = try .read(from: "user_privileges", owner: "user_id", id: id, db) }
+            for id in try Group.filter(groups.contains(Column("name"))).fetchAll(db).compactMap(\.id) {
+                let ofGroup = try TransferLimits.read(from: "group_privileges", owner: "group_id", id: id, db)
+                for field in TransferLimits.accountFields.values { limits.restrict(field, to: ofGroup[keyPath: field]) }
+            }
+            return limits
+        }) ?? .none
+    }
+
+    @discardableResult
+    func setTransferLimit(_ name: String, value: UInt32, for user: User) -> Bool {
+        setLimit(name, value: value, in: "user_privileges", owner: "user_id", id: user.id)
+    }
+
+    @discardableResult
+    func setTransferLimit(_ name: String, value: UInt32, for group: Group) -> Bool {
+        setLimit(name, value: value, in: "group_privileges", owner: "group_id", id: group.id)
+    }
+
+    /// Limits are numbers kept in the same table as the privileges, whose values are true or false.
+    private func setLimit(_ name: String, value: UInt32, in table: String, owner column: String, id: Int64?) -> Bool {
+        guard let id, TransferLimits.accountFields[name] != nil else { return false }
+        do {
+            try databaseController.dbQueue.write { db in
+                try db.execute(sql: "UPDATE \(table) SET value = ? WHERE \(column) = ? AND name = ?", arguments: [Int64(value), id, name])
+                if db.changesCount == 0 {
+                    try db.execute(sql: "INSERT INTO \(table) (name, value, \(column)) VALUES (?, ?, ?)", arguments: [name, Int64(value), id])
+                }
+            }
+            return true
+        } catch { return false }
     }
 }
