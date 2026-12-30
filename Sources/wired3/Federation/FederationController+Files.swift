@@ -48,7 +48,7 @@ extension FederationController {
     /// `nil` when `path` is one of this server.
     private func place(of path: String, among branches: [Branch]) -> Place? {
         guard let files = App?.filesController else { return nil }
-        let names = files.normalizeVirtualPath(path).split(separator: "/").map(String.init)
+        let names = DiskPath.names(files.normalizeVirtualPath(path))
         // Whatever the case, for nobody to put a folder next to it that looks the same.
         guard let first = names.first, let branch = branches.first(where: { $0.root == first })
                 ?? branches.first(where: { $0.root.lowercased() == first.lowercased() }) else { return nil }
@@ -164,10 +164,10 @@ extension FederationController {
         guard let remote = place.remote, remote.path.isEmpty || LinkLimits.fileNames(remote.path) != nil else { return finish(.failure(.notFound)) }
         ask(.list(share: remote.share, path: remote.path, recursive: recursive), of: place.branch.id) { result in
             finish(result.map { files in
-                let start = remote.path.isEmpty ? 0 : remote.path.split(separator: "/").count
+                let start = DiskPath.names(remote.path).count
                 return files.map { file in
                     var file = file
-                    file.path = file.path.split(separator: "/").dropFirst(start).joined(separator: "/")
+                    file.path = DiskPath.names(file.path).dropFirst(start).joined(separator: "/")
                     return file
                 }
             })
@@ -356,6 +356,6 @@ extension FilesController {
     /// Tells those that watch a folder of another server, or one inside it, that it is gone.
     fileprivate func notifyDeletedBranch(_ path: String) {
         let watched = subscriptionsQueue.sync { Set(subscribedVirtualPathsByClient.values.flatMap { $0.values.flatMap { $0 } }) }
-        for watched in watched.sorted() where watched == path || watched.hasPrefix(path + "/") { notifyDirectoryDeleted(path: watched) }
+        for watched in watched.sorted() where DiskPath.names(watched).starts(with: DiskPath.names(path)) { notifyDirectoryDeleted(path: watched) }
     }
 }

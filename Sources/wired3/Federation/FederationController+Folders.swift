@@ -85,7 +85,7 @@ extension FederationController {
             guard !share.isIn(newPath) || share.isIn(path) else { return nil }
             guard share.isIn(path) else { return share }
             var moved = share
-            moved.path = newPath + share.path.dropFirst(path.count)
+            moved.path = "/" + (DiskPath.names(newPath) + DiskPath.names(share.path).dropFirst(DiskPath.names(path).count)).joined(separator: "/")
             return moved
         }
     }
@@ -185,7 +185,7 @@ extension FederationController {
 
 extension FolderShare {
     /// Whether the folder is `path`, or inside it.
-    func isIn(_ path: String) -> Bool { self.path == path || self.path.hasPrefix(path + "/") }
+    func isIn(_ path: String) -> Bool { DiskPath.names(self.path).starts(with: DiskPath.names(path)) }
 }
 
 extension FilesController {
@@ -193,7 +193,7 @@ extension FilesController {
     func storedVirtualPath(of path: String) -> String? {
         guard var current = DiskPath.canonical(rootPath) else { return nil }
         var stored = ""
-        for name in normalizeVirtualPath(path).split(separator: "/").map(String.init) {
+        for name in DiskPath.names(normalizeVirtualPath(path)) {
             guard let next = canonicalPath(of: name, in: current) else { return nil }
             let last = (next as NSString).lastPathComponent
             let isPlain = (next as NSString).deletingLastPathComponent == current && last.lowercased() == name.lowercased()

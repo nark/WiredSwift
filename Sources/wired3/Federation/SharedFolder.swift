@@ -15,7 +15,7 @@ struct FolderShare: Equatable {
     /// so later is not shared any more: this is what tells one from the other at each request.
     var isRestricted: Bool
 
-    var name: String { path.split(separator: "/").last.map(String.init) ?? "" }
+    var name: String { DiskPath.names(path).last ?? "" }
 }
 
 /// Who may read a folder.
@@ -60,15 +60,19 @@ enum DiskPath {
 
     /// Whether `path` is `folder` or inside it. Both are canonical.
     static func isInside(_ path: String, _ folder: String) -> Bool {
-        path == folder || path.hasPrefix(folder == "/" ? "/" : folder + "/")
+        // Byte by byte, as the system does: two names that look the same to Swift may be two folders.
+        path.utf8.elementsEqual(folder.utf8) || path.utf8.starts(with: (folder == "/" ? "/" : folder + "/").utf8)
     }
 
     /// Names of the folders from `folder`, not included, down to `path`, included.
     static func components(of path: String, below folder: String) -> [String] {
-        path.dropFirst(folder.count).split(separator: "/").map(String.init)
+        path.utf8.elementsEqual(folder.utf8) ? [] : Array(names(path).dropFirst(names(folder).count))
     }
 
-    static func isHidden(_ name: String) -> Bool { name.hasPrefix(".") || name == "Icon\r" }
+    /// The names a path is made of. A name may begin with an accent, that `Character` joins to the "/" before it.
+    static func names(_ path: String) -> [String] { path.utf8.split(separator: UInt8(ascii: "/")).map { String(Substring($0)) } }
+
+    static func isHidden(_ name: String) -> Bool { name.utf8.first == UInt8(ascii: ".") || name == "Icon\r" }
 
     /// Where an open file is: what was opened, and not what its path has become since.
     static func path(of descriptor: Int32) -> String? {
@@ -103,7 +107,7 @@ extension FilesController {
         guard File.isValid(path: path), let root = DiskPath.canonical(rootPath) else { return nil }
         var current = root
         var readers = FolderReaders(ofFolderAt: root)
-        for name in normalizeVirtualPath(path).split(separator: "/").map(String.init) {
+        for name in DiskPath.names(normalizeVirtualPath(path)) {
             guard !DiskPath.isHidden(name), let next = canonicalPath(of: name, in: current) else { return nil }
             current = next
             readers = readers.and(FolderReaders(ofFolderAt: current))

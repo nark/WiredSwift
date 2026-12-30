@@ -214,6 +214,22 @@ final class SharedFolderTests: XCTestCase {
         }
     }
 
+    /// Swift reads "/" followed by a combining accent as one character.
+    func testNamesThatBeginWithAnAccent() throws {
+        try manage("Tools/Staff", .dropbox, [.groupRead])
+        try write("Tools/Staff/\u{301}a/secret.txt", "secret")
+        try write("Tools/.\u{301}hidden/secret.txt", "secret")
+        try write("Tools/\u{301}open/a.txt", "good")
+        let folder = shared()
+        XCTAssertNil(folder?.open("Staff/\u{301}a/secret.txt"))
+        XCTAssertNil(folder?.open(".\u{301}hidden/secret.txt"))
+        XCTAssertNil(shared("/Tools/Staff/\u{301}a"))
+        XCTAssertEqual(text(folder, "\u{301}open/a.txt"), "good")
+        XCTAssertEqual(list(folder).filter { $0.contains("secret") }, [])
+        XCTAssertTrue(FolderShare(id: "1", path: "/Tools/\u{301}a", isRestricted: false).isIn("/Tools"))
+        XCTAssertFalse(DiskPath.isInside("/a/e\u{301}/b", "/a/\u{e9}"))
+    }
+
     func testRestrictedFolder() throws {
         try manage("Staff", .dropbox, [.groupRead, .groupWrite])
         try write("Staff/Plans/a.txt", "good")

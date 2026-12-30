@@ -133,7 +133,7 @@ extension ServerController {
 extension FederationController {
     /// Whether a path is that of something of another server.
     func isRemote(_ path: String) -> Bool {
-        guard let first = path.split(separator: "/").first?.lowercased() else { return false }
+        guard let first = DiskPath.names(path).first?.lowercased() else { return false }
         return App?.filesController?.hasTopLevelItem(named: first) != true && branches.contains { $0.hasFolders && $0.root.lowercased() == first }
     }
 
