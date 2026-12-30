@@ -71,6 +71,17 @@ extension ServerController {
         return now < bannedUntil
     }
 
+    /// Whether an administrator banned an address. One that cannot be checked is let in no further.
+    func isBanned(_ address: String?) -> Bool {
+        guard let address else { return false }
+        do {
+            return try App.banListController.getBan(forIPAddress: address) != nil
+        } catch {
+            Logger.error("Failed to check banlist for IP '\(address)': \(error)")
+            return true
+        }
+    }
+
     func receiveSendLogin(_ client: Client, _ message: P7Message) -> Bool {
         let clientIP = client.socket.getClientIP() ?? "unknown"
 
@@ -118,7 +129,10 @@ extension ServerController {
         // level hash comparison so that the SHA256 value sent in wired.send_login doesn't fail.
         let isLegacy = client.socket.isLegacyAuth
         let user: User?
-        if isLegacy {
+        if ReservedIdentifier.isReserved(login) {
+            // These names are for servers, even if an account from before has one.
+            user = nil
+        } else if isLegacy {
             // Do NOT assign a salt here. The salt is only written when the user actually
             // completes the password-change flow (receiveAccountChangePassword). Writing it
             // now would cause the next login attempt to take the SHA-256 path against a

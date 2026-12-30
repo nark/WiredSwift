@@ -560,6 +560,11 @@ extension ServerController {
             return
         }
 
+        if ReservedIdentifier.isReserved(name) {
+            App.serverController.replyError(client: client, error: "wired.error.invalid_message", message: message)
+            return
+        }
+
         if App.usersController.user(withUsername: name) != nil {
             App.serverController.replyError(client: client, error: "wired.error.account_exists", message: message)
             return
@@ -816,6 +821,10 @@ extension ServerController {
         }
 
         if let newName = message.string(forField: "wired.account.new_name"), !newName.isEmpty, newName != name {
+            if ReservedIdentifier.isReserved(newName) {
+                App.serverController.replyError(client: client, error: "wired.error.invalid_message", message: message)
+                return
+            }
             if App.usersController.user(withUsername: newName) != nil {
                 App.serverController.replyError(client: client, error: "wired.error.account_exists", message: message)
                 return

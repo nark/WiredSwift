@@ -462,6 +462,7 @@ public class ServerController: ServerDelegate {
             client.socket.disconnect()
         }
         App.transfersController.wakeAll()
+        App.federationController?.stop()
 
         // On Linux, a blocking accept() may not always be interrupted quickly by
         // close() alone. Shutdown first to actively wake the listener thread.
@@ -750,6 +751,11 @@ public class ServerController: ServerDelegate {
             }
         }
 
+        // Boards of other servers are asked for with the same messages as those of this one.
+        if message.name?.hasPrefix("wired.board.") == true, App.federationController?.answers(message, from: client) == true {
+            return
+        }
+
         if message.name == "wired.client_info" {
             self.receiveClientInfo(client, message)
         } else if message.name == "wired.send_ping" {
@@ -983,6 +989,8 @@ public class ServerController: ServerDelegate {
             self.receiveAccountSubscribeAccounts(client: client, message: message)
         } else if message.name == "wired.account.unsubscribe_accounts" {
             self.receiveAccountUnsubscribeAccounts(client: client, message: message)
+        } else if message.name?.hasPrefix("wired.federation.") == true {
+            self.receiveFederationMessage(client: client, message: message)
         } else {
             WiredSwift.Logger.warning("Message \(message.name ?? "unknow message") not implemented")
         }
@@ -1082,7 +1090,8 @@ public class ServerController: ServerDelegate {
                 p7Socket.requiresPostQuantumKeyExchange = self.configBool("security", "require_post_quantum") == true
 
                 p7Socket.ecdh = self.ecdh
-                p7Socket.passwordProvider = App.usersController
+                let address = p7Socket.getClientIP()
+                p7Socket.passwordProvider = SessionCredentials(users: App.usersController, federation: App.federationController, address: address ?? "")
                 // SECURITY (A_009): Attach identity provider for TOFU
                 p7Socket.identityProvider = self.serverIdentity
 
@@ -1092,7 +1101,6 @@ public class ServerController: ServerDelegate {
 
                 // An address held back after too many failed logins may not try passwords in the
                 // key exchange either: a successful exchange would tell it the password was right.
-                let address = p7Socket.getClientIP()
                 if let address, self.isRateLimited(ip: address) {
                     Logger.warning("Connection refused for IP '\(address)': too many failed logins")
                     p7Socket.disconnect()
@@ -1107,6 +1115,13 @@ public class ServerController: ServerDelegate {
                     )
 
                     Logger.info("Connect from \(p7Socket.remoteAddress ?? "unknown")")
+
+                    // Another server: it is no user, and is never listed among them.
+                    if ReservedIdentifier.isReserved(p7Socket.username) {
+                        if !self.isBanned(address) { App.federationController?.serve(p7Socket) }
+                        p7Socket.disconnect()
+                        return
+                    }
 
                     App.clientsController.addClient(client: client)
                     endPending()
@@ -1123,7 +1138,9 @@ public class ServerController: ServerDelegate {
                     self.clientLoop(client)
 
                 } catch {
-                    if p7Socket.rejectedPassword {
+                    if p7Socket.rejectedPassword, ReservedIdentifier.isReserved(p7Socket.username) {
+                        App.federationController?.attempts.noteFailure(from: address ?? "")
+                    } else if p7Socket.rejectedPassword {
                         self.noteFailedLogin(ip: address ?? "unknown",
                                              login: Self.clipped(p7Socket.username, to: Self.clientInfoLengthLimit),
                                              nick: nil)

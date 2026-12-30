@@ -1,0 +1,297 @@
+import Foundation
+import WiredSwift
+
+/// What a linked server shares, as the users of this one see it: a board that holds the others.
+struct Branch: Equatable {
+    /// Number of the link.
+    let id: String
+    /// Name of the server.
+    let origin: String
+    let board: LinkedServer.Branch
+    let boards: RemoteBoards
+    let isAvailable: Bool
+
+    var root: String { board.name }
+
+    /// The root, then its boards, parents first.
+    var paths: [String] { [root] + boards.boards.map { path(of: $0.path) } }
+
+    func path(of board: String) -> String { root + "/" + board }
+
+    /// Path in the branch of a board, "" for the root, or `nil` when it is not in the branch.
+    func relativePath(of path: String) -> String? {
+        if path == root { return "" }
+        return path.hasPrefix(root + "/") ? String(path.dropFirst(root.count + 1)) : nil
+    }
+
+    func canRead(_ user: User) -> Bool {
+        Board(path: root, owner: board.owner, group: board.group, ownerRead: board.ownerRead, groupRead: board.groupRead,
+              everyoneRead: board.everyoneRead).canRead(user: user.username ?? "", group: user.group ?? "")
+    }
+}
+
+/// Boards shared by other servers, towards the clients of this one.
+extension FederationController {
+    // MARK: - Branches
+
+    private static func branch(_ link: Link) -> Branch? {
+        guard link.server.shown, link.server.offered > 0, link.server.status != .unlinked else { return nil }
+        return Branch(id: link.server.id, origin: link.server.name, board: link.server.branch, boards: link.boards, isAvailable: link.isAvailable)
+    }
+
+    /// The branch of a link, or `nil` when the users do not see it.
+    func branch(_ id: String) -> Branch? { read { $0.links[id].flatMap(Self.branch) } }
+
+    /// The branches that are shown.
+    var branches: [Branch] {
+        read { state in state.links.isEmpty ? [] : state.links.values.compactMap(Self.branch).sorted { $0.root < $1.root } }
+    }
+
+    /// Name of a new branch: no board has it, nor another branch.
+    func freeBranchName(for server: LinkedServer) -> String {
+        let others = read { state in Set(state.links.values.filter { $0.server.id != server.id && $0.server.status != .unlinked }.map(\.server.branch.name)) }
+        func isFree(_ name: String) -> Bool { !others.contains(name) && boards.getBoardInfo(path: name) == nil }
+        // "/" would make a board inside another one.
+        let base = "Shared by " + server.name.replacingOccurrences(of: "/", with: "-")
+        if isFree(base) { return base }
+        let withAddress = "\(base) (\(server.address))"
+        if isFree(withAddress) { return withAddress }
+        return (2...).lazy.map { "\(withAddress) \($0)" }.first(where: isFree) ?? withAddress
+    }
+
+    // MARK: - What a linked server says
+
+    /// All that a linked server shares, at each connection and each change.
+    func received(_ received: RemoteBoards, from id: String) {
+        var received = received
+        work.sync {
+            guard let link = link(id), link.server.status == .active else { return }
+            received.removeThreads { isTaken($0, by: id) }
+            let count = received.boards.count
+            if count != link.server.offered {
+                perform("record what a linked server shares") { try store.setOffered(count, of: id) }
+            }
+            let before = branch(id)
+            change { state in
+                state.links[id]?.server.offered = count
+                state.links[id]?.boards = received
+                state.links[id]?.isAvailable = true
+                // What was announced during a cut was missed.
+                state.links[id]?.cache = ThreadCache()
+            }
+            announce(from: before, to: branch(id))
+            if count != link.server.offered { broadcastLinksChanged() }
+        }
+        linkChanged(id, to: .connected)
+    }
+
+    /// Whether a thread with this identifier is already somewhere else.
+    private func isTaken(_ thread: String, by id: String) -> Bool {
+        boards.getThread(uuid: thread) != nil || read { state in state.links.contains { $0.key != id && $0.value.boards.threads[thread] != nil } }
+    }
+
+    func receivedAnnouncement(_ message: P7Message, from id: String) {
+        guard let uuid = LinkLimits.uuid(message.uuid(forField: "wired.board.thread")) else { return }
+        work.sync {
+            switch message.name {
+            case "wired.federation.thread_put":
+                guard let header = ThreadHeader(from: message), !isTaken(uuid, by: id) else { return }
+                let text = message.string(forField: "wired.board.text").map { LinkLimits.clip($0, LinkLimits.text) }
+                put(header, text: text, icon: LinkLimits.icon(message.data(forField: "wired.user.icon")), from: id)
+            case "wired.federation.thread_removed":
+                let isKnown = change { state -> Bool in
+                    state.links[id]?.cache.remove(uuid)
+                    return state.links[id]?.boards.remove(thread: uuid) ?? false
+                }
+                if isKnown, let branch = branch(id) { announceRemoval(of: uuid, in: branch) }
+            case "wired.federation.post_put", "wired.federation.post_removed":
+                let header = change { state -> ThreadHeader? in
+                    guard var header = state.links[id]?.boards.threads[uuid] else { return nil }
+                    header.readReplies(from: message)
+                    state.links[id]?.boards.put(header)
+                    state.links[id]?.cache.remove(uuid)
+                    return header
+                }
+                guard let header, let branch = branch(id) else { return }
+                let post = message.name == "wired.federation.post_put"
+                    ? RelayedPost(from: message, icon: LinkLimits.icon(message.data(forField: "wired.user.icon"))) : nil
+                announceChange(of: header, post: post, in: branch)
+            default:
+                break
+            }
+        }
+    }
+
+    private func put(_ header: ThreadHeader, text: String?, icon: Data, from id: String) {
+        let (former, isKept) = change { state -> (ThreadHeader?, Bool) in
+            let former = state.links[id]?.boards.threads[header.uuid]
+            state.links[id]?.cache.remove(header.uuid)
+            return (former, state.links[id]?.boards.put(header) ?? false)
+        }
+        guard isKept, let branch = branch(id) else { return }
+        if let former {
+            if former.board != header.board { announceMove(of: header, in: branch) }
+            announceChange(of: header, post: nil, in: branch)
+        } else {
+            announceNew(header, text: text, icon: icon, in: branch)
+        }
+    }
+
+    func cache(_ thread: RelayedThread, of uuid: String, from id: String) {
+        change { state in
+            guard state.links[id]?.boards.threads[uuid] != nil else { return }
+            state.links[id]?.cache.put(thread, for: uuid)
+        }
+    }
+
+    /// Call in `work`.
+    func setAvailable(_ isAvailable: Bool, _ id: String) {
+        let before = branch(id)
+        change { $0.links[id]?.isAvailable = isAvailable }
+        announce(from: before, to: branch(id))
+    }
+
+    // MARK: - Announcements to clients
+
+    /// Tells the clients what changed in a branch: that it appeared, went, or anything in between.
+    func announce(from before: Branch?, to after: Branch?) {
+        guard before != after else { return }
+        let old = before?.paths ?? [], new = after?.paths ?? []
+        let kept = Set(old).intersection(new)
+        for path in old.reversed() where !kept.contains(path) {
+            App?.serverController?.forEachBoardSubscriber { client, _ in
+                let message = P7Message(withName: "wired.board.board_deleted", spec: self.spec)
+                message.addParameter(field: "wired.board.board", value: path)
+                _ = client.send(message)
+            }
+        }
+        guard let after else { return }
+        for path in new where !kept.contains(path) {
+            forEachReader(of: after) { client, _ in _ = client.send(self.boardMessage("wired.board.board_added", path, in: after, for: client)) }
+        }
+        guard let before, before.root == after.root else { return }
+        let threads = changes(from: before, to: after, in: kept)
+        let isLong = threads.count > Self.longestList
+        announceRoot(after, from: before, reload: isLong)
+        if !isLong { threads.forEach { $0() } }
+    }
+
+    /// Beyond this many threads, clients are told to read the list again.
+    private static let longestList = 200
+
+    /// The clients read the boards again when one of them changes: only the root is said to, for all.
+    private func announceRoot(_ after: Branch, from before: Branch, reload: Bool) {
+        let isRestricted = before.board != after.board
+        guard isRestricted || reload || before.isAvailable != after.isAvailable else { return }
+        App?.serverController?.forEachBoardSubscriber { client, user in
+            // An older client does not know what "available" is, and would read everything again for nothing.
+            guard isRestricted || (after.canRead(user) && (reload || Self.isRecent(client))) else { return }
+            let message = self.boardMessage("wired.board.board_info_changed", after.root, in: after, for: client)
+            message.addParameter(field: "wired.board.readable", value: after.canRead(user))
+            _ = client.send(message)
+        }
+    }
+
+    private func changes(from before: Branch, to after: Branch, in paths: Set<String>) -> [() -> Void] {
+        var changes: [() -> Void] = []
+        for uuid in before.boards.threads.keys where after.boards.threads[uuid] == nil {
+            changes.append { self.announceRemoval(of: uuid, in: after) }
+        }
+        for (uuid, header) in after.boards.threads where paths.contains(after.path(of: header.board)) {
+            guard let former = before.boards.threads[uuid] else {
+                changes.append { self.announceNew(header, text: nil, icon: Data(), in: after) }
+                continue
+            }
+            if former.board != header.board { changes.append { self.announceMove(of: header, in: after) } }
+            if former != header { changes.append { self.announceChange(of: header, post: nil, in: after) } }
+        }
+        return changes
+    }
+
+    private func forEachReader(of branch: Branch, _ body: (Client, User) -> Void) {
+        App?.serverController?.forEachBoardSubscriber { client, user in
+            if branch.canRead(user) { body(client, user) }
+        }
+    }
+
+    private func announceNew(_ header: ThreadHeader, text: String?, icon: Data, in branch: Branch) {
+        var header = header
+        header.emojis = ""
+        forEachReader(of: branch) { [header] client, _ in
+            let message = self.threadMessage("wired.board.thread_added", header, in: branch, for: client)
+            message.addParameter(field: "wired.board.text", value: text ?? "")
+            message.addParameter(field: "wired.user.icon", value: icon)
+            _ = client.send(message)
+        }
+    }
+
+    private func announceChange(of header: ThreadHeader, post: RelayedPost?, in branch: Branch) {
+        forEachReader(of: branch) { client, _ in
+            let message = P7Message(withName: "wired.board.thread_changed", spec: self.spec)
+            message.addParameter(field: "wired.board.board", value: branch.path(of: header.board))
+            message.addParameter(field: "wired.board.thread", value: header.uuid)
+            message.addParameter(field: "wired.board.subject", value: header.subject)
+            if let editDate = header.editDate { message.addParameter(field: "wired.board.edit_date", value: editDate) }
+            header.writeReplies(to: message)
+            if let post {
+                message.addParameter(field: "wired.board.post", value: post.uuid)
+                message.addParameter(field: "wired.board.text", value: post.text)
+                message.addParameter(field: "wired.user.icon", value: post.icon)
+                message.addParameter(field: "wired.board.post_date", value: post.postDate)
+                message.addParameter(field: "wired.board.own_post", value: false)
+                if let editDate = post.editDate { message.addParameter(field: "wired.board.edit_date", value: editDate) }
+                self.sign(message, nick: post.nick, of: branch, for: client)
+            }
+            _ = client.send(message)
+        }
+    }
+
+    private func announceMove(of header: ThreadHeader, in branch: Branch) {
+        forEachReader(of: branch) { client, _ in
+            let message = P7Message(withName: "wired.board.thread_moved", spec: self.spec)
+            message.addParameter(field: "wired.board.thread", value: header.uuid)
+            message.addParameter(field: "wired.board.new_board", value: branch.path(of: header.board))
+            _ = client.send(message)
+        }
+    }
+
+    private func announceRemoval(of uuid: String, in branch: Branch) {
+        forEachReader(of: branch) { client, _ in
+            let message = P7Message(withName: "wired.board.thread_deleted", spec: self.spec)
+            message.addParameter(field: "wired.board.thread", value: uuid)
+            _ = client.send(message)
+        }
+    }
+
+    // MARK: - Messages
+
+    /// A board of a branch, for whoever may read it.
+    func boardMessage(_ name: String, _ path: String, in branch: Branch, for client: Client) -> P7Message {
+        let message = P7Message(withName: name, spec: spec)
+        message.addParameter(field: "wired.board.board", value: path)
+        message.addParameter(field: "wired.board.readable", value: true)
+        message.addParameter(field: "wired.board.writable", value: false)
+        message.addParameter(field: "wired.federation.origin", value: branch.origin)
+        message.addParameter(field: "wired.federation.available", value: branch.isAvailable)
+        return message
+    }
+
+    /// `wired.board.thread_list` or `wired.board.thread_added`.
+    func threadMessage(_ name: String, _ header: ThreadHeader, in branch: Branch, for client: Client) -> P7Message {
+        let message = P7Message(withName: name, spec: spec)
+        header.write(to: message, board: branch.path(of: header.board))
+        message.addParameter(field: "wired.board.own_thread", value: false)
+        sign(message, nick: header.nick, of: branch, for: client)
+        return message
+    }
+
+    /// Says who wrote something. A client that does not know the field for the server reads it in the nick.
+    func sign(_ message: P7Message, nick: String, of branch: Branch, for client: Client) {
+        if Self.isRecent(client) {
+            message.addParameter(field: "wired.user.nick", value: nick)
+            message.addParameter(field: "wired.federation.author", value: branch.origin)
+        } else {
+            message.addParameter(field: "wired.user.nick", value: "\(nick) · \(branch.origin)")
+        }
+    }
+}

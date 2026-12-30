@@ -1,0 +1,310 @@
+import Foundation
+import WiredSwift
+
+/// The connection this server keeps open to a linked one, to read what it shares. It has a thread of
+/// its own, which comes back after each cut until `stop()`.
+final class OutgoingLink {
+    /// How a session ended.
+    private enum End {
+        /// After it was open.
+        case closed
+        case unreachable
+        case refused
+        /// Nothing more to do: the link was undone, or suspended.
+        case over
+    }
+
+    private struct Request {
+        let id: UInt32
+        let thread: String
+        var completions: [(RelayedThread?) -> Void]
+        var answer: RelayedThread?
+        var icons = IconReader()
+    }
+
+    let server: LinkedServer
+    private let controller: FederationController
+    private let writer = DispatchQueue(label: "fr.read-write.wired3.link-out")
+
+    /// Protects all that follows, and wakes the thread up.
+    private let condition = NSCondition()
+    private var isStopped = false
+    private var mustRetry = false
+    private var lastKick = Date.distantPast
+    private var socket: P7Socket?
+    private var isOpen = false
+    /// Threads asked for: the first one is being answered.
+    private var requests: [Request] = []
+    private var lastRequest: UInt32 = 0
+    private static let maxRequests = 64
+
+    init(server: LinkedServer, controller: FederationController) {
+        self.server = server
+        self.controller = controller
+    }
+
+    func start() {
+        let thread = Foundation.Thread { self.run() }
+        thread.name = "wired3.link"
+        thread.stackSize = 1 << 20
+        thread.start()
+    }
+
+    /// Ends the connection, for good.
+    func stop(saying goodbye: Bool = false) {
+        condition.lock()
+        isStopped = true
+        let socket = isOpen ? self.socket : nil
+        if !goodbye || socket == nil { self.socket?.abort() }
+        condition.broadcast()
+        condition.unlock()
+        guard goodbye, let socket else { return }
+        writer.async {
+            _ = socket.write(P7Message(withName: "wired.federation.unlink", spec: socket.spec))
+            // The other server closes once it has read it.
+            self.writer.asyncAfter(deadline: .now() + 5) { socket.abort() }
+        }
+    }
+
+    /// The other server has just come: it can be reached again, no need to wait.
+    func retryNow() {
+        condition.lock()
+        defer { condition.unlock() }
+        guard Date().timeIntervalSince(lastKick) > 5 else { return }
+        lastKick = Date()
+        mustRetry = true
+        condition.broadcast()
+    }
+
+    // MARK: - Connection
+
+    private func run() {
+        let timing = FederationTiming.current
+        var delay = timing.firstRetry
+        var refusals = 0
+        while !stopped {
+            let start = Date()
+            let end = autoreleased { session() }
+            closeSession()
+            switch end {
+            case .over:
+                return
+            case .closed:
+                refusals = 0
+                if Date().timeIntervalSince(start) > timing.ping { delay = timing.firstRetry }
+                controller.linkChanged(server.id, to: .unreachable)
+            case .unreachable:
+                refusals = 0
+                controller.linkChanged(server.id, to: .unreachable)
+            case .refused:
+                refusals += 1
+                if refusals >= 3 { controller.linkChanged(server.id, to: .refused) }
+            }
+            // Servers that lost each other at the same moment must not all come back at the same one.
+            pause(refusals >= 3 ? timing.refusedRetry : delay * Double.random(in: 0.75...1.25))
+            delay = min(delay * 2, timing.longestRetry)
+        }
+    }
+
+    private func autoreleased<T>(_ body: () -> T) -> T {
+        #if canImport(ObjectiveC)
+        return autoreleasepool(invoking: body)
+        #else
+        return body()
+        #endif
+    }
+
+    private var stopped: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return isStopped
+    }
+
+    private func pause(_ delay: TimeInterval) {
+        let end = Date().addingTimeInterval(delay)
+        condition.lock()
+        while !isStopped, !mustRetry, Date() < end { _ = condition.wait(until: end) }
+        mustRetry = false
+        condition.unlock()
+    }
+
+    private func closeSession() {
+        condition.lock()
+        let socket = self.socket
+        self.socket = nil
+        isOpen = false
+        let abandoned = requests
+        requests = []
+        condition.unlock()
+        socket?.disconnect()
+        abandoned.flatMap(\.completions).forEach { $0(nil) }
+    }
+
+    private func session() -> End {
+        guard let identity = controller.identity, let own = identity.fingerprints else { return .unreachable }
+        let socket: P7Socket
+        do {
+            socket = try LinkConnection.open(server.address, as: .peer(server.id), password: server.password, expecting: server.fingerprints,
+                                             spec: controller.spec) { socket in
+                condition.lock()
+                self.socket = socket
+                condition.unlock()
+            }
+        } catch LinkFailure.identityMismatch {
+            controller.suspend(server.id)
+            return .over
+        } catch LinkFailure.refused, LinkFailure.tooOld {
+            return .refused
+        } catch {
+            return .unreachable
+        }
+        // `stop()` may have come before there was anything to end.
+        guard !stopped else { return .over }
+
+        guard let statement = LinkStatement(.hello, from: own, to: server.fingerprints, session: socket, details: [server.id]),
+              let proof = identity.linkProof(for: statement) else { return .unreachable }
+        let hello = P7Message(withName: "wired.federation.hello", spec: socket.spec)
+        hello.add(proof)
+        guard socket.write(hello), let reply = try? socket.readMessage(timeout: FederationTiming.current.reply, enforceDeadline: true) else {
+            return .unreachable
+        }
+        switch reply.name {
+        case "wired.okay":
+            condition.lock()
+            isOpen = true
+            condition.unlock()
+            return read(socket)
+        case "wired.federation.unlink":
+            controller.peerUnlinked(server.id)
+            return .over
+        default:
+            return .refused
+        }
+    }
+
+    private func read(_ socket: P7Socket) -> End {
+        let timing = FederationTiming.current
+        let ping = DispatchSource.makeTimerSource(queue: writer)
+        ping.schedule(deadline: .now() + timing.ping, repeating: timing.ping)
+        ping.setEventHandler { _ = socket.write(P7Message(withName: "wired.send_ping", spec: socket.spec)) }
+        ping.resume()
+        defer { ping.cancel() }
+
+        // A whole list of threads at once, then what a very busy server says.
+        var pace = LinkPace(perSecond: 100, burst: Double(LinkLimits.threads + LinkLimits.boards) * 1.5)
+        var snapshot: RemoteBoards?
+        while let message = try? socket.readMessage(timeout: timing.silence, enforceDeadline: true) {
+            guard !stopped else { return .over }
+            let wait = pace.spend(Self.cost(of: message))
+            if wait > 0 { Foundation.Thread.sleep(forTimeInterval: min(wait, 60)) }
+            switch message.name {
+            case "wired.federation.unlink":
+                controller.peerUnlinked(server.id)
+                return .over
+            case "wired.federation.shares":
+                snapshot = RemoteBoards(from: message)
+            case "wired.federation.thread_headers":
+                guard snapshot?.add(message) != false else {
+                    Logger.warning("Linked server \(server.name) lists too many threads: closing the connection")
+                    return .closed
+                }
+            case "wired.federation.thread_headers.done":
+                if let boards = snapshot { controller.received(boards, from: server.id) }
+                snapshot = nil
+            case "wired.federation.thread", "wired.federation.post_list", "wired.federation.post_list.done", "wired.error":
+                receiveAnswer(message, on: socket)
+            case "wired.send_ping":
+                writer.async { _ = socket.write(P7Message(withName: "wired.ping", spec: socket.spec)) }
+            default:
+                // Another message is one of a later version, or an announcement.
+                controller.receivedAnnouncement(message, from: server.id)
+            }
+        }
+        return stopped ? .over : .closed
+    }
+
+    private static func cost(of message: P7Message) -> Double {
+        switch message.name {
+        // Asked for, one at a time.
+        case "wired.federation.thread", "wired.federation.post_list", "wired.federation.post_list.done": return 0
+        default:
+            let text = message.string(forField: "wired.board.text")?.utf8.count ?? 0
+            let icon = message.data(forField: "wired.user.icon")?.count ?? 0
+            return 1 + Double(text + icon) / 16384
+        }
+    }
+
+    // MARK: - Text of threads
+
+    /// Asks for a thread. `completion` is called once, on another thread, with `nil` when it did not come.
+    func read(thread: String, completion: @escaping (RelayedThread?) -> Void) {
+        condition.lock()
+        guard isOpen, let socket, requests.reduce(0, { $0 + $1.completions.count }) < Self.maxRequests else {
+            condition.unlock()
+            writer.async { completion(nil) }
+            return
+        }
+        // Several users open the same thread at the same time, most often when it has just changed.
+        if let index = requests.firstIndex(where: { $0.thread == thread }) {
+            requests[index].completions.append(completion)
+            condition.unlock()
+            return
+        }
+        lastRequest &+= 1
+        let id = lastRequest
+        requests.append(Request(id: id, thread: thread, completions: [completion]))
+        if requests.count == 1 { ask(requests[0], on: socket) }
+        condition.unlock()
+
+        writer.asyncAfter(deadline: .now() + FederationTiming.current.thread) { [weak self] in self?.finish(id, with: nil, on: socket) }
+    }
+
+    private func ask(_ request: Request, on socket: P7Socket) {
+        let message = P7Message(withName: "wired.federation.get_thread", spec: socket.spec)
+        message.addParameter(field: "wired.transaction", value: request.id)
+        message.addParameter(field: "wired.board.thread", value: request.thread)
+        writer.async { _ = socket.write(message) }
+    }
+
+    private func finish(_ id: UInt32, with answer: RelayedThread?, on socket: P7Socket) {
+        condition.lock()
+        guard let index = requests.firstIndex(where: { $0.id == id }) else {
+            condition.unlock()
+            return
+        }
+        let request = requests.remove(at: index)
+        if index == 0, let next = requests.first { ask(next, on: socket) }
+        condition.unlock()
+        if let answer { controller.cache(answer, of: request.thread, from: server.id) }
+        request.completions.forEach { $0(answer) }
+    }
+
+    private func receiveAnswer(_ message: P7Message, on socket: P7Socket) {
+        condition.lock()
+        // One that came too late has nobody waiting for it any more.
+        guard var request = requests.first, message.uint32(forField: "wired.transaction") == request.id else {
+            condition.unlock()
+            return
+        }
+        var isOver = false
+        switch message.name {
+        case "wired.federation.thread":
+            let icon = request.icons.read(from: message)
+            request.answer = RelayedThread(text: LinkLimits.clip(message.string(forField: "wired.board.text") ?? "", LinkLimits.text), icon: icon,
+                                           reactions: RelayedPost.Reaction.read(from: message))
+        case "wired.federation.post_list":
+            let icon = request.icons.read(from: message)
+            if let post = RelayedPost(from: message, icon: icon) { request.answer?.posts.append(post) }
+            if let answer = request.answer, answer.posts.count > LinkLimits.posts || answer.size > LinkLimits.threadSize * 2 {
+                request.answer = nil
+                isOver = true
+            }
+        default:
+            if message.name == "wired.error" { request.answer = nil }
+            isOver = true
+        }
+        requests[0] = request
+        condition.unlock()
+        if isOver { finish(request.id, with: request.answer, on: socket) }
+    }
+}

@@ -1,0 +1,198 @@
+import Foundation
+import WiredSwift
+#if os(Linux)
+import CSQLite
+#else
+import SQLite3
+#endif
+
+/// Which boards a linked server may read, and the names it is given for them.
+///
+/// A board is shared when it was ticked itself, or when it is below a ticked one and every
+/// connected user of this server may read it, as well as each board in between.
+struct SharedBoards: Equatable {
+    struct Entry: Equatable {
+        /// Path here. It never leaves the server.
+        let path: String
+        /// Identifier of the share it belongs to.
+        let share: String
+        /// Path as the other server is told: the boards above the shared one are nobody's business.
+        let shownPath: String
+    }
+
+    /// Parents before children.
+    private(set) var entries: [Entry] = []
+    private var shownPaths: [String: String] = [:]
+
+    static let limit = 500
+
+    /// - Parameters:
+    ///   - boards: Whether every connected user may read each board, by path.
+    ///   - shares: The identifier of the share of each ticked board, by path.
+    init(boards: [String: Bool], shares: [String: String]) {
+        guard !shares.isEmpty else { return }
+        let paths = boards.keys.sorted { ($0.split(separator: "/").count, $0) < ($1.split(separator: "/").count, $1) }
+        var used: Set<String> = []
+        for path in paths where entries.count < Self.limit {
+            guard let share = Self.share(of: path, boards: boards, shares: shares) else { continue }
+            let name = path.split(separator: "/").last.map(String.init) ?? path
+            let prefix = Self.parent(of: path).flatMap { shownPaths[$0] }.map { $0 + "/" } ?? ""
+            // Two shared boards may have the same name in different places.
+            var shown = prefix + name, number = 2
+            while !used.insert(shown).inserted {
+                shown = "\(prefix)\(name) (\(number))"
+                number += 1
+            }
+            shownPaths[path] = shown
+            entries.append(Entry(path: path, share: share, shownPath: shown))
+        }
+    }
+
+    /// The name the other server knows a board by, or `nil` when it is not shared.
+    func shownPath(of board: String) -> String? { shownPaths[board] }
+
+    private static func share(of path: String, boards: [String: Bool], shares: [String: String]) -> String? {
+        var current = path
+        while true {
+            // A path without a board, left by a parent that was renamed, stops here too.
+            guard let readableByAll = boards[current] else { return nil }
+            if let share = shares[current] { return share }
+            guard readableByAll, let above = parent(of: current) else { return nil }
+            current = above
+        }
+    }
+
+    private static func parent(of path: String) -> String? {
+        path.lastIndex(of: "/").map { String(path[..<$0]) }
+    }
+}
+
+/// A thread as it goes from one server to another: all but its text.
+struct ThreadHeader: Equatable {
+    let uuid: String
+    /// Here, the path of the board on this server; once received, relative to the branch.
+    var board: String
+    var subject: String
+    var nick: String
+    var postDate: Date
+    var editDate: Date?
+    var replies: Int
+    var latestReply: String?
+    var latestReplyDate: Date?
+    /// Emojis put on the thread, separated by "|".
+    var emojis: String
+
+    var lastActivity: Date { max(postDate, latestReplyDate ?? postDate) }
+}
+
+/// A post as it goes from one server to another.
+struct RelayedPost: Equatable {
+    let uuid: String
+    var text: String
+    var nick: String
+    var icon: Data
+    var postDate: Date
+    var editDate: Date?
+    /// Emoji and how many times.
+    var reactions: [Reaction] = []
+
+    struct Reaction: Equatable {
+        let emoji: String
+        let count: UInt32
+    }
+
+    var size: Int { text.utf8.count + icon.count + 256 }
+}
+
+/// The text of a thread and its posts.
+struct RelayedThread: Equatable {
+    var text: String
+    var icon: Data
+    var reactions: [RelayedPost.Reaction] = []
+    var posts: [RelayedPost] = []
+
+    var size: Int { posts.reduce(text.utf8.count + icon.count + 256) { $0 + $1.size } }
+}
+
+/// Copies taken at once: the other threads of the server change boards, threads and posts meanwhile.
+extension BoardsController {
+    func readableByAll() -> [String: Bool] {
+        withLock { boards.mapValues(\.everyoneRead) }
+    }
+
+    /// The threads of each of `paths`, the most recently active first, `limit` at most for one board.
+    func headers(inBoards paths: [String], limit: Int) -> [ThreadHeader] {
+        let emojis = threadEmojis()
+        return withLock {
+            paths.flatMap { path in
+                (boardThreads[path] ?? []).compactMap { threads[$0] }.map { Self.header($0, emojis: emojis[$0.uuid] ?? "") }
+                    .sorted { $0.lastActivity > $1.lastActivity }.prefix(limit)
+            }
+        }
+    }
+
+    func header(ofThread uuid: String) -> ThreadHeader? {
+        let emojis = getThreadReactionEmojis(threadUUID: uuid)
+        return withLock { threads[uuid.lowercased()].map { Self.header($0, emojis: emojis) } }
+    }
+
+    /// - Parameter posts: How many posts at most, the latest ones.
+    func relayed(thread uuid: String, posts limit: Int) -> RelayedThread? {
+        let uuid = uuid.lowercased()
+        let reactions = limit > 0 ? reactionCounts(inThread: uuid) : [:]
+        return withLock {
+            guard let thread = threads[uuid] else { return nil }
+            return RelayedThread(text: thread.text, icon: thread.icon ?? Data(), reactions: reactions[uuid] ?? [],
+                                 posts: thread.posts.suffix(limit).map { Self.relayed($0, reactions: reactions[$0.uuid] ?? []) })
+        }
+    }
+
+    func relayed(post uuid: String) -> RelayedPost? {
+        withLock { posts[uuid.lowercased()].map { Self.relayed($0, reactions: []) } }
+    }
+
+    private static func header(_ thread: Thread, emojis: String) -> ThreadHeader {
+        ThreadHeader(uuid: thread.uuid, board: thread.board, subject: thread.subject, nick: thread.nick, postDate: thread.postDate,
+                     editDate: thread.editDate, replies: thread.replies, latestReply: thread.latestReplyUUID,
+                     latestReplyDate: thread.latestReplyDate, emojis: emojis)
+    }
+
+    private static func relayed(_ post: Post, reactions: [RelayedPost.Reaction]) -> RelayedPost {
+        RelayedPost(uuid: post.uuid, text: post.text, nick: post.nick, icon: post.icon ?? Data(), postDate: post.postDate,
+                    editDate: post.editDate, reactions: reactions)
+    }
+
+    private func threadEmojis() -> [String: String] {
+        let rows = reactionRows("""
+            SELECT target_uuid, emoji, COUNT(*) FROM board_reactions WHERE target_type = 'thread'
+            GROUP BY target_uuid, emoji ORDER BY MIN(reaction_date);
+            """)
+        return Dictionary(grouping: rows, by: \.target).mapValues { $0.map(\.reaction.emoji).joined(separator: "|") }
+    }
+
+    private func reactionCounts(inThread uuid: String) -> [String: [RelayedPost.Reaction]] {
+        let rows = reactionRows("""
+            SELECT target_uuid, emoji, COUNT(*) FROM board_reactions
+            WHERE target_uuid = ?1 OR target_uuid IN (SELECT uuid FROM board_posts WHERE thread_uuid = ?1)
+            GROUP BY target_uuid, emoji ORDER BY MIN(reaction_date);
+            """, uuid)
+        return Dictionary(grouping: rows, by: \.target).mapValues { $0.map(\.reaction) }
+    }
+
+    private func reactionRows(_ sql: String, _ argument: String? = nil) -> [(target: String, reaction: RelayedPost.Reaction)] {
+        withDatabase { db in
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
+            defer { sqlite3_finalize(statement) }
+            // The text is copied by SQLite: the last argument says that it will not outlive the call.
+            if let argument { sqlite3_bind_text(statement, 1, argument, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
+            var rows: [(target: String, reaction: RelayedPost.Reaction)] = []
+            while sqlite3_step(statement) == SQLITE_ROW {
+                guard let target = sqlite3_column_text(statement, 0), let emoji = sqlite3_column_text(statement, 1) else { continue }
+                rows.append((String(cString: target).lowercased(),
+                             RelayedPost.Reaction(emoji: String(cString: emoji), count: UInt32(clamping: sqlite3_column_int64(statement, 2)))))
+            }
+            return rows
+        } ?? []
+    }
+}

@@ -49,6 +49,7 @@ public class AppController {
     var filesystemMonitor: FilesystemMonitor?
     var bootstrapStateStore: BootstrapStateStore!
     var logsController: LogsController!
+    var federationController: FederationController!
 
     var config: Config
     private var snapshotTimer: DispatchSourceTimer?
@@ -128,6 +129,7 @@ public class AppController {
         self.attachmentsController = AttachmentsController(workingDirectoryPath: self.workingDirectoryPath,
                                                            databasePath: self.databaseURL.path)
         self.applyAttachmentSettings()
+        self.federationController = FederationController(database: self.databaseController, boards: self.boardsController, spec: self.spec)
         self.indexController = IndexController(databaseController: self.databaseController,
                                                filesController: self.filesController)
 
@@ -192,6 +194,7 @@ public class AppController {
 
         MemoryRelief.start()
         self.outgoingTrackersController.start()
+        self.federationController.start(identity: self.serverController.serverIdentity)
         do {
             try self.serverController.listen()
         } catch {
@@ -204,6 +207,7 @@ public class AppController {
     public func stop() {
         MemoryRelief.stop()
         self.outgoingTrackersController?.stop()
+        self.federationController?.stop()
         self.serverController?.stop()
         self.trackerController?.stop()
         self.filesystemMonitor?.stop()

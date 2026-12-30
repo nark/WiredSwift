@@ -48,6 +48,8 @@ extension ServerController {
             self.reply(client: client, reply: reply, message: message)
         }
 
+        App.federationController?.sendBoards(to: client, user, answering: message)
+
         let done = P7Message(withName: "wired.board.board_list.done", spec: self.spec)
         self.reply(client: client, reply: done, message: message)
         self.recordEvent(.boardGotBoards, client: client)
@@ -109,6 +111,10 @@ extension ServerController {
                 reply.addParameter(field: "wired.board.reaction.emojis", value: emojiSummary)
             }
             self.reply(client: client, reply: reply, message: message)
+        }
+
+        if (message.string(forField: "wired.board.board") ?? "").isEmpty {
+            App.federationController?.sendThreads(to: client, user, answering: message)
         }
 
         let done = P7Message(withName: "wired.board.thread_list.done", spec: self.spec)
@@ -319,6 +325,7 @@ extension ServerController {
 
         App.serverController.replyOK(client: client, message: message)
         broadcastBoardAdded(board: board)
+        App.federationController?.boardsChanged()
         self.recordEvent(.boardAddedBoard, client: client, parameters: [board.path])
     }
 
@@ -351,6 +358,7 @@ extension ServerController {
 
         App.serverController.replyOK(client: client, message: message)
         broadcastBoardDeleted(path: path)
+        App.federationController?.boardDeleted(path)
         self.recordEvent(.boardDeletedBoard, client: client, parameters: [path])
     }
 
@@ -392,6 +400,7 @@ extension ServerController {
 
         App.serverController.replyOK(client: client, message: message)
         broadcastBoardRenamed(path: path, newPath: newPath)
+        App.federationController?.boardMoved(from: path, to: newPath)
         self.recordEvent(.boardRenamedBoard, client: client, parameters: [path, newPath])
     }
 
@@ -433,6 +442,7 @@ extension ServerController {
 
         App.serverController.replyOK(client: client, message: message)
         broadcastBoardMoved(path: path, newPath: newPath)
+        App.federationController?.boardMoved(from: path, to: newPath)
         self.recordEvent(.boardMovedBoard, client: client, parameters: [path, newPath])
     }
 
@@ -522,6 +532,7 @@ extension ServerController {
         if let board = App.boardsController.getBoardInfo(path: path) {
             broadcastBoardInfoChanged(board: board)
         }
+        App.federationController?.boardsChanged()
         self.recordEvent(.boardSetBoardInfo, client: client, parameters: [path])
     }
 
@@ -602,6 +613,7 @@ extension ServerController {
 
         App.serverController.replyOK(client: client, message: message)
         broadcastThreadAdded(thread: thread)
+        App.federationController?.threadAdded(thread.uuid)
         self.recordEvent(.boardAddedThread, client: client, parameters: [thread.subject, thread.board])
     }
 
@@ -671,6 +683,7 @@ extension ServerController {
 
         App.serverController.replyOK(client: client, message: message)
         broadcastThreadChanged(thread: thread)
+        App.federationController?.threadChanged(thread.uuid)
         self.recordEvent(.boardEditedThread, client: client, parameters: [thread.subject, thread.board])
     }
 
@@ -717,6 +730,7 @@ extension ServerController {
 
         App.serverController.replyOK(client: client, message: message)
         broadcastThreadMoved(thread: thread)
+        App.federationController?.threadChanged(thread.uuid)
         self.recordEvent(.boardMovedThread, client: client, parameters: [thread.subject, existingThread.board, newBoard])
     }
 
@@ -752,6 +766,7 @@ extension ServerController {
         App.attachmentsController.deleteBoardAttachments(forThread: uuid)
         App.serverController.replyOK(client: client, message: message)
         broadcastThreadDeleted(uuid: uuid)
+        App.federationController?.threadDeleted(uuid)
         self.recordEvent(.boardDeletedThread, client: client, parameters: [existing.subject, existing.board])
     }
 
@@ -837,6 +852,7 @@ extension ServerController {
 
         App.serverController.replyOK(client: client, message: message)
         broadcastThreadChanged(thread: updatedThread, appendedPost: post)
+        App.federationController?.postChanged(post.uuid, thread: updatedThread.uuid)
         self.recordEvent(.boardAddedPost, client: client, parameters: [updatedThread.subject, updatedThread.board])
     }
 
@@ -909,6 +925,7 @@ extension ServerController {
         App.serverController.replyOK(client: client, message: message)
         if let thread = App.boardsController.getThread(uuid: threadUUID) {
             broadcastThreadChanged(thread: thread, appendedPost: editedPost)
+            App.federationController?.postChanged(editedPost.uuid, thread: thread.uuid)
             self.recordEvent(.boardEditedPost, client: client, parameters: [thread.subject, thread.board])
         }
     }
@@ -947,6 +964,7 @@ extension ServerController {
         App.serverController.replyOK(client: client, message: message)
         if let thread = App.boardsController.getThread(uuid: threadUUID) {
             broadcastThreadChanged(thread: thread)
+            App.federationController?.postDeleted(uuid, thread: thread.uuid)
             self.recordEvent(.boardDeletedPost, client: client, parameters: [thread.subject, thread.board])
         }
     }
@@ -1102,6 +1120,7 @@ extension ServerController {
                 added: result.added
             )
         )
+        App.federationController?.threadChanged(threadUUID)
     }
 
     // MARK: - Broadcast helpers
@@ -1271,7 +1290,7 @@ extension ServerController {
         }
     }
 
-    private func forEachBoardSubscriber(_ body: (Client, User) -> Void) {
+    func forEachBoardSubscriber(_ body: (Client, User) -> Void) {
         for connectedClient in App.clientsController.connectedClientsSnapshot() {
             guard connectedClient.state == .LOGGED_IN else { continue }
             guard connectedClient.isSubscribedToBoards else { continue }

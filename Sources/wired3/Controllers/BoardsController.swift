@@ -126,7 +126,7 @@ public class BoardsController {
     public private(set) var posts: [String: Post] = [:]
 
     /// Maps board path -> ordered list of thread UUIDs.
-    private var boardThreads: [String: [String]] = [:]
+    private(set) var boardThreads: [String: [String]] = [:]
 
     public init(databasePath: String? = nil) {
         self.databasePath = databasePath
@@ -141,7 +141,7 @@ public class BoardsController {
 
     // MARK: - Persistence
 
-    private func withDatabase<T>(_ body: (OpaquePointer) -> T?) -> T? {
+    func withDatabase<T>(_ body: (OpaquePointer) -> T?) -> T? {
         guard let databasePath else { return nil }
 
         var db: OpaquePointer?
@@ -2077,7 +2077,7 @@ public class BoardsController {
 
     // MARK: - Helpers
 
-    private func withLock<T>(_ block: () -> T) -> T {
+    func withLock<T>(_ block: () -> T) -> T {
         lock.lock()
         defer { lock.unlock() }
         return block()
