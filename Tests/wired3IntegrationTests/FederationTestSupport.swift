@@ -108,6 +108,10 @@ final class TestClient {
 
     let socket: P7Socket
     private(set) var heard: [P7Message] = []
+    private let countLock = NSLock()
+    private var count = 0
+    /// How many messages came while waiting for answers. From any thread.
+    var received: Int { countLock.withLock { count } }
     private var transaction: UInt32 = 1000
     /// Number of the session.
     private(set) var id: UInt32 = 0
@@ -143,12 +147,13 @@ final class TestClient {
         let message = P7Message(withName: name, spec: socket.spec)
         message.addParameter(field: "wired.transaction", value: transaction)
         for (field, value) in fields { message.addParameter(field: field, value: value) }
-        XCTAssertTrue(socket.write(message))
+        guard socket.write(message) else { throw Refusal(name: "cut") }
         var answers: [P7Message] = []
         let single = ["wired.federation.invitation", "wired.federation.board_shares", "wired.board.board_info", "wired.federation.folder_shares",
                       "wired.file.info", "wired.file.preview", "wired.federation.chat_shares", "wired.user.info", "wired.chat.chat_created"]
         while true {
             let reply = try socket.readMessage(timeout: timeout, enforceDeadline: true)
+            countLock.withLock { count += 1 }
             guard reply.uint32(forField: "wired.transaction") == transaction else {
                 heard.append(reply)
                 continue

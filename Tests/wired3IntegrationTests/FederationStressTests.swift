@@ -20,7 +20,8 @@ final class FederationStressTests: HostileServerTestCase {
                 defer { group.leave() }
                 var turn = 0
                 while !lock.withLock({ isOver }) {
-                    try? body(turn)
+                    // Not at full speed when the server has cut someone who reads too slowly.
+                    do { try body(turn) } catch { usleep(1000) }
                     turn += 1
                     lock.withLock { turns[name] = turn }
                 }
@@ -28,6 +29,8 @@ final class FederationStressTests: HostileServerTestCase {
             thread.stackSize = 1 << 20
             thread.start()
         }
+
+        func count(_ name: String) { lock.withLock { turns[name, default: 0] += 1 } }
 
         var counts: [String: Int] { lock.withLock { turns } }
 
@@ -81,8 +84,10 @@ final class FederationStressTests: HostileServerTestCase {
         let clients = try (0..<9).map { try client("user\($0)") }
         try clients[8].ask("wired.log.subscribe")
         let crowd = Crowd()
+        var users: [String: TestClient] = [:]
         func user(_ number: Int, _ name: String, _ body: @escaping (TestClient, Int) throws -> Void) {
             let client = clients[number]
+            users[name] = client
             crowd.start(name) { turn in
                 client.forget()
                 try body(client, turn)
@@ -99,7 +104,11 @@ final class FederationStressTests: HostileServerTestCase {
             if turn % 3 == 0 { _ = incoming.write(self.message("wired.federation.chat_leave", place)) }
             usleep(5000)
         }
-        crowd.start("hears") { _ in _ = try incoming.readMessage(timeout: 1, enforceDeadline: true) }
+        let told = Crowd()
+        crowd.start("hears") { _ in
+            _ = try incoming.readMessage(timeout: 1, enforceDeadline: true)
+            told.count("visits")
+        }
         for number in 0..<3 { user(number, "lists \(number)") { client, _ in _ = try client.chats() } }
         user(3, "private") { client, _ in
             let chat = try XCTUnwrap(client.ask("wired.chat.create_chat").first?.uint32(forField: "wired.chat.id"))
@@ -134,19 +143,29 @@ final class FederationStressTests: HostileServerTestCase {
         user(8, "follows the log") { client, _ in _ = try client.links() }
 
         Foundation.Thread.sleep(forTimeInterval: 8)
-        let before = crowd.counts
-        // On a busy machine it may be long. Those who wait for each other do so for ever.
+        // An answer comes after all that the server sent before it, thousands of messages at times: such a user
+        // hears something. One that waits for a thread that waits for another hears nothing any more.
+        func progress() -> [String: Int] {
+            var progress = crowd.counts
+            for (name, client) in users { progress[name, default: 0] += client.received }
+            // The server reads this one as slowly as it wants, and goes on answering.
+            progress["visits"] = told.counts["visits"] ?? 0
+            return progress
+        }
+        let before = progress()
         let end = Date().addingTimeInterval(20)
         var stuck: [String] = []
         repeat {
             Foundation.Thread.sleep(forTimeInterval: 1)
-            stuck = crowd.counts.filter { $0.value == before[$0.key] }.keys.sorted()
+            stuck = progress().filter { $0.value == before[$0.key] }.keys.sorted()
         } while !stuck.isEmpty && Date() < end
-        XCTAssertEqual(stuck, [], "\(crowd.counts)")
+        XCTAssertEqual(stuck, [], "\(progress())")
         crowd.end()
-        // Those who wait for an answer that does not come would do so for a long time.
+        // Those who wait for an answer that does not come would do so for a long time, and what the other server
+        // says is read at its pace.
         if !crowd.wait(5) {
             clients.forEach { $0.socket.abort() }
+            [out, incoming].forEach { $0.abort() }
             XCTAssertTrue(crowd.wait(20))
         }
         [out, incoming].forEach { $0.abort() }
