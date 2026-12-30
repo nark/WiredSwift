@@ -1116,12 +1116,7 @@ public class ServerController: ServerDelegate {
 
                     Logger.info("Connect from \(p7Socket.remoteAddress ?? "unknown")")
 
-                    // Another server: it is no user, and is never listed among them.
-                    if ReservedIdentifier.isReserved(p7Socket.username) {
-                        if !self.isBanned(address) { App.federationController?.serve(p7Socket) }
-                        p7Socket.disconnect()
-                        return
-                    }
+                    if self.serveLinkedServer(p7Socket, address) { return }
 
                     App.clientsController.addClient(client: client)
                     endPending()
@@ -1138,13 +1133,7 @@ public class ServerController: ServerDelegate {
                     self.clientLoop(client)
 
                 } catch {
-                    if p7Socket.rejectedPassword, ReservedIdentifier.isReserved(p7Socket.username) {
-                        App.federationController?.attempts.noteFailure(from: address ?? "")
-                    } else if p7Socket.rejectedPassword {
-                        self.noteFailedLogin(ip: address ?? "unknown",
-                                             login: Self.clipped(p7Socket.username, to: Self.clientInfoLengthLimit),
-                                             nick: nil)
-                    }
+                    if p7Socket.rejectedPassword { self.noteRejectedPassword(p7Socket, address) }
                     p7Socket.disconnect()
                 }
             }
@@ -1161,6 +1150,23 @@ public class ServerController: ServerDelegate {
             } else {
                 Logger.error("Socket accept error: \(error.localizedDescription)")
             }
+        }
+    }
+
+    /// Serves another server until it leaves: it is no user, and is never listed among them.
+    /// - Returns: `false` when a user is there.
+    private func serveLinkedServer(_ socket: P7Socket, _ address: String?) -> Bool {
+        guard ReservedIdentifier.isReserved(socket.username) else { return false }
+        if !isBanned(address) { App.federationController?.serve(socket) }
+        socket.disconnect()
+        return true
+    }
+
+    private func noteRejectedPassword(_ socket: P7Socket, _ address: String?) {
+        if ReservedIdentifier.isReserved(socket.username) {
+            App.federationController?.attempts.noteFailure(from: address ?? "")
+        } else {
+            noteFailedLogin(ip: address ?? "unknown", login: Self.clipped(socket.username, to: Self.clientInfoLengthLimit), nick: nil)
         }
     }
 

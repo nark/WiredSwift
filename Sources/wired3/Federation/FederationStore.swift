@@ -144,7 +144,8 @@ final class FederationStore {
             try db.execute(sql: "UPDATE federation_peers SET \(columns.map { "\($0) = :\($0)" }.joined(separator: ", ")) WHERE fingerprint = :fingerprint",
                            arguments: StatementArguments(values))
             if db.changesCount == 0 {
-                try db.execute(sql: "INSERT INTO federation_peers (\(columns.joined(separator: ", "))) VALUES (\(columns.map { ":" + $0 }.joined(separator: ", ")))",
+                let places = columns.map { ":" + $0 }.joined(separator: ", ")
+                try db.execute(sql: "INSERT INTO federation_peers (\(columns.joined(separator: ", "))) VALUES (\(places))",
                                arguments: StatementArguments(values))
             }
             return true

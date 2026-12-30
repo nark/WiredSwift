@@ -100,14 +100,14 @@ extension FederationController {
         if let transaction = message.uint32(forField: "wired.transaction") { okay.addParameter(field: "wired.transaction", value: transaction) }
         guard socket.write(okay) else { return }
         // One session per link: the other server has forgotten the former.
-        let (accepted, former, outgoing) = change { state -> (Bool, IncomingLink?, OutgoingLink?) in
-            guard state.isRunning, let link = state.links[id], link.server.status == .active else { return (false, nil, nil) }
+        guard let former = change({ state -> Link? in
+            guard state.isRunning, let link = state.links[id], link.server.status == .active else { return nil }
             state.links[id]?.incoming = session
-            return (true, link.incoming, link.state == .connected ? nil : link.outgoing)
-        }
-        guard accepted else { return }
-        former?.close()
-        outgoing?.retryNow()
+            return link
+        }) else { return }
+        former.incoming?.close()
+        // It is there: this server need not wait to go and see it.
+        if former.state != .connected { former.outgoing?.retryNow() }
         session.announce(.all)
         session.serve()
         change { state in
