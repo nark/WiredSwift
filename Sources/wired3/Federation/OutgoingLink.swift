@@ -10,7 +10,9 @@ final class OutgoingLink {
         case closed
         case unreachable
         case refused
-        /// Nothing more to do: the link was undone, or suspended.
+        /// Another server answers at its address.
+        case identityChanged
+        /// Nothing more to do: the link was undone.
         case over
     }
 
@@ -96,6 +98,12 @@ final class OutgoingLink {
             case .unreachable:
                 refusals = 0
                 controller.linkChanged(server.id, to: .unreachable)
+            case .identityChanged:
+                // The address may have gone to another machine for a while: nothing was sent to it, and
+                // the known server may come back.
+                refusals = 0
+                delay = timing.longestRetry
+                controller.linkChanged(server.id, to: .identityChanged)
             case .refused:
                 refusals += 1
                 if refusals >= 3 { controller.linkChanged(server.id, to: .refused) }
@@ -151,8 +159,7 @@ final class OutgoingLink {
                 condition.unlock()
             }
         } catch LinkFailure.identityMismatch {
-            controller.suspend(server.id)
-            return .over
+            return .identityChanged
         } catch LinkFailure.refused, LinkFailure.tooOld {
             return .refused
         } catch {

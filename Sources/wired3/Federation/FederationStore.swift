@@ -39,8 +39,6 @@ enum ReservedIdentifier: Equatable {
 struct LinkedServer: Equatable {
     enum Status: String {
         case active
-        /// It answered, or came, with another identity.
-        case suspended
         /// Undone here. Kept a while, to tell the other server when it comes back.
         case unlinked
     }

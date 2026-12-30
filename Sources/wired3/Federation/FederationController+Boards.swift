@@ -66,7 +66,10 @@ extension FederationController {
         var received = received
         work.sync {
             guard let link = link(id), link.server.status == .active else { return }
+            takeThreadsBack(from: link.server)
+            let sent = received.threads.count
             received.removeThreads { isTaken($0, by: id) }
+            let lacksThreads = received.threads.count < sent
             let count = received.boards.count
             if count != link.server.offered {
                 perform("record what a linked server shares") { try store.setOffered(count, of: id) }
@@ -82,6 +85,7 @@ extension FederationController {
             change { state in
                 state.links[id]?.server.offered = count
                 state.links[id]?.boards = received
+                state.links[id]?.lacksThreads = lacksThreads
                 state.links[id]?.isAvailable = true
                 // What was announced during a cut was missed.
                 state.links[id]?.cache = ThreadCache()
@@ -90,6 +94,20 @@ extension FederationController {
             if count != link.server.offered || received.topLevel != link.boards.topLevel { broadcastLinksChanged() }
         }
         linkChanged(id, to: .connected)
+    }
+
+    /// A server that was linked again with new keys has two links, until an administrator undoes the
+    /// former. It is `server` that answers at that address now: the threads are in its branch, once.
+    private func takeThreadsBack(from server: LinkedServer) {
+        let former = currentLinks.filter { $0.server.id != server.id && $0.server.address == server.address && $0.state != .connected }
+        for link in former where !link.boards.threads.isEmpty {
+            let before = branch(link.server.id)
+            change { state in
+                state.links[link.server.id]?.boards.removeThreads { _ in true }
+                state.links[link.server.id]?.cache = ThreadCache()
+            }
+            announce(from: before, to: branch(link.server.id))
+        }
     }
 
     /// Whether a thread with this identifier is already somewhere else.
@@ -102,7 +120,11 @@ extension FederationController {
         work.sync {
             switch message.name {
             case "wired.federation.thread_put":
-                guard let header = ThreadHeader(from: message), !isTaken(uuid, by: id) else { return }
+                guard let header = ThreadHeader(from: message) else { return }
+                guard !isTaken(uuid, by: id) else {
+                    change { $0.links[id]?.lacksThreads = true }
+                    return
+                }
                 let text = message.string(forField: "wired.board.text").map { LinkLimits.clip($0, LinkLimits.text) }
                 put(header, text: text, icon: LinkLimits.icon(message.data(forField: "wired.user.icon")), from: id)
             case "wired.federation.thread_removed":

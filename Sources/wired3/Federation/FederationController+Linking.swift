@@ -88,9 +88,10 @@ extension FederationController {
             _ = socket.write(Self.error("wired.error.permission_denied", spec: socket.spec))
             return
         }
-        // It has the secret of the link and an identity of its own, but not the one we know.
-        if shown != server.fingerprints { suspend(id) }
-        guard shown == server.fingerprints, server.status == .active else {
+        // It has the secret of the link and an identity of its own, but not the one we know. The link is
+        // left as it is: whoever stole the secret must not be able to cut it.
+        guard shown == server.fingerprints else {
+            Logger.warning("A server that has the secret of the link with \(server.name), but another identity, was not let in")
             _ = socket.write(Self.error("wired.error.link_identity_mismatch", spec: socket.spec))
             return
         }

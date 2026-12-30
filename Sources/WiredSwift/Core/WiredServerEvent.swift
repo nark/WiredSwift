@@ -422,7 +422,7 @@ public enum WiredServerEvent: UInt32, CaseIterable, Sendable {
         case .federationLinkedServer:
             return Self.serverMessage(parameters, before: "Linked with", after: "")
         case .federationSuspendedLink:
-            return Self.serverMessage(parameters, before: "Suspended the link with", after: ": its identity changed")
+            return Self.serverMessage(parameters, before: "Suspended the link with", after: ": another identity answers at its address")
         case .federationUnlinkedServer:
             return Self.serverMessage(parameters, before: "Unlinked from", after: "")
         case .federationOpenedShare:

@@ -17,6 +17,8 @@ final class FederationController {
         /// What it shares. Stays when it is away.
         var boards = RemoteBoards()
         var cache = ThreadCache()
+        /// Whether threads it shares were left out, since another link had them.
+        var lacksThreads = false
         /// Whether the users are told that it can be reached.
         var isAvailable = false
         /// Identifiers of the shares, by path of board.
@@ -90,7 +92,6 @@ final class FederationController {
                 for server in servers {
                     var link = Link(server: server)
                     link.shares = shares[server.id] ?? [:]
-                    if server.status == .suspended { link.state = .identityChanged }
                     state.links[server.id] = link
                 }
             }
@@ -142,10 +143,17 @@ final class FederationController {
         work.async {
             let changed = self.change { state -> Bool in
                 guard let link = state.links[id], link.server.status == .active, link.state != newState else { return false }
+                // Nobody answers any more where another server did: that says nothing new.
+                guard link.state != .identityChanged || newState != .unreachable else { return false }
                 state.links[id]?.state = newState
                 return true
             }
             guard changed else { return }
+            if newState == .identityChanged, let server = self.link(id)?.server {
+                Logger.warning("Another server answers at the address of \(server.name) (\(server.address)): nothing is sent to it. "
+                    + "The link comes back with the server that was linked; if its identity did change, make a new link and undo this one")
+                self.record(.federationSuspendedLink, server)
+            }
             self.broadcastLinksChanged()
             guard newState != .connected else { return }
             // A cut of a few seconds is nobody's business.
@@ -153,28 +161,6 @@ final class FederationController {
                 guard self.read({ $0.links[id]?.state }) != .connected else { return }
                 self.setAvailable(false, id)
             }
-        }
-    }
-
-    /// The other server does not have the identity it had when the link was made: nothing goes
-    /// through any more until an administrator undoes the link. What it shared stays, away.
-    func suspend(_ id: String) {
-        work.async {
-            guard let link = self.link(id), link.server.status == .active else { return }
-            self.perform("suspend a link") { try self.store.setStatus(.suspended, of: id) }
-            self.change { state in
-                state.links[id]?.server.status = .suspended
-                state.links[id]?.state = .identityChanged
-                state.links[id]?.outgoing = nil
-                state.links[id]?.incoming = nil
-            }
-            link.outgoing?.stop()
-            link.incoming?.close()
-            Logger.warning("The identity of linked server \(link.server.name) (\(link.server.address)) has changed: the link is suspended. "
-                + "If the change is expected, undo the link and make it again")
-            self.record(.federationSuspendedLink, link.server)
-            self.setAvailable(false, id)
-            self.broadcastLinksChanged()
         }
     }
 
@@ -210,6 +196,8 @@ final class FederationController {
         link.incoming?.sayGoodbye()
         announce(from: before, to: nil)
         broadcastLinksChanged()
+        // What it held back can come, now that it is gone.
+        read { state in state.links.filter { $0.value.lacksThreads }.map(\.key) }.forEach(connect)
     }
 
     // MARK: - Helpers

@@ -1723,7 +1723,9 @@
         </p7:field>
         <p7:field name="wired.federation.state" type="enum" id="12013" version="3.6">
             <p7:documentation>
-                State of the connection to a linked server.
+                State of the connection to a linked server. "refused": it answers and does not accept the link.
+                "identity_changed": another server answers at its address; nothing is sent to it, and the
+                link comes back by itself with the server that was linked.
             </p7:documentation>
             <p7:enum name="wired.federation.state.connected" value="0" version="3.6" />
             <p7:enum name="wired.federation.state.unreachable" value="1" version="3.6" />
