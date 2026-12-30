@@ -60,6 +60,7 @@ extension ServerController {
             do {
                 let (opened, closed) = try federation.setFolderShares(of: path, isRestricted: readers == .restricted, with: Set(links.compactMap { $0 }))
                 self.replyOK(client: client, message: message)
+                federation.announceFolderReaders()
                 for (servers, event) in [(opened, WiredServerEvent.federationOpenedShare), (closed, .federationClosedShare)] {
                     for server in servers {
                         self.recordEvent(event, client: client, parameters: [path, server.name, server.address.description])

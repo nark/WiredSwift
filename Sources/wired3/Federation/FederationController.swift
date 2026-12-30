@@ -44,6 +44,8 @@ final class FederationController {
         var invitationsInUse: Set<String> = []
         /// Names of the servers that can read each board of this one, by path.
         var sharedWith: [String: [String]] = [:]
+        /// The same for the shared folders.
+        var folderReaders: [String: Set<String>] = [:]
         /// How fast each user writes to other servers, by number of account.
         var writers: [Int64: LinkPace] = [:]
         var chat = ChatState()
@@ -118,6 +120,7 @@ final class FederationController {
                 }
             }
             updateSharedWith()
+            updateFolderReaders()
             servers.filter { $0.status == .active }.forEach { connect($0.id) }
         } catch {
             Logger.error("Cannot read the links with other servers: \(error)")
@@ -223,6 +226,7 @@ final class FederationController {
         announce(from: before, to: nil)
         chatsClosed(of: link)
         announceSharedWith()
+        announceFolderReaders()
         broadcastLinksChanged()
         // What it held back can come, now that it is gone.
         read { state in state.links.filter { $0.value.lacksThreads }.map(\.key) }.forEach(connect)

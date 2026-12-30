@@ -101,8 +101,9 @@ extension FederationController {
     }
 
     /// Somebody changed who may read a folder, or its kind.
-    func folderAccessChanged(by client: Client?) {
-        changeFolders(by: client) { $0 }
+    /// - Parameter path: The folder, unless those who watch it are told in another way.
+    func folderAccessChanged(at path: String? = nil, by client: Client?) {
+        changeFolders(by: client, at: path) { $0 }
     }
 
     /// Something changed on the disk, not through this server.
@@ -119,7 +120,7 @@ extension FederationController {
 
     /// Changes the shares, then drops those of folders that some users cannot read any more.
     /// - Parameter body: What becomes of a share: `nil` when its folder is gone.
-    private func changeFolders(by client: Client?, _ body: @escaping (FolderShare) -> FolderShare?) {
+    private func changeFolders(by client: Client?, at path: String? = nil, _ body: @escaping (FolderShare) -> FolderShare?) {
         guard !sharesNoFolder else { return }
         work.async {
             var concerned: Set<String> = []
@@ -137,6 +138,7 @@ extension FederationController {
                 }
             }
             self.tellFolders(to: concerned)
+            self.announceFolderReaders(changedAt: path)
         }
     }
 
@@ -185,7 +187,7 @@ extension FederationController {
 
 extension FolderShare {
     /// Whether the folder is `path`, or inside it.
-    func isIn(_ path: String) -> Bool { DiskPath.names(self.path).starts(with: DiskPath.names(path)) }
+    func isIn(_ path: String) -> Bool { Self.isPath(self.path, in: path) }
 }
 
 extension FilesController {

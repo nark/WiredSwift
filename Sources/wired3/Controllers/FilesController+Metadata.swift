@@ -471,7 +471,7 @@ extension FilesController {
         }
     }
 
-    func notify(path: String, messageName: String, removeSubscriptionAfterNotify: Bool) {
+    func notify(path: String, messageName: String, removeSubscriptionAfterNotify: Bool, where isConcerned: (Client) -> Bool = { _ in true }) {
         let realPath = resolvedVirtualPath(for: path).resolvedRealPath
         let targets: [(UInt32, String)] = subscriptionsQueue.sync {
             var snapshot: [(UInt32, String)] = []
@@ -500,7 +500,7 @@ extension FilesController {
 
         for (userID, virtualPath) in targets {
             guard let client = App.clientsController.user(withID: userID),
-                  client.state == .LOGGED_IN else {
+                  client.state == .LOGGED_IN, isConcerned(client) else {
                 continue
             }
 

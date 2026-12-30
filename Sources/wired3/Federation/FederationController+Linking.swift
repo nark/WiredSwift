@@ -293,6 +293,7 @@ extension FederationController {
             former?.folders.stopDownloads()
             announce(from: before, to: branch(id))
             announceSharedWith()
+            announceFolderReaders()
             announceChats(of: server.fingerprints.identity)
             Logger.info("Linked with \(server.name) (\(server.address))")
             record(.federationLinkedServer, server)

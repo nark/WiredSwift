@@ -225,7 +225,7 @@ public class FilesController {
     }
 
     /// Whether `user` may see what a folder holds: asked for by its path, or met in a recursive list.
-    private func canList(virtualPath path: String, user: User) -> Bool {
+    func canList(virtualPath path: String, user: User) -> Bool {
         // file privileges (dropbox inherited in path)
         guard let privilege = dropBoxPrivileges(forVirtualPath: path) else {
             return user.hasPrivilege(name: "wired.account.file.list_files")
@@ -358,6 +358,10 @@ public class FilesController {
             if type == .sync {
                 appendSyncPolicyInfo(to: reply, virtualPath: normalizedPath, user: user, privilege: privilege)
             }
+        }
+
+        if dropBoxPrivileges(forVirtualPath: normalizedPath).map({ managedAccess(forVirtualPath: normalizedPath, user: user, privilege: $0).readable }) != false {
+            App.federationController?.foldersReadElsewhere(for: client)?.complete(reply, for: realPath)
         }
 
         App.serverController.reply(client: client, reply: reply, message: message)
@@ -733,7 +737,7 @@ public class FilesController {
             App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
             return
         }
-        App.federationController?.folderAccessChanged(by: client)
+        App.federationController?.folderAccessChanged(at: normalizedPath, by: client)
 
         App.serverController.replyOK(client: client, message: message)
         App.serverController.recordEvent(.fileSetPermissions, client: client, parameters: [normalizedPath])
@@ -1091,7 +1095,9 @@ public class FilesController {
 
             var visited: Set<String> = []
             var entryCount: Int = 0
-            if !self.replyListRecursive(realPath: realPath, virtualPath: path, recursive: recursive, depth: 0, visited: &visited, entryCount: &entryCount, client: client, message: message) {
+            let readElsewhere = App.federationController?.foldersReadElsewhere(for: client)
+            if !self.replyListRecursive(realPath: realPath, virtualPath: path, recursive: recursive, depth: 0, visited: &visited, entryCount: &entryCount,
+                                        readElsewhere: readElsewhere, client: client, message: message) {
                 App.serverController.replyError(client: client, error: "wired.error.file_not_found", message: message)
                 return
             }
@@ -1117,6 +1123,7 @@ public class FilesController {
         depth: Int,
         visited: inout Set<String>,
         entryCount: inout Int,
+        readElsewhere: FoldersReadElsewhere?,
         client: Client,
         message: P7Message
     ) -> Bool {
@@ -1242,6 +1249,7 @@ public class FilesController {
                     appendSyncPolicyInfo(to: reply, virtualPath: childVirtualPath, user: user, privilege: managedPrivileges)
                 }
             }
+            if readable || !isManagedDirectoryType(type) { readElsewhere?.complete(reply, for: childRealPath) }
 
             App.serverController.reply(client: client, reply: reply, message: message)
 
@@ -1260,6 +1268,7 @@ public class FilesController {
                     depth: depth + 1,
                     visited: &visited,
                     entryCount: &entryCount,
+                    readElsewhere: readElsewhere,
                     client: client,
                     message: message
                 ) {
