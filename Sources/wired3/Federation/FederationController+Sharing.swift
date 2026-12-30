@@ -5,8 +5,9 @@ import WiredSwift
 extension FederationController {
     /// What a linked server may read at this moment.
     func sharedBoards(with id: String) -> SharedBoards {
-        let shares = read { $0.links[id]?.shares ?? [:] }
-        return SharedBoards(boards: shares.isEmpty ? [:] : boards.readableByAll(), shares: shares)
+        let (shares, writable) = read { ($0.links[id]?.shares ?? [:], $0.links[id]?.writable ?? []) }
+        guard !shares.isEmpty else { return SharedBoards(boards: [:], shares: [:]) }
+        return SharedBoards(boards: boards.readableByAll(), shares: shares, writable: writable, writableByAll: writable.isEmpty ? [] : boards.writableByAll())
     }
 
     /// Numbers of the links a board is itself shared with.
@@ -14,13 +15,24 @@ extension FederationController {
         currentLinks.filter { $0.shares[board] != nil }.map(\.server.id)
     }
 
+    /// Whether the users of the linked servers may write in a board. While it is shared with nobody, what
+    /// to propose: the same as for the users of this server.
+    func isShareWritable(_ board: String) -> Bool {
+        let links = currentLinks.filter { $0.shares[board] != nil }
+        guard !links.isEmpty else { return boards.getBoardInfo(path: board)?.everyoneWrite == true }
+        return links.contains { $0.writable.contains(board) }
+    }
+
     /// Shares a board with these links and no other. Call in `work`.
+    /// - Parameter writable: Whether their users may write in it. `nil` changes nothing for those that have it.
     /// - Returns: The links it was opened to, and those it was closed to.
-    func setShares(of board: String, with links: Set<String>) throws -> (opened: [LinkedServer], closed: [LinkedServer]) {
+    func setShares(of board: String, with links: Set<String>, writable: Bool? = nil) throws -> (opened: [LinkedServer], closed: [LinkedServer]) {
         let before = Set(shares(of: board))
-        try store.setShares(of: board, with: links)
+        let writers = Set(currentLinks.filter { $0.writable.contains(board) }.map(\.server.id))
+        try store.setShares(of: board, with: links, writable: writable)
         try reloadShares()
         let changed = before.symmetricDifference(links)
+            .union(writers.symmetricDifference(currentLinks.filter { $0.writable.contains(board) }.map(\.server.id)))
         tell(.all) { changed.contains($0.server.id) }
         announceSharedWith()
         let servers = currentLinks.map(\.server)
@@ -37,7 +49,10 @@ extension FederationController {
         let concerned = currentLinks.filter { $0.shares[board] != nil }.map(\.server)
         guard !concerned.isEmpty else { return [] }
         change { state in
-            for server in concerned { state.links[server.id]?.shares[board] = nil }
+            for server in concerned {
+                state.links[server.id]?.shares[board] = nil
+                state.links[server.id]?.writable.remove(board)
+            }
         }
         defer {
             tell(.all) { link in concerned.contains { $0.id == link.server.id } }
@@ -48,11 +63,14 @@ extension FederationController {
     }
 
     private func reloadShares() throws {
-        let shares = try store.shares()
+        let shares = try store.shares(), writable = try store.writableShares()
         let isChanged = change { state -> Bool in
-            let before = state.links.mapValues(\.shares)
-            for id in state.links.keys { state.links[id]?.shares = shares[id] ?? [:] }
-            return state.links.contains { before[$0.key] != $0.value.shares }
+            let before = state.links
+            for id in state.links.keys {
+                state.links[id]?.shares = shares[id] ?? [:]
+                state.links[id]?.writable = writable[id] ?? []
+            }
+            return state.links.contains { before[$0.key]?.shares != $0.value.shares || before[$0.key]?.writable != $0.value.writable }
         }
         if isChanged { broadcastLinksChanged() }
     }

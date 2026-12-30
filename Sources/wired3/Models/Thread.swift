@@ -32,6 +32,8 @@ public class Thread {
     public var editDate: Date?
     /// Author's icon image data, if provided.
     public var icon: Data?
+    /// Name of the linked server the author is a user of, or `nil` for a user of this one.
+    public var origin: String?
 
     /// Reply posts in chronological order.
     public var posts: [Post] = []
@@ -67,6 +69,7 @@ public class Thread {
     ///   - login: Author's login name.
     ///   - postDate: Thread creation timestamp.
     ///   - icon: Optional author icon image data.
+    ///   - origin: Name of the linked server the author is a user of.
     public init(uuid: String,
                 board: String,
                 subject: String,
@@ -74,7 +77,8 @@ public class Thread {
                 nick: String,
                 login: String,
                 postDate: Date,
-                icon: Data? = nil) {
+                icon: Data? = nil,
+                origin: String? = nil) {
         self.uuid     = uuid
         self.board    = board
         self.subject  = subject
@@ -83,5 +87,6 @@ public class Thread {
         self.login    = login
         self.postDate = postDate
         self.icon     = icon
+        self.origin   = origin
     }
 }

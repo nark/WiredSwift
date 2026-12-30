@@ -14,7 +14,7 @@ extension FederationController {
               let header = branch.boards.threads[thread] else { return false }
         let post = message.uuid(forField: "wired.board.post").map { LinkLimits.uuid($0) ?? "" }
         var report = report
-        report.origin = branch.origin
+        report.origin = branch.server(of: header.author)
         report.place = "boards, \(branch.path(of: header.board)), thread “\(header.subject)”"
         read(thread, in: branch) { content in
             // Without the other server, there is only the word of whoever reports.
@@ -22,7 +22,7 @@ extension FederationController {
             report.isQuoteFromServer = true
             if let post {
                 guard let post = content.posts.first(where: { $0.uuid == post }) else { return completion(nil) }
-                (report.nick, report.quote) = (post.nick, post.text)
+                (report.nick, report.quote, report.origin) = (post.nick, post.text, branch.server(of: post.author))
             } else {
                 (report.nick, report.quote) = (header.nick, content.text)
             }

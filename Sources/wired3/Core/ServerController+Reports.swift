@@ -112,9 +112,9 @@ extension ServerController {
                 guard let post = App.boardsController.getPosts(forThread: thread.uuid).first(where: { $0.uuid.lowercased() == postID.lowercased() }) else {
                     return replyError(client: client, error: "wired.error.post_not_found", message: message)
                 }
-                (report.nick, report.login, report.quote) = (post.nick, post.login, post.text)
+                (report.nick, report.login, report.quote, report.origin) = (post.nick, post.origin == nil ? post.login : nil, post.text, post.origin)
             } else {
-                (report.nick, report.login, report.quote) = (thread.nick, thread.login, thread.text)
+                (report.nick, report.login, report.quote, report.origin) = (thread.nick, thread.origin == nil ? thread.login : nil, thread.text, thread.origin)
             }
         } else {
             report.origin = message.string(forField: "wired.federation.author").flatMap { $0.isEmpty ? nil : $0 }

@@ -270,6 +270,7 @@ extension FederationController {
                 state.links = state.links.filter { $0.value.server.fingerprints.identity != fingerprints.identity }
                 var link = Link(server: server)
                 link.shares = former?.shares ?? [:]
+                link.writable = former?.writable ?? []
                 link.boards = former?.boards ?? RemoteBoards()
                 link.isAvailable = former?.isAvailable ?? false
                 state.links[id] = link
@@ -289,7 +290,7 @@ extension FederationController {
 
 extension Data {
     /// A secret as the password of a session: 64 hexadecimal digits.
-    var linkPassword: String { map { String(format: "%02x", $0) }.joined() }
+    var linkPassword: String { hexadecimal }
 }
 
 extension P7Socket {

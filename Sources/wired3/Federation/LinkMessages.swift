@@ -18,6 +18,7 @@ enum LinkLimits {
     static let cachedThreads = 32
     static let cacheSize = 8 * 1024 * 1024
     static let reactions = 32
+    static let reactionAuthors = 200
     static let boardDepth = 16
     static let boardPath = 1024
 
@@ -88,7 +89,7 @@ extension ThreadHeader {
         if let latestReplyDate { message.addParameter(field: "wired.board.latest_reply_date", value: latestReplyDate) }
     }
 
-    init?(from message: P7Message) {
+    init?(from message: P7Message, seal: AuthorSeal? = nil) {
         guard let uuid = LinkLimits.uuid(message.uuid(forField: "wired.board.thread")),
               let board = message.string(forField: "wired.board.board").flatMap(LinkLimits.boardPath(_:)),
               let subject = message.string(forField: "wired.board.subject"),
@@ -97,7 +98,8 @@ extension ThreadHeader {
         let emojis = (message.string(forField: "wired.board.reaction.emojis") ?? "").split(separator: "|")
             .prefix(LinkLimits.reactions).map { LinkLimits.line(String($0), 64) }.filter { !$0.isEmpty }
         self.init(uuid: uuid, board: board, subject: LinkLimits.line(subject, LinkLimits.subject), nick: LinkLimits.line(nick), postDate: postDate,
-                  editDate: LinkLimits.date(message.date(forField: "wired.board.edit_date")), replies: 0, emojis: emojis.joined(separator: "|"))
+                  editDate: LinkLimits.date(message.date(forField: "wired.board.edit_date")), replies: 0, emojis: emojis.joined(separator: "|"),
+                  author: RemoteAuthor(from: message, seal: seal))
         readReplies(from: message)
     }
 
@@ -119,28 +121,37 @@ extension RelayedPost {
         message.addParameter(field: "wired.user.nick", value: LinkLimits.line(nick))
     }
 
-    init?(from message: P7Message, icon: Data) {
+    init?(from message: P7Message, icon: Data, seal: AuthorSeal? = nil) {
         guard let uuid = LinkLimits.uuid(message.uuid(forField: "wired.board.post")),
               let text = message.string(forField: "wired.board.text"),
               let nick = message.string(forField: "wired.user.nick"),
               let postDate = LinkLimits.date(message.date(forField: "wired.board.post_date")) else { return nil }
         self.init(uuid: uuid, text: LinkLimits.clip(text, LinkLimits.text), nick: LinkLimits.line(nick), icon: icon, postDate: postDate,
-                  editDate: LinkLimits.date(message.date(forField: "wired.board.edit_date")), reactions: Reaction.read(from: message))
+                  editDate: LinkLimits.date(message.date(forField: "wired.board.edit_date")), reactions: Reaction.read(from: message, seal: seal),
+                  author: RemoteAuthor(from: message, seal: seal))
     }
 }
 
 extension RelayedPost.Reaction {
-    static func write(_ reactions: [RelayedPost.Reaction], to message: P7Message) {
+    /// - Parameter authors: Which users of the server this is for reacted, and how.
+    static func write(_ reactions: [RelayedPost.Reaction], by authors: [String]? = nil, to message: P7Message) {
         guard !reactions.isEmpty else { return }
         message.addParameter(field: "wired.federation.reactions", value: reactions.prefix(LinkLimits.reactions).map { "\($0.count) \($0.emoji)" })
+        if let authors { message.addParameter(field: "wired.federation.reaction_authors", value: Array(authors.prefix(LinkLimits.reactionAuthors))) }
     }
 
-    static func read(from message: P7Message) -> [RelayedPost.Reaction] {
-        (message.stringList(forField: "wired.federation.reactions") ?? []).prefix(LinkLimits.reactions).compactMap { item in
+    static func read(from message: P7Message, seal: AuthorSeal? = nil) -> [RelayedPost.Reaction] {
+        var users: [String: Set<Int64>] = [:]
+        for item in (message.stringList(forField: "wired.federation.reaction_authors") ?? []).prefix(LinkLimits.reactionAuthors) {
+            let parts = item.split(separator: " ", maxSplits: 1)
+            guard parts.count == 2, let user = Data(hexadecimal: String(parts[0])).flatMap({ seal?.user($0) }) else { continue }
+            users[LinkLimits.line(String(parts[1]), 64), default: []].insert(user)
+        }
+        return (message.stringList(forField: "wired.federation.reactions") ?? []).prefix(LinkLimits.reactions).compactMap { item in
             let parts = item.split(separator: " ", maxSplits: 1)
             guard parts.count == 2, let count = UInt32(parts[0]), count > 0 else { return nil }
             let emoji = LinkLimits.line(String(parts[1]), 64)
-            return emoji.isEmpty ? nil : RelayedPost.Reaction(emoji: emoji, count: count)
+            return emoji.isEmpty ? nil : RelayedPost.Reaction(emoji: emoji, count: count, users: users[emoji] ?? [])
         }
     }
 }
@@ -184,6 +195,20 @@ struct LinkPace {
         self.perSecond = perSecond
         self.burst = burst
         self.available = burst
+    }
+
+    /// What a message counts for: more when it carries much.
+    static func cost(of message: P7Message) -> Double {
+        let text = message.string(forField: "wired.board.text")?.utf8.count ?? 0
+        let icon = message.data(forField: "wired.user.icon")?.count ?? 0
+        return 1 + Double(text + icon) / 16384
+    }
+
+    /// `false` when it is too much for now: nothing is spent.
+    mutating func accepts(_ cost: Double, now: Date = Date()) -> Bool {
+        let wait = spend(cost, now: now)
+        if wait > 0 { available += cost }
+        return wait == 0
     }
 
     /// How long to wait before going on.

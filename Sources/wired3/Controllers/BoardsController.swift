@@ -27,6 +27,8 @@ public struct BoardSearchResult {
     public let postDate: Date
     public let editDate: Date?
     public let snippet: String
+    /// Name of the linked server the author is a user of.
+    public var origin: String?
 }
 
 private struct BoardSearchRow {
@@ -216,10 +218,21 @@ public class BoardsController {
             for statement in sql where sqlite3_exec(db, statement, nil, nil, nil) != SQLITE_OK {
                 return false
             }
+            self.addOriginColumns(db: db)
 
             self.hasSearchFTS5 = self.createBoardSearchIndexIfNeeded(db: db)
 
             return true
+        }
+    }
+
+    /// The linked server that the author of a thread or a post is a user of. Tables of before have no such column.
+    private func addOriginColumns(db: OpaquePointer) {
+        for table in ["board_threads", "board_posts"] {
+            var statement: OpaquePointer?
+            let isThere = sqlite3_prepare_v2(db, "SELECT origin FROM \(table) LIMIT 0;", -1, &statement, nil) == SQLITE_OK
+            sqlite3_finalize(statement)
+            if !isThere { _ = sqlite3_exec(db, "ALTER TABLE \(table) ADD COLUMN origin TEXT;", nil, nil, nil) }
         }
     }
 
@@ -429,7 +442,7 @@ public class BoardsController {
 
             var threadStatement: OpaquePointer?
             let threadQuery = """
-                SELECT uuid, board_path, subject, text, nick, login, post_date, edit_date, icon
+                SELECT uuid, board_path, subject, text, nick, login, post_date, edit_date, icon, origin
                 FROM board_threads
                 ORDER BY post_date ASC;
                 """
@@ -452,7 +465,8 @@ public class BoardsController {
                         nick: String(cString: nickC),
                         login: String(cString: loginC),
                         postDate: Date(timeIntervalSince1970: sqlite3_column_double(threadStatement, 6)),
-                        icon: dataColumn(statement: threadStatement, index: 8)
+                        icon: dataColumn(statement: threadStatement, index: 8),
+                        origin: sqlite3_column_text(threadStatement, 9).map { String(cString: $0) }
                     )
                     if sqlite3_column_type(threadStatement, 7) != SQLITE_NULL {
                         thread.editDate = Date(timeIntervalSince1970: sqlite3_column_double(threadStatement, 7))
@@ -466,7 +480,7 @@ public class BoardsController {
 
             var postStatement: OpaquePointer?
             let postQuery = """
-                SELECT uuid, thread_uuid, text, nick, login, post_date, edit_date, icon
+                SELECT uuid, thread_uuid, text, nick, login, post_date, edit_date, icon, origin
                 FROM board_posts
                 ORDER BY post_date ASC, rowid ASC;
                 """
@@ -487,7 +501,8 @@ public class BoardsController {
                         nick: String(cString: nickC),
                         login: String(cString: loginC),
                         postDate: Date(timeIntervalSince1970: sqlite3_column_double(postStatement, 5)),
-                        icon: dataColumn(statement: postStatement, index: 7)
+                        icon: dataColumn(statement: postStatement, index: 7),
+                        origin: sqlite3_column_text(postStatement, 8).map { String(cString: $0) }
                     )
                     if sqlite3_column_type(postStatement, 6) != SQLITE_NULL {
                         post.editDate = Date(timeIntervalSince1970: sqlite3_column_double(postStatement, 6))
@@ -784,16 +799,21 @@ public class BoardsController {
     }
 
     /// Creates a new thread. Returns nil if the board does not exist.
+    /// - Parameters:
+    ///   - uuid: Its identifier, when it was chosen by the linked server it comes from.
+    ///   - origin: Name of that server.
     @discardableResult
     public func addThread(board: String,
                           subject: String,
                           text: String,
                           nick: String,
                           login: String,
-                          icon: Data? = nil) -> Thread? {
+                          icon: Data? = nil,
+                          uuid: String? = nil,
+                          origin: String? = nil) -> Thread? {
         return withLock {
-            guard boards[board] != nil else { return nil }
-            let uuid = UUID().uuidString.lowercased()
+            let uuid = canonicalUUID(uuid ?? UUID().uuidString)
+            guard boards[board] != nil, threads[uuid] == nil else { return nil }
             let thread = Thread(uuid: uuid,
                                      board: board,
                                      subject: subject,
@@ -801,12 +821,13 @@ public class BoardsController {
                                      nick: nick,
                                      login: login,
                                      postDate: Date(),
-                                     icon: icon)
+                                     icon: icon,
+                                     origin: origin)
             if let persisted = withDatabase({ db -> Bool? in
                 var statement: OpaquePointer?
                 let sql = """
-                    INSERT INTO board_threads(uuid, board_path, subject, text, nick, login, post_date, edit_date, icon)
-                    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?);
+                    INSERT INTO board_threads(uuid, board_path, subject, text, nick, login, post_date, edit_date, icon, origin)
+                    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                     """
                 guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
                 defer { sqlite3_finalize(statement) }
@@ -829,6 +850,7 @@ public class BoardsController {
                 } else {
                     sqlite3_bind_null(statement, 9)
                 }
+                if let origin { sqlite3_bind_text(statement, 10, origin, -1, SQLITE_TRANSIENT) }
                 return sqlite3_step(statement) == SQLITE_DONE
             }), !persisted {
                 return nil
@@ -967,29 +989,36 @@ public class BoardsController {
         return withLock { threads[canonicalUUID(threadUUID)]?.posts ?? [] }
     }
 
-    /// Adds a reply post to an existing thread.
+    func post(_ uuid: String) -> Post? {
+        withLock { posts[canonicalUUID(uuid)] }
+    }
+
+    /// Adds a reply post to an existing thread. `uuid` and `origin` are as for `addThread`.
     @discardableResult
     public func addPost(threadUUID: String,
                         text: String,
                         nick: String,
                         login: String,
-                        icon: Data? = nil) -> Post? {
+                        icon: Data? = nil,
+                        uuid: String? = nil,
+                        origin: String? = nil) -> Post? {
         return withLock {
             let threadKey = canonicalUUID(threadUUID)
-            guard let thread = threads[threadKey] else { return nil }
-            let uuid = UUID().uuidString.lowercased()
+            let uuid = canonicalUUID(uuid ?? UUID().uuidString)
+            guard let thread = threads[threadKey], posts[uuid] == nil else { return nil }
             let post = Post(uuid: uuid,
                                  thread: threadKey,
                                  text: text,
                                  nick: nick,
                                  login: login,
                                  postDate: Date(),
-                                 icon: icon)
+                                 icon: icon,
+                                 origin: origin)
             if let persisted = withDatabase({ db -> Bool? in
                 var statement: OpaquePointer?
                 let sql = """
-                    INSERT INTO board_posts(uuid, thread_uuid, text, nick, login, post_date, edit_date, icon)
-                    VALUES(?, ?, ?, ?, ?, ?, ?, ?);
+                    INSERT INTO board_posts(uuid, thread_uuid, text, nick, login, post_date, edit_date, icon, origin)
+                    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?);
                     """
                 guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
                 defer { sqlite3_finalize(statement) }
@@ -1011,6 +1040,7 @@ public class BoardsController {
                 } else {
                     sqlite3_bind_null(statement, 8)
                 }
+                if let origin { sqlite3_bind_text(statement, 9, origin, -1, SQLITE_TRANSIENT) }
                 return sqlite3_step(statement) == SQLITE_DONE
             }), !persisted {
                 return nil
@@ -1139,12 +1169,18 @@ public class BoardsController {
 
             return self.finalizeBoardSearchResults(rows: rows, plan: plan, limit: limit)
         }) {
-            return results
+            return withLock { results.map(withOrigin) }
         }
 
         return withLock {
-            self.inMemorySearch(plan: plan, boardPaths: Set(scopedBoardPaths), limit: limit)
+            self.inMemorySearch(plan: plan, boardPaths: Set(scopedBoardPaths), limit: limit).map(withOrigin)
         }
+    }
+
+    private func withOrigin(_ result: BoardSearchResult) -> BoardSearchResult {
+        var result = result
+        result.origin = result.postUUID.map { posts[$0]?.origin } ?? threads[result.threadUUID]?.origin
+        return result
     }
 
     private func finalizeBoardSearchResults(rows: [BoardSearchRow], plan: BoardSearchQueryPlan, limit: Int) -> [BoardSearchResult] {

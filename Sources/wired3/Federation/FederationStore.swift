@@ -197,7 +197,17 @@ final class FederationStore {
         }
     }
 
-    func setShares(of board: String, with links: Set<String>) throws {
+    /// The shared boards where the users of a linked server may write, by number of link.
+    func writableShares() throws -> [String: Set<String>] {
+        try queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT peer_id, board_path FROM federation_shares WHERE writable").reduce(into: [:]) {
+                $0[$1["peer_id"], default: []].insert($1["board_path"])
+            }
+        }
+    }
+
+    /// - Parameter writable: `nil` leaves the shares that exist as they are, and makes the others read only.
+    func setShares(of board: String, with links: Set<String>, writable: Bool? = nil) throws {
         try queue.write { db in
             let current = Set(try String.fetchAll(db, sql: "SELECT peer_id FROM federation_shares WHERE board_path = ?", arguments: [board]))
             for link in current.subtracting(links) {
@@ -206,6 +216,9 @@ final class FederationStore {
             for link in links.subtracting(current) {
                 try db.execute(sql: "INSERT INTO federation_shares (id, peer_id, board_path) VALUES (?, ?, ?)",
                                arguments: [UUID().uuidString.lowercased(), link, board])
+            }
+            if let writable {
+                try db.execute(sql: "UPDATE federation_shares SET writable = ? WHERE board_path = ?", arguments: [writable, board])
             }
         }
     }

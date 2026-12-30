@@ -9,6 +9,8 @@ struct RemoteBoards: Equatable {
         let path: String
         /// Identifier of the share it belongs to.
         let share: String
+        /// Whether the users of this server may write in it.
+        var isWritable = false
     }
 
     private(set) var boards: [Entry] = []
@@ -22,17 +24,18 @@ struct RemoteBoards: Equatable {
         let ids = message.stringList(forField: "wired.federation.share_ids") ?? []
         let shown = message.stringList(forField: "wired.federation.share_paths") ?? []
         guard ids.count == shown.count else { return }
+        let writable = Set((message.stringList(forField: "wired.federation.writable_paths") ?? []).prefix(LinkLimits.boards))
         for (id, path) in zip(ids, shown).prefix(LinkLimits.boards) {
             guard let share = LinkLimits.uuid(id), let path = LinkLimits.boardPath(path), paths.insert(path).inserted else { continue }
-            boards.append(Entry(path: path, share: share))
+            boards.append(Entry(path: path, share: share, isWritable: writable.contains(path)))
         }
     }
 
     /// Reads one of `wired.federation.thread_headers`.
     /// - Returns: `false` when there are more than any server lists.
-    mutating func add(_ message: P7Message) -> Bool {
+    mutating func add(_ message: P7Message, seal: AuthorSeal? = nil) -> Bool {
         guard threads.count < LinkLimits.threads else { return false }
-        if let header = ThreadHeader(from: message) { put(header) }
+        if let header = ThreadHeader(from: message, seal: seal) { put(header) }
         return true
     }
 
@@ -40,6 +43,10 @@ struct RemoteBoards: Equatable {
     var topLevel: [String] { boards.map(\.path).filter { !$0.contains("/") } }
 
     func contains(board: String) -> Bool { paths.contains(board) }
+
+    func isWritable(_ board: String) -> Bool { boards.contains { $0.path == board && $0.isWritable } }
+
+    var writable: [String] { boards.filter(\.isWritable).map(\.path) }
 
     /// Adds a thread or replaces it. The one that was quiet for longest leaves when there are too many.
     /// - Returns: `false` when it is in no shared board.

@@ -23,6 +23,10 @@ final class FederationController {
         var isAvailable = false
         /// Identifiers of the shares, by path of board.
         var shares: [String: String] = [:]
+        /// Those where its users may write.
+        var writable: Set<String> = []
+        /// What was sent to it and not answered: the identifier it was sent with, by what it says.
+        var unanswered: [String: String] = [:]
         var outgoing: OutgoingLink?
         var incoming: IncomingLink?
     }
@@ -37,6 +41,8 @@ final class FederationController {
         var invitationsInUse: Set<String> = []
         /// Names of the servers that can read each board of this one, by path.
         var sharedWith: [String: [String]] = [:]
+        /// How fast each user writes to other servers, by number of account.
+        var writers: [Int64: LinkPace] = [:]
         var isRunning = false
     }
 
@@ -84,6 +90,7 @@ final class FederationController {
             }
             try store.purge()
             let shares = try store.shares()
+            let writable = try store.writableShares()
             let servers = try store.servers()
             let invitations = try store.pendingInvitations()
             guard !servers.isEmpty || !invitations.isEmpty else {
@@ -96,6 +103,7 @@ final class FederationController {
                 for server in servers {
                     var link = Link(server: server)
                     link.shares = shares[server.id] ?? [:]
+                    link.writable = writable[server.id] ?? []
                     state.links[server.id] = link
                 }
             }
