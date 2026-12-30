@@ -257,8 +257,7 @@ extension FederationController {
     ///
     /// A server that is linked already, known by its identity, keeps its place: what is shared with it,
     /// and what the administrator did with its branch.
-    /// - Parameter invitation: The one it accepted. `nil` on the side that accepts, where the
-    ///   administrator has just seen the name of the other server: nothing more to ask.
+    /// - Parameter invitation: The one it accepted. `nil` on the side that accepts.
     private func record(id: String, secret: Data, name: String, address: ServerAddress, fingerprints: ServerFingerprints, invitation: String?) -> Bool {
         work.sync {
             guard read({ $0.isRunning && $0.links[id] == nil }) else { return false }
@@ -266,8 +265,8 @@ extension FederationController {
             let cleaned = LinkLimits.line(name)
             let name = cleaned.isEmpty ? address.host : cleaned
             var server = LinkedServer(id: id, secret: secret, name: name, address: address, fingerprints: fingerprints,
-                                      shown: invitation == nil || former?.server.shown == true, offered: former?.server.offered ?? 0,
-                                      offeredFolders: former?.server.offeredFolders ?? 0,
+                                      shown: former?.server.isHidden != true, isHidden: former?.server.isHidden ?? false,
+                                      offered: former?.server.offered ?? 0, offeredFolders: former?.server.offeredFolders ?? 0,
                                       branch: former?.server.branch ?? LinkedServer.Branch(name: ""))
             if former == nil { server.branch.name = freeBranchName(for: server) }
             // Its place among the links too.

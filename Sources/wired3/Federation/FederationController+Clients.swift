@@ -219,6 +219,7 @@ extension FederationController {
         let before = branch(server.id)
         change { state in
             state.links[server.id]?.server.shown = server.shown
+            state.links[server.id]?.server.isHidden = !server.shown
             state.links[server.id]?.server.branch = server.branch
         }
         announce(from: before, to: branch(server.id))
@@ -230,7 +231,7 @@ extension FederationController {
     /// - Returns: `false` when there is no such link.
     func show(_ id: String, _ isShown: Bool = true) throws -> Bool {
         guard var server = link(id)?.server else { return false }
-        guard server.shown != isShown else { return true }
+        guard server.shown != isShown || server.isHidden == isShown else { return true }
         server.shown = isShown
         guard isShown else {
             try store.setBranch(server.branch, shown: false, of: id)

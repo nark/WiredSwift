@@ -420,8 +420,6 @@ final class FederationChatTests: SerializedIntegrationTestCase {
         let sailor = try harbor.signIn()
         defer { sailor.close() }
         let ids = [try link(), try link(harbor, sailor)]
-        try worker.ask("wired.federation.show_link", ["wired.federation.link": ids[0]])
-        try sailor.ask("wired.federation.show_link", ["wired.federation.link": ids[1]])
         try gardener.share(chat: 1, with: ids)
         let chats = try [worker!, sailor].map { try XCTUnwrap($0.hear("wired.chat.public_chat_created").uint32(forField: "wired.chat.id")) }
         try gardener.join(1)

@@ -80,4 +80,11 @@ extension WiredMigrations {
             t.primaryKey(["fingerprint", "uuid"])
         }
     }
+
+    // v27: Whether an administrator hid what a linked server shares. Links that are not shown stay so.
+    static func v27(_ db: Database) throws {
+        try db.alter(table: "federation_peers") { t in
+            t.add(column: "hidden", .boolean).notNull().defaults(to: false)
+        }
+    }
 }

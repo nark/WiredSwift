@@ -87,9 +87,8 @@ final class FederationIntegrationTests: SerializedIntegrationTestCase {
         XCTAssertEqual(there.string(forField: "wired.federation.name"), "Integration Test Server")
         XCTAssertEqual(there.string(forField: "wired.federation.address"), gardenAddress)
         XCTAssertEqual(there.string(forField: "wired.federation.fingerprint"), App.serverController.serverIdentity?.fingerprint)
-        // The one that accepted has seen the name of the other; the one that invited has not yet.
         XCTAssertEqual(here.bool(forField: "wired.federation.shown"), true)
-        XCTAssertEqual(there.bool(forField: "wired.federation.shown"), false)
+        XCTAssertEqual(there.bool(forField: "wired.federation.shown"), true)
         try eventually("both servers are connected") { try state(gardener) == 0 && state(worker) == 0 }
         _ = try worker.hear("wired.federation.links_changed")
 
@@ -365,7 +364,6 @@ final class FederationIntegrationTests: SerializedIntegrationTestCase {
     func testBoardWhoseSharesCannotBeRemovedIsNotSentAnyMore() throws {
         try link()
         let link = try XCTUnwrap(gardener.links().first?.uuid(forField: "wired.federation.link"))
-        try worker.ask("wired.federation.show_link", ["wired.federation.link": link])
         try gardener.addBoard("Seeds")
         try gardener.share("Seeds", with: [link])
         try eventually("it is there") { try worker.boards().contains { $0.hasSuffix("/Seeds") } }
@@ -749,16 +747,36 @@ final class FederationIntegrationTests: SerializedIntegrationTestCase {
 
     // MARK: - The branch
 
-    func testInviterShowsOnceThenOwnsTheBranch() throws {
+    /// Hidden on purpose, it stays so; a link of before, that nobody had shown yet, does not.
+    func testLinkedAgainAfterItWasHidden() throws {
+        func linkAgain() throws -> LinkedServer {
+            let code = try XCTUnwrap(gardener.invite(address: gardenAddress).string(forField: "wired.federation.code"))
+            try worker.ask("wired.federation.accept_invitation", ["wired.federation.code": code, "wired.federation.address": workshop.address])
+            return try XCTUnwrap(App.federationController.currentLinks.first?.server)
+        }
+        let first = try linkAgain()
+        XCTAssertTrue(first.shown)
+        try App.databaseController.dbQueue.write { try $0.execute(sql: "UPDATE federation_peers SET shown = 0") }
+        App.federationController.change { $0.links[first.id]?.server.shown = false }
+        let second = try linkAgain()
+        XCTAssertTrue(second.shown)
+        try gardener.ask("wired.federation.show_link", ["wired.federation.link": second.id, "wired.federation.shown": false])
+        XCTAssertEqual(try App.federationController.store.servers().map(\.isHidden), [true])
+        let third = try linkAgain()
+        XCTAssertFalse(third.shown)
+        XCTAssertEqual(try App.federationController.store.servers().map(\.shown), [false])
+        try gardener.ask("wired.federation.show_link", ["wired.federation.link": third.id])
+        XCTAssertTrue(try linkAgain().shown)
+    }
+
+    func testTheServerThatInvitedOwnsTheBranch() throws {
         let link = try self.link()
-        // Shared Garden accepted: here it is the other way round, The Workshop has to click.
+        // Shared Garden accepted: here it is the other way round.
         try gardener.addBoard("Seeds")
         try gardener.addThread("Tomatoes", in: "Seeds")
         try gardener.share("Seeds", with: [link])
-        try eventually("the offer is known") { try worker.links().first?.uint32(forField: "wired.federation.offered") == 1 }
-        XCTAssertFalse(try worker.boards().contains { $0.hasPrefix("Shared by") })
-        try worker.ask("wired.federation.show_link", ["wired.federation.link": link])
         let root = "Shared by Integration Test Server"
+        try eventually("it is there at once") { try worker.boards().contains(root + "/Seeds") }
         XCTAssertEqual(try worker.subjects(in: root + "/Seeds"), ["Tomatoes"])
 
         try worker.ask("wired.board.rename_board", ["wired.board.board": root, "wired.board.new_board": "Garden"])

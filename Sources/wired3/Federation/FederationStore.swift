@@ -68,6 +68,9 @@ struct LinkedServer: Equatable {
     var createdAt = Date()
     /// Whether what it shares is shown to the users.
     var shown: Bool
+    /// Whether an administrator hid it. Not shown without that: a link of when the server that invited had to
+    /// show it first.
+    var isHidden = false
     /// How many boards it shares, as last known: tells a branch that is away from one that is empty.
     var offered = 0
     /// How many folders.
@@ -118,8 +121,8 @@ final class FederationStore {
                       let fingerprints = ServerFingerprints(identity: row["fingerprint"], postQuantum: row["fingerprint_pq"]) else { return nil }
                 return LinkedServer(
                     id: row["id"], secret: row["secret"], name: row["name"], address: address, fingerprints: fingerprints,
-                    status: status, createdAt: Date(timeIntervalSince1970: row["created_at"]), shown: row["shown"], offered: row["offered"],
-                    offeredFolders: row["offered_folders"],
+                    status: status, createdAt: Date(timeIntervalSince1970: row["created_at"]), shown: row["shown"], isHidden: row["hidden"],
+                    offered: row["offered"], offeredFolders: row["offered_folders"],
                     branch: LinkedServer.Branch(name: row["branch_name"], owner: row["branch_owner"], group: row["branch_group"],
                                                 ownerRead: row["branch_owner_read"], groupRead: row["branch_group_read"],
                                                 everyoneRead: row["branch_everyone_read"]))
@@ -145,7 +148,7 @@ final class FederationStore {
             let values: [String: DatabaseValueConvertible?] = [
                 "id": server.id, "secret": server.secret, "name": server.name, "address": server.address.description,
                 "fingerprint": server.fingerprints.identity, "fingerprint_pq": server.fingerprints.postQuantum, "status": server.status.rawValue,
-                "created_at": server.createdAt.timeIntervalSince1970, "shown": server.shown, "offered": server.offered,
+                "created_at": server.createdAt.timeIntervalSince1970, "shown": server.shown, "hidden": server.isHidden, "offered": server.offered,
                 "offered_folders": server.offeredFolders, "branch_name": branch.name,
                 "branch_owner": branch.owner, "branch_group": branch.group, "branch_owner_read": branch.ownerRead,
                 "branch_group_read": branch.groupRead, "branch_everyone_read": branch.everyoneRead
@@ -181,9 +184,9 @@ final class FederationStore {
     func setBranch(_ branch: LinkedServer.Branch, shown: Bool, of id: String) throws {
         try queue.write { db in
             try db.execute(sql: """
-                UPDATE federation_peers SET shown = ?, branch_name = ?, branch_owner = ?, branch_group = ?,
+                UPDATE federation_peers SET shown = ?, hidden = ?, branch_name = ?, branch_owner = ?, branch_group = ?,
                        branch_owner_read = ?, branch_group_read = ?, branch_everyone_read = ? WHERE id = ?
-                """, arguments: [shown, branch.name, branch.owner, branch.group, branch.ownerRead, branch.groupRead, branch.everyoneRead, id])
+                """, arguments: [shown, !shown, branch.name, branch.owner, branch.group, branch.ownerRead, branch.groupRead, branch.everyoneRead, id])
         }
     }
 

@@ -1761,7 +1761,7 @@
         </p7:field>
         <p7:field name="wired.federation.shown" type="bool" id="12014" version="3.6">
             <p7:documentation>
-                Whether what the linked server shares is shown to the users of this one.
+                Whether what the linked server shares is shown to the users of this one. True for a new link.
             </p7:documentation>
         </p7:field>
         <p7:field name="wired.federation.offered" type="uint32" id="12015" version="3.6">

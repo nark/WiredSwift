@@ -79,6 +79,7 @@ enum WiredMigrations {
         migrator.registerMigration("v24_federation_writing", migrate: WiredMigrations.v24)
         migrator.registerMigration("v25_federation_chats", migrate: WiredMigrations.v25)
         migrator.registerMigration("v26_federation_written", migrate: WiredMigrations.v26)
+        migrator.registerMigration("v27_federation_hidden", migrate: WiredMigrations.v27)
     }
 
     static func v2(_ db: Database) throws {
