@@ -63,6 +63,16 @@ public class ServerIdentity: ServerIdentityProvider {
         try? postQuantumKey?.signature(for: data, context: P7Socket.postQuantumIdentityContext)
     }
 
+    /// Proves to a linked server, within one session, who is connecting. `nil` without a
+    /// post-quantum identity: links need both.
+    public func linkProof(for statement: LinkStatement) -> LinkProof? {
+        guard let postQuantumKey,
+              let signature = try? privateKey.signature(for: statement.data),
+              let postQuantumSignature = try? postQuantumKey.signature(for: statement.data, context: LinkProof.context) else { return nil }
+        return LinkProof(identityKey: identityPublicKey, postQuantumIdentityKey: postQuantumKey.publicKey,
+                         signature: signature.rawRepresentation, postQuantumSignature: postQuantumSignature)
+    }
+
     /// Loads the post-quantum identity key, or creates it on first use.
     private static func loadOrCreatePostQuantumKey(at path: String) -> WiredMLDSA65.PrivateKey? {
         let url = URL(fileURLWithPath: path)

@@ -392,6 +392,9 @@ public class P7Socket: NSObject {
     /// What both peers must have seen of the handshake for their keys to match.
     private var keyScheduleContext: Data?
 
+    /// What `exportedKey(label:)` derives from. Known to the two ends of this session only.
+    private var exportSecret: Data?
+
     /// Checksum key of the receiving direction, when it differs from the sending one.
     private var receiveDigest: Digest?
 
@@ -438,7 +441,8 @@ public class P7Socket: NSObject {
     /// treat this as a signal to force the user to change their password after login.
     public var isLegacyAuth: Bool = false
     /// Set when the key exchange failed because the password did not match: the server counts it
-    /// as a failed login, as it does for one refused by wired.send_login.
+    /// as a failed login, as it does for one refused by wired.send_login. On the side that
+    /// connects, it is set when the server hung up on the proof of the password, which is all it says.
     public private(set) var rejectedPassword: Bool = false
 
     /// Server-side: provides the persistent identity key for TOFU signing.
@@ -1986,8 +1990,16 @@ public class P7Socket: NSObject {
 
 
         // Step 9: receive acknowledge, verify server signature
-        let acknowledgeMsg = try self.readHandshakeReply()
+        let acknowledgeMsg: P7Message
+        do {
+            acknowledgeMsg = try self.readHandshakeReply()
+        } catch let error as Socket.Error {
+            // The connection was closed on the proof: a wrong password is told in no other way.
+            self.rejectedPassword = true
+            throw error
+        }
         if acknowledgeMsg.name == "p7.encryption.authentication_error" {
+            self.rejectedPassword = true
             let message = "Authentication failed for '\(self.username)'"
             Logger.error(message)
             throw P7SocketError.keyExchangeFailed(message)
@@ -2017,6 +2029,7 @@ public class P7Socket: NSObject {
             throw P7SocketError.keyExchangeFailed(message)
         }
         try self.installSessionDigests(key: derivedKey2, salt: clientPassword2, stage: "final", isClient: true)
+        self.installExportSecret(salt: clientPassword2)
         do {
             self.sslCipher = try self.sessionCipher(key: derivedKey2, iv: derivedIV2, salt: clientPassword2, stage: "final", isClient: true)
         } catch let error {
@@ -2300,6 +2313,7 @@ public class P7Socket: NSObject {
             throw P7SocketError.keyExchangeFailed(message)
         }
         try self.installSessionDigests(key: derivedKey2, salt: serverPassword2Data, stage: "final", isClient: false)
+        self.installExportSecret(salt: serverPassword2Data)
         do {
             self.sslCipher = try self.sessionCipher(key: derivedKey2, iv: derivedIV2, salt: serverPassword2Data, stage: "final", isClient: false)
         } catch let error {
@@ -2385,6 +2399,7 @@ public class P7Socket: NSObject {
     /// messages have been exchanged.
     private func settleKeySchedule(clientVersion: String, serverVersion: String, clientProtocol: String, serverProtocol: String) throws {
         self.receiveDigest = nil
+        self.exportSecret = nil
         self.usesPostQuantumKeyExchange = false
         self.serverPostQuantumFingerprint = nil
         self.kemPrivateKey = nil
@@ -2482,6 +2497,24 @@ public class P7Socket: NSObject {
         }
         self.digest = Digest(type: self.checksum, key: keys[isClient ? 0 : 1].hexEncodedString())
         self.receiveDigest = Digest(type: self.checksum, key: keys[isClient ? 1 : 0].hexEncodedString())
+    }
+
+    private func installExportSecret(salt: Data) {
+        guard var info = self.keyScheduleContext else { return }
+        info.append(0x1f)
+        info.append(Data("export".utf8))
+        self.exportSecret = self.ecdh?.derivedKeyMaterial(withSalt: salt, info: info, count: 32)
+    }
+
+    /// 32 bytes that only the two ends of this session can compute, different for each session and
+    /// each `label`, and that say nothing of the keys of the session. A signature that covers them
+    /// is worth nothing on any other connection.
+    ///
+    /// `nil` before the key exchange is over, and with a peer older than P7 1.4.
+    public func exportedKey(label: String) -> Data? {
+        guard self.encryptionEnabled, let exportSecret else { return nil }
+        let code = HMAC<SHA256>.authenticationCode(for: Data(label.utf8), using: SymmetricKey(data: exportSecret))
+        return Data(code)
     }
 
     /// Reads what the server answers while connecting. A server that stops answering in the
