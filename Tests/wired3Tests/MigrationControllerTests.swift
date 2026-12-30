@@ -78,6 +78,28 @@ final class MigrationControllerTests: XCTestCase {
         XCTAssertNil(user!.passwordSalt, "Migrated user must have no salt yet")
     }
 
+    /// It had no effect in many servers, and would show the name of the account.
+    func testTheRightNotToChangeTheirNickIsNotImported() throws {
+        let tempDir = try makeTemporaryDirectory()
+        addTeardownBlock { try? FileManager.default.removeItem(at: tempDir) }
+        let source = tempDir.appendingPathComponent("wired25.sqlite")
+        try makeWired25DB(at: source, users: [("alice", String(repeating: "a", count: 40))])
+        try DatabaseQueue(path: source.path).write { db in
+            try db.execute(sql: "INSERT INTO groups (name) VALUES ('readers')")
+            for table in ["users", "groups"] {
+                try db.execute(sql: "ALTER TABLE \(table) ADD COLUMN user_cannot_set_nick INTEGER DEFAULT 1")
+                try db.execute(sql: "UPDATE \(table) SET user_get_info = 1")
+            }
+        }
+        let database = makeDatabaseController(tempDir: tempDir)
+        _ = try MigrationController(sourcePath: source.path, dbQueue: database.dbQueue, overwrite: false).run()
+        for table in ["user_privileges", "group_privileges"] {
+            let names = try database.dbQueue.read { try String.fetchAll($0, sql: "SELECT name FROM \(table) WHERE value = 1") }
+            XCTAssertTrue(names.contains("wired.account.user.get_info"), table)
+            XCTAssertFalse(names.contains("wired.account.user.cannot_set_nick"), table)
+        }
+    }
+
     func testMigratedUserSkippedWithoutOverwrite() throws {
         let tempDir = try makeTemporaryDirectory()
         addTeardownBlock { try? FileManager.default.removeItem(at: tempDir) }

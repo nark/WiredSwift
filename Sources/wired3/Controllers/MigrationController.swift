@@ -34,7 +34,8 @@ public final class MigrationController {
         ("user_disconnect_users",               "wired.account.user.disconnect_users"),
         ("user_ban_users",                      "wired.account.user.ban_users"),
         ("user_cannot_be_disconnected",         "wired.account.user.cannot_be_disconnected"),
-        ("user_cannot_set_nick",                "wired.account.user.cannot_set_nick"),
+        // Without "user_cannot_set_nick": those who have it would be seen under the name of their account, often their
+        // real one. An administrator gives it again to those it is meant for.
         ("user_get_users",                      "wired.account.user.get_users"),
         ("chat_kick_users",                     "wired.account.chat.kick_users"),
         ("chat_set_topic",                      "wired.account.chat.set_topic"),

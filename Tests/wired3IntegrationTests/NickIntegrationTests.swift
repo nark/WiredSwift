@@ -84,6 +84,39 @@ final class NickIntegrationTests: SerializedIntegrationTestCase {
         }
     }
 
+    /// It takes something away: who edits accounts may give it without having it, and still look after those that have it.
+    func testWhoEditsAccountsMayHaveSomebodyKeepTheirNick() throws {
+        let right = "wired.account.user.cannot_set_nick", raise = "wired.account.account.raise_account_privileges", other = "wired.account.user.ban_users"
+        runtime.ensurePrivilegedUser(username: "editor", password: "secret", without: [raise, other])
+        let editor = try signIn("Editor", as: "editor")
+        defer { editor.close() }
+        func holds(_ user: String) -> Bool? { App.usersController.userWithPrivileges(withUsername: user)?.hasPrivilege(name: right) }
+
+        XCTAssertNil(try editor.refusal("wired.account.create_user", ["wired.account.name": "one", "wired.account.password": "x".sha256(), right: true]))
+        XCTAssertNil(try editor.refusal("wired.account.create_user", ["wired.account.name": "two", "wired.account.password": "x".sha256()]))
+        XCTAssertEqual(holds("one"), true)
+        XCTAssertEqual(holds("two"), false)
+        XCTAssertNil(try editor.refusal("wired.account.edit_user", ["wired.account.name": "two", right: true]))
+        XCTAssertEqual(holds("two"), true)
+        XCTAssertNil(try editor.refusal("wired.account.create_group", ["wired.account.name": "readers", right: true]))
+        XCTAssertNil(try editor.refusal("wired.account.create_group", ["wired.account.name": "writers"]))
+        XCTAssertNil(try editor.refusal("wired.account.edit_group", ["wired.account.name": "writers", right: true]))
+        let groups = try App.databaseController.dbQueue.read { db in
+            try String.fetchAll(db, sql: """
+                SELECT groups.name FROM groups JOIN group_privileges ON group_id = groups.id WHERE group_privileges.name = ? AND value = 1 ORDER BY groups.name
+                """, arguments: [right])
+        }
+        XCTAssertEqual(groups, ["readers", "writers"])
+
+        // The others are still not theirs to give.
+        for (message, name) in [("create_user", "three"), ("edit_user", "two"), ("create_group", "bans"), ("edit_group", "writers")] {
+            var fields: [String: Any] = ["wired.account.name": name, other: true]
+            if message == "create_user" { fields["wired.account.password"] = "x".sha256() }
+            XCTAssertEqual(try editor.refusal("wired.account." + message, fields), "permission_denied", message)
+        }
+        XCTAssertNil(try editor.refusal("wired.account.delete_user", ["wired.account.name": "one", "wired.account.disconnect_users": false]))
+    }
+
     func testTheFirstAdministratorMayChangeTheirs() throws {
         let admin = try XCTUnwrap(App.usersController.userWithPrivileges(withUsername: "admin"))
         XCTAssertTrue(admin.hasPrivilege(name: "wired.account.account.edit_users"))

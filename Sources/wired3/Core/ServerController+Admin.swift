@@ -632,9 +632,7 @@ extension ServerController {
             }
             guard field.type == .bool else { continue }
             if let value = message.bool(forField: privilege) {
-                if value
-                    && !requestingUser.hasPrivilege(name: privilege)
-                    && !requestingUser.hasPrivilege(name: "wired.account.account.raise_account_privileges") {
+                if value, !mayGrant(privilege, as: requestingUser) {
                     deniedPrivilegeGrant = true
                     privilegesSaved = false
                     continue
@@ -696,9 +694,7 @@ extension ServerController {
             }
             guard field.type == .bool else { continue }
             if let value = message.bool(forField: privilege) {
-                if value
-                    && !requestingUser.hasPrivilege(name: privilege)
-                    && !requestingUser.hasPrivilege(name: "wired.account.account.raise_account_privileges") {
+                if value, !mayGrant(privilege, as: requestingUser) {
                     deniedPrivilegeGrant = true
                     privilegesSaved = false
                     continue
@@ -881,9 +877,7 @@ extension ServerController {
             case .bool:
                 if let value = message.bool(forField: privilege) {
                     // SECURITY (FINDING_F_006): Cannot grant a privilege the editing user does not possess
-                    if value == true
-                        && !requestingUser.hasPrivilege(name: privilege)
-                        && !requestingUser.hasPrivilege(name: "wired.account.account.raise_account_privileges") {
+                    if value, !mayGrant(privilege, as: requestingUser) {
                         deniedPrivilegeGrant = true
                         continue
                     }
@@ -987,9 +981,7 @@ extension ServerController {
             switch field.type {
             case .bool:
                 if let value = message.bool(forField: privilege) {
-                    if value == true
-                        && !requestingUser.hasPrivilege(name: privilege)
-                        && !requestingUser.hasPrivilege(name: "wired.account.account.raise_account_privileges") {
+                    if value, !mayGrant(privilege, as: requestingUser) {
                         deniedPrivilegeGrant = true
                         continue
                     }
@@ -1292,11 +1284,17 @@ extension ServerController {
         if requestingUser.hasPrivilege(name: "wired.account.account.raise_account_privileges") { return true }
 
         for privilege in spec?.accountPrivileges ?? [] where spec?.fieldsByName[privilege]?.type == .bool {
-            if account.hasPrivilege(name: privilege) && !requestingUser.hasPrivilege(name: privilege) {
+            if account.hasPrivilege(name: privilege) && !mayGrant(privilege, as: requestingUser) {
                 return false
             }
         }
         return true
+    }
+
+    /// Nobody gives more than they have, without the right to raise privileges. One that takes something away is no gain.
+    private func mayGrant(_ privilege: String, as requestingUser: User) -> Bool {
+        privilege == "wired.account.user.cannot_set_nick" || requestingUser.hasPrivilege(name: privilege)
+            || requestingUser.hasPrivilege(name: "wired.account.account.raise_account_privileges")
     }
 
     private func accountPrivilegesIncludingColor() -> [String] {
