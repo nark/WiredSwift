@@ -598,6 +598,10 @@ extension ServerController {
         account.comment = message.string(forField: "wired.account.comment") ?? ""
         account.group = primaryGroup
         account.groups = secondaryGroups.joined(separator: ", ")
+        guard mayJoin(account.effectiveGroupNames(), as: requestingUser) else {
+            App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
+            return
+        }
         account.files = message.string(forField: "wired.account.files")
         account.creationTime = Date()
         account.modificationTime = account.creationTime
@@ -858,11 +862,16 @@ extension ServerController {
             }
             account.isLegacy = false
         }
+        let formerGroups = account.effectiveGroupNames()
         if let group = message.string(forField: "wired.account.group") {
             account.group = group
         }
         if let secondaryGroups = message.stringList(forField: "wired.account.groups") {
             account.groups = secondaryGroups.joined(separator: ", ")
+        }
+        guard mayJoin(Set(account.effectiveGroupNames()).subtracting(formerGroups), as: requestingUser) else {
+            App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
+            return
         }
 
         account.editedBy = requestingUser.username ?? ""
@@ -968,6 +977,11 @@ extension ServerController {
         if let newName = message.string(forField: "wired.account.new_name"), !newName.isEmpty, newName != name {
             if App.usersController.group(withName: newName) != nil {
                 App.serverController.replyError(client: client, error: "wired.error.account_exists", message: message)
+                return
+            }
+            // Accounts keep the name of a group that is gone: this one would take its place there.
+            guard mayJoin([name], as: requestingUser) else {
+                App.serverController.replyError(client: client, error: "wired.error.permission_denied", message: message)
                 return
             }
             account.name = newName
@@ -1295,6 +1309,14 @@ extension ServerController {
     private func mayGrant(_ privilege: String, as requestingUser: User) -> Bool {
         privilege == "wired.account.user.cannot_set_nick" || requestingUser.hasPrivilege(name: privilege)
             || requestingUser.hasPrivilege(name: "wired.account.account.raise_account_privileges")
+    }
+
+    /// To put somebody in a group is to give them all its rights. One that does not exist could be given some later.
+    private func mayJoin(_ groups: some Sequence<String>, as requestingUser: User) -> Bool {
+        groups.allSatisfy { name in
+            guard let group = App.usersController.groupWithPrivileges(withName: name) else { return false }
+            return group.privileges.allSatisfy { $0.value != true || mayGrant($0.name ?? "", as: requestingUser) }
+        }
     }
 
     private func accountPrivilegesIncludingColor() -> [String] {
