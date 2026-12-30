@@ -72,6 +72,13 @@ extension FederationController {
                 perform("record what a linked server shares") { try store.setOffered(count, of: id) }
             }
             let before = branch(id)
+            // While there was nothing to show, a board of this server may have taken the name.
+            if before == nil, count > 0, link.server.shown, boards.getBoardInfo(path: link.server.branch.name) != nil {
+                var server = link.server
+                server.branch.name = freeBranchName(for: server)
+                perform("rename the branch of a linked server") { try store.setBranch(server.branch, shown: true, of: id) }
+                change { $0.links[id]?.server.branch = server.branch }
+            }
             change { state in
                 state.links[id]?.server.offered = count
                 state.links[id]?.boards = received

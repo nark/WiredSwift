@@ -463,6 +463,40 @@ final class FederationIntegrationTests: SerializedIntegrationTestCase {
         XCTAssertNotEqual(try self.link(), link)
     }
 
+    func testBranchDoesNotCoverABoardOfThisServer() throws {
+        try worker.addBoard("Tools")
+        let link = try self.link()
+        try gardener.addBoard(branch)
+        let own = try gardener.addThread("Own", in: branch)
+        try worker.share("Tools", with: [link])
+        try eventually("the shared board is there under another name") { try gardener.boards().contains { $0.hasPrefix(branch + " (") && $0.hasSuffix("/Tools") } }
+        XCTAssertEqual(try gardener.subjects(in: branch), ["Own"])
+        XCTAssertEqual(try gardener.texts(own), ["Text"])
+    }
+
+    func testUnlinkingFromTheOrigin() throws {
+        let (link, _) = try share()
+        try worker.ask("wired.federation.unlink", ["wired.federation.link": link])
+        try eventually("the server that reads knows") { try gardener.links().isEmpty }
+        XCTAssertFalse(try gardener.boards().contains { $0.hasPrefix(branch) })
+        XCTAssertEqual(try worker.ask("wired.federation.get_shares", ["wired.board.board": "Tools"]).first?.stringList(forField: "wired.federation.links") ?? [], [])
+        XCTAssertEqual(try worker.subjects(in: "Tools"), ["Lathes"])
+    }
+
+    func testEventsAreRecorded() throws {
+        let (link, _) = try share()
+        try worker.share("Tools", with: [])
+        let cancelled = try XCTUnwrap(worker.invite(address: workshop.address).uuid(forField: "wired.federation.invitation"))
+        try worker.ask("wired.federation.cancel_invitation", ["wired.federation.invitation": cancelled])
+        try worker.ask("wired.federation.unlink", ["wired.federation.link": link])
+        let events = try worker.ask("wired.event.get_events", ["wired.event.last_event_count": UInt32(100)]).compactMap(WiredServerEventRecord.init(message:))
+        let garden = "\"Integration Test Server\" (\(gardenAddress))"
+        for text in ["Created an invitation for a server", "Cancelled an invitation for a server", "Linked with \(garden)", "Unlinked from \(garden)",
+                     "Shared \"Tools\" with \(garden)", "Stopped sharing \"Tools\" with \(garden)"] {
+            XCTAssertTrue(events.contains { $0.messageText == text }, text)
+        }
+    }
+
     func testUnlinkingFromTheOriginWhileTheOtherIsAway() throws {
         let (link, _) = try share()
         gardener.close()
@@ -495,6 +529,8 @@ final class FederationIntegrationTests: SerializedIntegrationTestCase {
         // The administrator undoes it and makes it again.
         try gardener.ask("wired.federation.unlink", ["wired.federation.link": link])
         XCTAssertEqual(try gardener.links().count, 0)
+        try self.link()
+        XCTAssertEqual(try worker.links().count, 1)
     }
 
     /// Whoever has the secret of a link, a copy of the database for instance, still needs the identity.

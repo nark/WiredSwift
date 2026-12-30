@@ -83,6 +83,28 @@ final class FederationHostileTests: SerializedIntegrationTestCase {
         _ = socket.write(message("wired.federation.thread_headers.done"))
     }
 
+    func testServerFromBeforeLinksIsRecognised() throws {
+        let path = try olderSpecification("3.5", without: ["3.6"], in: garden.rootURL)
+        let finished = expectation(description: "the older server is done")
+        DispatchQueue.global().async { [listener, identity] in
+            defer { finished.fulfill() }
+            guard let listener, let native = try? listener.accept() else { return }
+            let socket = P7Socket(socket: native, spec: P7Spec(withPath: path))
+            // It has no such account.
+            let accounts = Secret(UUID().uuidString)
+            socket.passwordProvider = accounts
+            socket.identityProvider = identity
+            XCTAssertNil(try? socket.accept(compression: .ALL, cipher: .SECURE_ONLY, checksum: .SECURE_ONLY))
+            socket.disconnect()
+            withExtendedLifetime(accounts) {}
+        }
+        let invitation = try XCTUnwrap(ServerInvitation(number: UUID(), token: Data(count: 32), address: server.address,
+                                                        fingerprints: server.fingerprints, name: "Old"))
+        XCTAssertEqual(try gardener.refusal("wired.federation.accept_invitation", ["wired.federation.code": invitation.code, "wired.federation.address": "a.example"]),
+                       "link_server_too_old")
+        wait(for: [finished], timeout: 10)
+    }
+
     func testTooManyThreadsEndTheConnection() throws {
         let socket = try acceptConnection()
         defer { socket.disconnect() }
