@@ -375,8 +375,107 @@ final class FederationIntegrationTests: SerializedIntegrationTestCase {
         try eventually("it is not sent any more") { try !worker.boards().contains { $0.hasSuffix("/Seeds") } }
         // It stays readable by all: a share that comes back after a restart gives nothing private away.
         XCTAssertEqual(App.boardsController.getBoardInfo(path: "Seeds")?.everyoneRead, true)
+        XCTAssertNil(try sharedWith("Seeds", gardener))
 
         try App.databaseController.dbQueue.write { try $0.execute(sql: "DROP TRIGGER broken") }
+    }
+
+    /// The names a board is said to be shared with, or `nil`.
+    private func sharedWith(_ board: String, _ client: TestClient) throws -> [String]? {
+        try client.ask("wired.board.get_boards").first { $0.string(forField: "wired.board.board") == board }?.stringList(forField: "wired.federation.shared_with")
+    }
+
+    /// The changes of boards heard since `forget()`, as "board: names".
+    private func changes(_ client: TestClient) throws -> [String] {
+        // What was sent before the answer has been heard.
+        _ = try client.boards()
+        return client.heard.filter { $0.name == "wired.board.board_info_changed" }.map { message in
+            let names = message.stringList(forField: "wired.federation.shared_with")
+            return "\(message.string(forField: "wired.board.board") ?? ""): \(names?.joined(separator: ", ") ?? "-")"
+        }
+    }
+
+    func testUsersKnowWhichBoardsAreReadElsewhere() throws {
+        let link = try self.link(), name = "Integration Test Server"
+        try worker.ask("wired.account.create_user", ["wired.account.name": "reader", "wired.account.password": "reader".sha256(),
+                                                     "wired.account.board.read_boards": true])
+        let reader = try TestClient(port: workshop.port, username: "reader", password: "reader")
+        defer { reader.close() }
+        let old = try TestClient(port: workshop.port, username: "admin", password: workshop.password,
+                                 specPath: olderSpecification("3.5", without: ["3.6"], in: garden.rootURL))
+        defer { old.close() }
+        for board in ["Tools", "Tools/Wood", "Tools/Wood/Oak", "Tools/Metal"] { try worker.addBoard(board) }
+        try worker.addBoard("Tools/Staff", everyone: false)
+        XCTAssertNil(try sharedWith("Tools", worker))
+        [worker, reader, old].forEach { $0?.forget() }
+
+        // Told once, whatever the number of boards.
+        try worker.share("Tools", with: [link])
+        XCTAssertEqual(try changes(worker), ["Tools: \(name)"])
+        XCTAssertEqual(try changes(reader), ["Tools: \(name)"])
+        XCTAssertEqual(try changes(old), [], "nothing new for an older client")
+        for board in ["Tools", "Tools/Wood", "Tools/Wood/Oak", "Tools/Metal"] { XCTAssertEqual(try sharedWith(board, reader), [name], board) }
+        XCTAssertNil(try sharedWith("Tools/Staff", worker))
+        XCTAssertNil(try sharedWith("Welcome", worker))
+
+        // A board added below says it at once.
+        [worker, reader, old].forEach { $0?.forget() }
+        try worker.addBoard("Tools/Glass")
+        XCTAssertEqual(try reader.hear("wired.board.board_added").stringList(forField: "wired.federation.shared_with"), [name])
+        try worker.addBoard("Tools/Safe", everyone: false)
+        XCTAssertNil(try reader.hear("wired.board.board_added").stringList(forField: "wired.federation.shared_with"))
+        XCTAssertEqual(try changes(reader), [])
+
+        // Whoever cannot read a board is not told about it.
+        try worker.share("Tools/Staff", with: [link])
+        XCTAssertEqual(try changes(worker), ["Tools/Staff: \(name)"])
+        XCTAssertEqual(try changes(reader), [])
+        try worker.share("Tools/Staff", with: [])
+
+        // Closing the one in the middle takes away what is below, with the only message there was before.
+        [worker, reader, old].forEach { $0?.forget() }
+        try worker.ask("wired.board.set_board_info", TestClient.permissions("Tools/Wood", everyone: false))
+        XCTAssertEqual(try changes(worker), ["Tools/Wood: -"])
+        XCTAssertEqual(try changes(old), ["Tools/Wood: -"])
+        XCTAssertNil(try sharedWith("Tools/Wood/Oak", worker))
+
+        worker.forget()
+        try worker.ask("wired.board.rename_board", ["wired.board.board": "Tools", "wired.board.new_board": "Machines"])
+        let renamed = try worker.hear("wired.board.board_info_changed")
+        XCTAssertEqual(renamed.string(forField: "wired.board.board"), "Machines")
+        XCTAssertEqual(renamed.stringList(forField: "wired.federation.shared_with"), [name])
+
+        worker.forget()
+        try worker.share("Machines", with: [])
+        XCTAssertEqual(try changes(worker), ["Machines: -"])
+        XCTAssertNil(try sharedWith("Machines", worker))
+    }
+
+    func testBoardIsReadElsewhereUntilTheLinkIsUndone() throws {
+        for isUndoneHere in [true, false] {
+            let link = try self.link()
+            if isUndoneHere { try gardener.addBoard("Seeds") }
+            gardener.forget()
+            try gardener.share("Seeds", with: [link])
+            XCTAssertEqual(try changes(gardener), ["Seeds: The Workshop"])
+            gardener.forget()
+            if isUndoneHere {
+                // Away, it will read the rest when it comes back.
+                worker.close()
+                workshop.stop()
+                try eventually("the server is away") { try state(gardener) == 1 }
+                XCTAssertEqual(try sharedWith("Seeds", gardener), ["The Workshop"])
+                try gardener.ask("wired.federation.unlink", ["wired.federation.link": link])
+                try workshop.start()
+                worker = try workshop.signIn()
+                try eventually("the server that comes back is told") { try worker.links().isEmpty }
+            } else {
+                try worker.ask("wired.federation.unlink", ["wired.federation.link": link])
+                try eventually("the other server is told") { try gardener.links().isEmpty }
+            }
+            XCTAssertEqual(try changes(gardener), ["Seeds: -"])
+            XCTAssertNil(try sharedWith("Seeds", gardener))
+        }
     }
 
     func testAttachedFilesAreNamed() throws {
