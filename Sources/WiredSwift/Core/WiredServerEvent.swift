@@ -111,6 +111,13 @@ public enum WiredServerEvent: UInt32, CaseIterable, Sendable {
     case trackerGotCategories = 64
     case trackerGotServers = 65
     case trackerRegisteredServer = 66
+    case federationCreatedInvitation = 68
+    case federationCancelledInvitation = 69
+    case federationLinkedServer = 70
+    case federationSuspendedLink = 71
+    case federationUnlinkedServer = 72
+    case federationOpenedShare = 73
+    case federationClosedShare = 74
 
     public var protocolName: String {
         switch self {
@@ -182,6 +189,13 @@ public enum WiredServerEvent: UInt32, CaseIterable, Sendable {
         case .trackerGotCategories: return "wired.event.tracker.got_categories"
         case .trackerGotServers: return "wired.event.tracker.got_servers"
         case .trackerRegisteredServer: return "wired.event.tracker.registered_server"
+        case .federationCreatedInvitation: return "wired.event.federation.created_invitation"
+        case .federationCancelledInvitation: return "wired.event.federation.cancelled_invitation"
+        case .federationLinkedServer: return "wired.event.federation.linked_server"
+        case .federationSuspendedLink: return "wired.event.federation.suspended_link"
+        case .federationUnlinkedServer: return "wired.event.federation.unlinked_server"
+        case .federationOpenedShare: return "wired.event.federation.opened_share"
+        case .federationClosedShare: return "wired.event.federation.closed_share"
         }
     }
 
@@ -212,7 +226,9 @@ public enum WiredServerEvent: UInt32, CaseIterable, Sendable {
              .transferCompletedDirectoryUpload:
             return .uploads
         case .logGotLog, .eventsGotEvents, .settingsGotSettings, .settingsSetSettings,
-             .banlistGotBans, .banlistAddedBan, .banlistDeletedBan:
+             .banlistGotBans, .banlistAddedBan, .banlistDeletedBan,
+             .federationCreatedInvitation, .federationCancelledInvitation, .federationLinkedServer,
+             .federationSuspendedLink, .federationUnlinkedServer, .federationOpenedShare, .federationClosedShare:
             return .administration
         case .trackerGotCategories, .trackerGotServers, .trackerRegisteredServer:
             return .tracker
@@ -399,7 +415,33 @@ public enum WiredServerEvent: UInt32, CaseIterable, Sendable {
             return "Got tracker servers"
         case .trackerRegisteredServer:
             return Self.singleNameMessage(parameters, verb: "Registered server")
+        case .federationCreatedInvitation:
+            return "Created an invitation for a server"
+        case .federationCancelledInvitation:
+            return "Cancelled an invitation for a server"
+        case .federationLinkedServer:
+            return Self.serverMessage(parameters, before: "Linked with", after: "")
+        case .federationSuspendedLink:
+            return Self.serverMessage(parameters, before: "Suspended the link with", after: ": its identity changed")
+        case .federationUnlinkedServer:
+            return Self.serverMessage(parameters, before: "Unlinked from", after: "")
+        case .federationOpenedShare:
+            return Self.shareMessage(parameters, verb: "Shared", preposition: "with")
+        case .federationClosedShare:
+            return Self.shareMessage(parameters, verb: "Stopped sharing", preposition: "with")
         }
+    }
+
+    /// Name then address of the server.
+    private static func serverMessage(_ parameters: [String], before: String, after: String) -> String {
+        guard parameters.count >= 2 else { return "\(before) a server\(after)" }
+        return "\(before) \"\(parameters[0])\" (\(parameters[1]))\(after)"
+    }
+
+    /// Board, then name and address of the server.
+    private static func shareMessage(_ parameters: [String], verb: String, preposition: String) -> String {
+        guard parameters.count >= 3 else { return "\(verb) a board" }
+        return "\(verb) \"\(parameters[0])\" \(preposition) \"\(parameters[1])\" (\(parameters[2]))"
     }
 
     private static func singlePathMessage(_ parameters: [String], verb: String) -> String {

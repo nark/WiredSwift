@@ -4318,7 +4318,6 @@
             <p7:parameter field="wired.board.latest_reply_date" version="3.6" />
             <p7:parameter field="wired.board.reaction.emojis" version="3.6" />
             <p7:parameter field="wired.user.nick" use="required" version="3.6" />
-            <p7:parameter field="wired.federation.author" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.federation.thread_headers.done" id="12006" version="3.6">
@@ -4342,7 +4341,6 @@
             <p7:parameter field="wired.board.latest_reply_date" version="3.6" />
             <p7:parameter field="wired.board.reaction.emojis" version="3.6" />
             <p7:parameter field="wired.user.nick" use="required" version="3.6" />
-            <p7:parameter field="wired.federation.author" version="3.6" />
             <p7:parameter field="wired.board.text" version="3.6" />
             <p7:parameter field="wired.user.icon" version="3.6" />
         </p7:message>
@@ -4369,7 +4367,6 @@
             <p7:parameter field="wired.board.latest_reply_date" version="3.6" />
             <p7:parameter field="wired.user.nick" use="required" version="3.6" />
             <p7:parameter field="wired.user.icon" version="3.6" />
-            <p7:parameter field="wired.federation.author" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.federation.post_removed" id="12010" version="3.6">
@@ -4416,7 +4413,6 @@
             <p7:parameter field="wired.board.post_date" use="required" version="3.6" />
             <p7:parameter field="wired.board.edit_date" version="3.6" />
             <p7:parameter field="wired.user.nick" use="required" version="3.6" />
-            <p7:parameter field="wired.federation.author" version="3.6" />
             <p7:parameter field="wired.federation.icon" version="3.6" />
             <p7:parameter field="wired.user.icon" version="3.6" />
             <p7:parameter field="wired.federation.reactions" version="3.6" />
