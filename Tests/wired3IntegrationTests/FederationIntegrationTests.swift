@@ -333,6 +333,71 @@ final class FederationIntegrationTests: SerializedIntegrationTestCase {
         XCTAssertEqual(try shared(), ["Elsewhere/Within", "Tools"])
     }
 
+    func testBoardMadePrivateIsNoLongerShared() throws {
+        let (link, _) = try share()
+        let stopped = "Stopped sharing \"Tools\" with \"Integration Test Server\" (\(gardenAddress))"
+        func shared() throws -> [String] { try worker.links().first?.stringList(forField: "wired.federation.shared_boards") ?? [] }
+        func permissions(everyone: Bool, group: String = "admin") throws {
+            try worker.ask("wired.board.set_board_info", TestClient.permissions("Tools", everyone: everyone, group: group))
+        }
+        // Another change of the same board touches nothing.
+        try permissions(everyone: true, group: "carpenters")
+        XCTAssertEqual(try shared(), ["Tools"])
+
+        try permissions(everyone: false)
+        XCTAssertEqual(try shared(), [])
+        try eventually("it is gone") { try !gardener.boards().contains { $0.hasPrefix(branch) } }
+        XCTAssertEqual(try worker.events(stopped), 1)
+        // Readable by all again, it does not come back by itself.
+        try permissions(everyone: true)
+        XCTAssertEqual(try shared(), [])
+
+        // Ticked while it is private: someone chose to.
+        try permissions(everyone: false)
+        try worker.share("Tools", with: [link])
+        try permissions(everyone: false, group: "carpenters")
+        XCTAssertEqual(try shared(), ["Tools"])
+        try eventually("it is there") { try gardener.boards().contains("\(branch)/Tools") }
+        XCTAssertEqual(try worker.events(stopped), 1)
+    }
+
+    func testBoardWhoseSharesCannotBeRemovedIsNotSentAnyMore() throws {
+        try link()
+        let link = try XCTUnwrap(gardener.links().first?.uuid(forField: "wired.federation.link"))
+        try worker.ask("wired.federation.show_link", ["wired.federation.link": link])
+        try gardener.addBoard("Seeds")
+        try gardener.share("Seeds", with: [link])
+        try eventually("it is there") { try worker.boards().contains { $0.hasSuffix("/Seeds") } }
+        try App.databaseController.dbQueue.write {
+            try $0.execute(sql: "CREATE TRIGGER broken BEFORE DELETE ON federation_shares BEGIN SELECT RAISE(ABORT, 'disk'); END")
+        }
+        XCTAssertEqual(try gardener.refusal("wired.board.set_board_info", TestClient.permissions("Seeds", everyone: false)), "internal_error")
+        try eventually("it is not sent any more") { try !worker.boards().contains { $0.hasSuffix("/Seeds") } }
+        // It stays readable by all: a share that comes back after a restart gives nothing private away.
+        XCTAssertEqual(App.boardsController.getBoardInfo(path: "Seeds")?.everyoneRead, true)
+
+        try App.databaseController.dbQueue.write { try $0.execute(sql: "DROP TRIGGER broken") }
+    }
+
+    func testAttachedFilesAreNamed() throws {
+        let (_, thread) = try share()
+        try worker.addFile("plan\u{202E}.pdf", to: "wired.board.add_post", ["wired.board.thread": thread, "wired.board.text": "Here it is"],
+                           target: ["wired.board.thread": thread])
+        try worker.addFile("photo.jpg", to: "wired.board.add_post", ["wired.board.thread": thread, "wired.board.text": ""],
+                           target: ["wired.board.thread": thread])
+        try eventually("the names are there") { try gardener.texts(thread) == ["Which one?", "Here it is\n\n📎 plan.pdf", "📎 photo.jpg"] }
+        // Said live as well, in the message that carries the post.
+        _ = try gardener.hear("wired.board.thread_changed") { $0.string(forField: "wired.board.text") == "📎 photo.jpg" }
+
+        try worker.addFile("lathe.stl", to: "wired.board.add_thread",
+                           ["wired.board.board": "Tools", "wired.board.subject": "Model", "wired.board.text": "To print"], target: ["wired.board.board": "Tools"])
+        let added = try gardener.hear("wired.board.thread_added")
+        XCTAssertEqual(added.string(forField: "wired.board.text"), "To print\n\n📎 lathe.stl")
+        XCTAssertEqual(try gardener.texts(XCTUnwrap(added.uuid(forField: "wired.board.thread"))), ["To print\n\n📎 lathe.stl"])
+        // At home the text is as it was written.
+        XCTAssertEqual(try worker.texts(thread), ["Which one?", "Here it is", ""])
+    }
+
     func testNothingIsWrittenInASharedBoard() throws {
         let (_, thread) = try share()
         let board = "\(branch)/Tools"
@@ -539,8 +604,42 @@ final class FederationIntegrationTests: SerializedIntegrationTestCase {
 
     // MARK: - Identity
 
-    func testChangedIdentitySuspendsTheLink() throws {
-        let (link, _) = try share()
+    /// The address of a server given to another machine for a while.
+    func testLinkComesBackWithTheKnownIdentity() throws {
+        let (_, thread) = try share()
+        let event = "Suspended the link with \"The Workshop\" (\(workshop.address)): another identity answers at its address"
+        worker.close()
+        workshop.stop()
+        let stranger = try ServerProcess(name: "Stranger", port: workshop.port)
+        defer { stranger.remove() }
+        try stranger.start()
+        try eventually("another server is noticed") { try state(gardener) == 3 }
+        // Nothing is erased: the branch is away.
+        try eventually("the branch is away") {
+            try gardener.ask("wired.board.get_boards").first { $0.string(forField: "wired.board.board") == "\(branch)/Tools" }?
+                .bool(forField: "wired.federation.available") == false
+        }
+        XCTAssertFalse(stranger.log.contains("peer:"), "nothing is said to the other server")
+        // Tried again and again, by turns with nobody there: said once.
+        Foundation.Thread.sleep(forTimeInterval: 1.5)
+        stranger.stop()
+        Foundation.Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertEqual(try state(gardener), 3)
+        try stranger.start()
+        Foundation.Thread.sleep(forTimeInterval: 1.5)
+        stranger.stop()
+
+        try workshop.start()
+        worker = try workshop.signIn()
+        try eventually("the link is back") { try state(gardener) == 0 }
+        XCTAssertEqual(try gardener.events(event), 1)
+        try worker.ask("wired.board.add_post", ["wired.board.thread": thread, "wired.board.text": "Back"])
+        try eventually("what is new comes") { try gardener.texts(thread) == ["Which one?", "Back"] }
+    }
+
+    /// The Workshop comes back with new keys, and is invited again.
+    private func linkAgainWithNewKeys(address: String) throws -> (former: String, new: String, thread: String) {
+        let (former, thread) = try share()
         worker.close()
         workshop.stop()
         for file in try FileManager.default.contentsOfDirectory(at: workshop.root, includingPropertiesForKeys: nil)
@@ -549,16 +648,65 @@ final class FederationIntegrationTests: SerializedIntegrationTestCase {
         }
         try workshop.start()
         worker = try workshop.signIn()
-        try eventually("the link is suspended") { try state(gardener) == 3 }
-        // Nothing is erased: the branch is away.
-        let boards = try gardener.ask("wired.board.get_boards")
-        XCTAssertEqual(boards.first { $0.string(forField: "wired.board.board") == "\(branch)/Tools" }?.bool(forField: "wired.federation.available"), false)
-        XCTAssertNil(App.federationController.link(link.lowercased())?.outgoing)
-        // The administrator undoes it and makes it again.
-        try gardener.ask("wired.federation.unlink", ["wired.federation.link": link])
-        XCTAssertEqual(try gardener.links().count, 0)
-        try self.link()
+        try eventually("the change is noticed") { try state(gardener) == 3 }
+        XCTAssertNil(try accept(XCTUnwrap(worker.invite(address: address).string(forField: "wired.federation.code"))))
+        let links = try gardener.links().compactMap { $0.uuid(forField: "wired.federation.link") }
+        XCTAssertEqual(links.count, 2)
+        let new = try XCTUnwrap(links.first { $0 != former })
+        // The Workshop knows Shared Garden, whose keys are the same: one link, which keeps its shares.
+        XCTAssertEqual(try worker.links().map { $0.uuid(forField: "wired.federation.link") }, [new])
+        XCTAssertEqual(try worker.links().first?.stringList(forField: "wired.federation.shared_boards"), ["Tools"])
+        return (former, new, thread)
+    }
+
+    func testNewKeysNeedANewLink() throws {
+        let (former, _, thread) = try linkAgainWithNewKeys(address: workshop.address)
+        let second = "\(branch) (\(workshop.address))"
+        // Both live side by side; the threads are in the one that works.
+        try eventually("the new branch has the thread") { try gardener.boards().contains("\(second)/Tools") && gardener.subjects(in: "\(second)/Tools") == ["Lathes"] }
+        XCTAssertEqual(try gardener.subjects(in: "\(branch)/Tools"), [])
+        XCTAssertEqual(try gardener.texts(thread), ["Which one?"])
+        XCTAssertEqual(try gardener.links().map { $0.enumeration(forField: "wired.federation.state") }, [3, 0])
+
+        try gardener.ask("wired.federation.unlink", ["wired.federation.link": former])
+        XCTAssertFalse(try gardener.boards().contains("\(branch)/Tools"))
+        XCTAssertEqual(try gardener.texts(thread), ["Which one?"])
+        XCTAssertEqual(try state(gardener), 0)
         XCTAssertEqual(try worker.links().count, 1)
+    }
+
+    /// Nothing says that it is the same server: its threads wait until the former link is undone.
+    func testNewKeysAtAnotherAddress() throws {
+        let (former, _, thread) = try linkAgainWithNewKeys(address: "localhost:\(workshop.port)")
+        let second = "\(branch) (localhost:\(workshop.port))/Tools"
+        try eventually("the new branch is there") { try gardener.boards().contains(second) }
+        XCTAssertEqual(try gardener.subjects(in: second), [])
+        XCTAssertEqual(try gardener.subjects(in: "\(branch)/Tools"), ["Lathes"])
+        try gardener.ask("wired.federation.unlink", ["wired.federation.link": former])
+        try eventually("its threads come") { try gardener.subjects(in: second) == ["Lathes"] }
+        XCTAssertEqual(try gardener.texts(thread), ["Which one?"])
+    }
+
+    /// Whoever stole the secret of a link cannot cut it.
+    func testSecretWithAnotherIdentityLeavesTheLinkAlone() throws {
+        let (link, thread) = try share()
+        let server = try XCTUnwrap(App.federationController.link(link.lowercased())?.server)
+        let own = try XCTUnwrap(App.serverController.serverIdentity?.fingerprints)
+        let folder = garden.rootURL.appendingPathComponent("thief")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let thief = try XCTUnwrap(ServerIdentity(workingDirectory: folder.path))
+        let socket = try LinkConnection.open(XCTUnwrap(ServerAddress(gardenAddress)), as: .peer(link.lowercased()), password: server.password, expecting: own, spec: App.spec)
+        defer { socket.disconnect() }
+        let hello = P7Message(withName: "wired.federation.hello", spec: socket.spec)
+        let statement = try XCTUnwrap(LinkStatement(.hello, from: XCTUnwrap(thief.fingerprints), to: own, session: socket, details: [link.lowercased()]))
+        hello.add(try XCTUnwrap(thief.linkProof(for: statement)))
+        XCTAssertTrue(socket.write(hello))
+        XCTAssertEqual(try socket.readMessage(timeout: 5, enforceDeadline: true).errorName, "wired.error.link_identity_mismatch")
+        XCTAssertEqual(try state(gardener), 0)
+        XCTAssertEqual(try state(worker), 0)
+        XCTAssertNotNil(App.federationController.link(link.lowercased())?.incoming, "the session of the real one goes on")
+        try worker.ask("wired.board.add_post", ["wired.board.thread": thread, "wired.board.text": "Still here"])
+        try eventually("the link works") { try gardener.texts(thread) == ["Which one?", "Still here"] }
     }
 
     /// Whoever has the secret of a link, a copy of the database for instance, still needs the identity.

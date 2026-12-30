@@ -22,9 +22,9 @@ final class ServerProcess {
     var address: String { "127.0.0.1:\(port)" }
     var log: String { (try? String(contentsOf: root.appendingPathComponent("output.txt"), encoding: .utf8)) ?? "" }
 
-    init(name: String) throws {
+    init(name: String, port: Int? = nil) throws {
         self.name = name
-        port = try findAvailableLoopbackPort()
+        self.port = try port ?? findAvailableLoopbackPort()
         root = FileManager.default.temporaryDirectory.appendingPathComponent("wired3-linked-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root.appendingPathComponent("files"), withIntermediateDirectories: true)
         try """
@@ -32,7 +32,7 @@ final class ServerProcess {
         files = \(root.path)/files
         name = \(name)
         description = Linked server of the integration tests
-        port = \(port)
+        port = \(self.port)
         listen_address = 127.0.0.1
         [settings]
         reindex_interval = 0
@@ -199,6 +199,21 @@ final class TestClient {
     func addThread(_ subject: String, in board: String, text: String = "Text") throws -> String {
         try ask("wired.board.add_thread", ["wired.board.board": board, "wired.board.subject": subject, "wired.board.text": text])
         return try XCTUnwrap(threads(in: board).last { $0.string(forField: "wired.board.subject") == subject }?.uuid(forField: "wired.board.thread"))
+    }
+
+    /// Attaches a small file to a new thread, or to a new post.
+    func addFile(_ name: String, to message: String, _ fields: [String: Any], target: [String: Any]) throws {
+        let data = Data((name + UUID().uuidString).utf8)
+        let file = try uploadAttachment(socket: socket, name: name, mediaType: "text/plain", data: data) { create in
+            target.forEach { create.addParameter(field: $0.key, value: $0.value) }
+        }
+        try ask(message, fields.merging(["wired.attachment.ids": [file]]) { $1 })
+    }
+
+    /// How many times the server recorded what this text says.
+    func events(_ text: String) throws -> Int {
+        try ask("wired.event.get_events", ["wired.event.last_event_count": UInt32(500)]).compactMap(WiredServerEventRecord.init(message:))
+            .filter { $0.messageText == text }.count
     }
 
     func boards() throws -> [String] { try ask("wired.board.get_boards").compactMap { $0.string(forField: "wired.board.board") } }

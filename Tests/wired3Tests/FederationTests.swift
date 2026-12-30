@@ -130,6 +130,18 @@ final class FederationTests: XCTestCase {
         XCTAssertEqual(LinkLimits.line(" 👩‍🔧 a\u{200F}\u{7}b "), "👩‍🔧 ab")
     }
 
+    func testNamesOfFilesAfterAText() {
+        XCTAssertEqual(RelayedPost.text("Text", files: []), "Text")
+        XCTAssertEqual(RelayedPost.text("Text", files: ["a.txt", "b\nc\u{202E}.txt"]), "Text\n\n📎 a.txt\n📎 bc.txt")
+        XCTAssertEqual(RelayedPost.text(" \n", files: ["a.txt"]), "📎 a.txt")
+        XCTAssertEqual(RelayedPost.text("", files: (0..<50).map { "\($0)" }).split(separator: "\n").count, AttachmentsController.maxAttachmentsPerMessage)
+        XCTAssertLessThanOrEqual(RelayedPost.text("", files: [String(repeating: "é", count: 4000)]).utf8.count, LinkLimits.fileName + 5)
+        // They are not what a long text loses.
+        let long = RelayedPost.text(String(repeating: "é", count: LinkLimits.text), files: ["a.txt"])
+        XCTAssertLessThanOrEqual(long.utf8.count, LinkLimits.text)
+        XCTAssertTrue(long.hasSuffix("é\n\n📎 a.txt"))
+    }
+
     func testIconsTravelOnce() {
         var writer = IconWriter(), reader = IconReader()
         let icons = [Data([1]), Data([2]), Data([1]), Data(), Data(count: LinkLimits.icon + 1), Data([2])]
