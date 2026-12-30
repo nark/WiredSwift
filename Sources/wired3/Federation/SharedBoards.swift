@@ -102,6 +102,16 @@ struct RelayedPost: Equatable {
     }
 
     var size: Int { text.utf8.count + icon.count + 256 }
+
+    /// A text with the names of the files attached to it, which stay on this server: one line each, at
+    /// the end. A long text is cut before them, for them not to be what is lost.
+    static func text(_ text: String, files: [String]) -> String {
+        guard !files.isEmpty else { return text }
+        let lines = files.prefix(AttachmentsController.maxAttachmentsPerMessage).map { "📎 " + LinkLimits.line($0, LinkLimits.fileName) }
+            .joined(separator: "\n")
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return lines }
+        return LinkLimits.clip(text, LinkLimits.text - lines.utf8.count - 2) + "\n\n" + lines
+    }
 }
 
 /// The text of a thread and its posts.
@@ -140,15 +150,20 @@ extension BoardsController {
     func relayed(thread uuid: String, posts limit: Int) -> RelayedThread? {
         let uuid = uuid.lowercased()
         let reactions = limit > 0 ? reactionCounts(inThread: uuid) : [:]
+        let files = attachmentNames("thread_uuid", uuid)
         return withLock {
             guard let thread = threads[uuid] else { return nil }
-            return RelayedThread(text: thread.text, icon: thread.icon ?? Data(), reactions: reactions[uuid] ?? [],
-                                 posts: thread.posts.suffix(limit).map { Self.relayed($0, reactions: reactions[$0.uuid] ?? []) })
+            return RelayedThread(text: RelayedPost.text(thread.text, files: files[uuid] ?? []), icon: thread.icon ?? Data(), reactions: reactions[uuid] ?? [],
+                                 posts: thread.posts.suffix(limit).map {
+                                     Self.relayed($0, files: files[$0.uuid] ?? [], reactions: reactions[$0.uuid] ?? [])
+                                 })
         }
     }
 
     func relayed(post uuid: String) -> RelayedPost? {
-        withLock { posts[uuid.lowercased()].map { Self.relayed($0, reactions: []) } }
+        let uuid = uuid.lowercased()
+        let files = attachmentNames("post_uuid", uuid)
+        return withLock { posts[uuid].map { Self.relayed($0, files: files[uuid] ?? [], reactions: []) } }
     }
 
     private static func header(_ thread: Thread, emojis: String) -> ThreadHeader {
@@ -157,40 +172,58 @@ extension BoardsController {
                      latestReplyDate: thread.latestReplyDate, emojis: emojis)
     }
 
-    private static func relayed(_ post: Post, reactions: [RelayedPost.Reaction]) -> RelayedPost {
-        RelayedPost(uuid: post.uuid, text: post.text, nick: post.nick, icon: post.icon ?? Data(), postDate: post.postDate,
+    private static func relayed(_ post: Post, files: [String], reactions: [RelayedPost.Reaction]) -> RelayedPost {
+        RelayedPost(uuid: post.uuid, text: RelayedPost.text(post.text, files: files), nick: post.nick, icon: post.icon ?? Data(), postDate: post.postDate,
                     editDate: post.editDate, reactions: reactions)
     }
 
+    /// The names of the files attached to a thread and to its posts, by identifier of the one they belong to.
+    /// - Parameter column: "thread_uuid" for a thread and its posts, "post_uuid" for a post alone.
+    private func attachmentNames(_ column: String, _ uuid: String) -> [String: [String]] {
+        // The identifiers were written in capitals as well as in small letters.
+        let rows = rows("""
+            SELECT COALESCE(post_uuid, thread_uuid), name, 0 FROM board_attachments
+            WHERE \(column) IN (?1, upper(?1)) ORDER BY created_at, rowid;
+            """, uuid)
+        return Dictionary(grouping: rows, by: \.target).mapValues { $0.map(\.text) }
+    }
+
     private func threadEmojis() -> [String: String] {
-        let rows = reactionRows("""
+        let rows = rows("""
             SELECT target_uuid, emoji, COUNT(*) FROM board_reactions WHERE target_type = 'thread'
             GROUP BY target_uuid, emoji ORDER BY MIN(reaction_date);
             """)
-        return Dictionary(grouping: rows, by: \.target).mapValues { $0.map(\.reaction.emoji).joined(separator: "|") }
+        return Dictionary(grouping: rows, by: \.target).mapValues { $0.map(\.text).joined(separator: "|") }
     }
 
     private func reactionCounts(inThread uuid: String) -> [String: [RelayedPost.Reaction]] {
-        let rows = reactionRows("""
+        let rows = rows("""
             SELECT target_uuid, emoji, COUNT(*) FROM board_reactions
             WHERE target_uuid = ?1 OR target_uuid IN (SELECT uuid FROM board_posts WHERE thread_uuid = ?1)
             GROUP BY target_uuid, emoji ORDER BY MIN(reaction_date);
             """, uuid)
-        return Dictionary(grouping: rows, by: \.target).mapValues { $0.map(\.reaction) }
+        return Dictionary(grouping: rows, by: \.target).mapValues { $0.map { RelayedPost.Reaction(emoji: $0.text, count: $0.count) } }
     }
 
-    private func reactionRows(_ sql: String, _ argument: String? = nil) -> [(target: String, reaction: RelayedPost.Reaction)] {
+    private struct TargetRow {
+        let target: String
+        let text: String
+        let count: UInt32
+    }
+
+    /// The rows of a request that gives an identifier, a text and a number.
+    private func rows(_ sql: String, _ argument: String? = nil) -> [TargetRow] {
         withDatabase { db in
             var statement: OpaquePointer?
             guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
             defer { sqlite3_finalize(statement) }
             // The text is copied by SQLite: the last argument says that it will not outlive the call.
             if let argument { sqlite3_bind_text(statement, 1, argument, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
-            var rows: [(target: String, reaction: RelayedPost.Reaction)] = []
+            var rows: [TargetRow] = []
             while sqlite3_step(statement) == SQLITE_ROW {
-                guard let target = sqlite3_column_text(statement, 0), let emoji = sqlite3_column_text(statement, 1) else { continue }
-                rows.append((String(cString: target).lowercased(),
-                             RelayedPost.Reaction(emoji: String(cString: emoji), count: UInt32(clamping: sqlite3_column_int64(statement, 2)))))
+                guard let target = sqlite3_column_text(statement, 0), let text = sqlite3_column_text(statement, 1) else { continue }
+                rows.append(TargetRow(target: String(cString: target).lowercased(), text: String(cString: text),
+                                      count: UInt32(clamping: sqlite3_column_int64(statement, 2))))
             }
             return rows
         } ?? []

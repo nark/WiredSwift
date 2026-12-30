@@ -9,6 +9,7 @@ enum LinkLimits {
     static let icon = 128 * 1024
     static let subject = 1024
     static let name = 128
+    static let fileName = 255
     static let boards = SharedBoards.limit
     static let threads = 5000
     static let threadsPerShare = 1000
