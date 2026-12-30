@@ -119,6 +119,7 @@ extension FederationController {
     }
 
     func receivedAnnouncement(_ message: P7Message, from id: String, seal: AuthorSeal? = nil) {
+        if message.name == "wired.federation.folders" { return received(RemoteFolders(from: message), from: id) }
         guard let uuid = LinkLimits.uuid(message.uuid(forField: "wired.board.thread")) else { return }
         work.sync {
             switch message.name {

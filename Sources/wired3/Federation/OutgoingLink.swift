@@ -242,8 +242,6 @@ final class OutgoingLink {
                 if !receiveOutcome(message) { receiveAnswer(message, on: socket) }
             case "wired.federation.thread", "wired.federation.post_list", "wired.federation.post_list.done":
                 receiveAnswer(message, on: socket)
-            case "wired.federation.folders":
-                controller.received(RemoteFolders(from: message), from: server.id)
             case "wired.send_ping":
                 writer.async { _ = socket.write(P7Message(withName: "wired.ping", spec: socket.spec)) }
             default:

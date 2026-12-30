@@ -93,6 +93,34 @@ final class FederationFoldersUnitTests: XCTestCase {
 
     // MARK: - Database
 
+    /// Links made before folders could be shared, whether boards could be written in or not.
+    func testDatabaseOfBefore() throws {
+        for isWritingKnown in [false, true] {
+            let queue = try DatabaseQueue()
+            var migrator = DatabaseMigrator()
+            WiredMigrations.register(into: &migrator)
+            try migrator.migrate(queue, upTo: "v22_federation")
+            try queue.write { db in
+                try db.execute(sql: """
+                    INSERT INTO federation_peers (id, secret, name, address, fingerprint, fingerprint_pq, status, created_at, shown, offered, branch_name)
+                    VALUES ('one', x'00', 'A', 'a.example', 'f', 'g', 'linked', 1, 1, 3, 'Shared by A')
+                    """)
+                try db.execute(sql: "INSERT INTO federation_shares (id, peer_id, board_path) VALUES ('s', 'one', 'Board')")
+                guard isWritingKnown else { return }
+                try WiredMigrations.v24(db)
+                try db.execute(sql: "INSERT INTO grdb_migrations (identifier) VALUES ('v24_federation_writing')")
+            }
+            try migrator.migrate(queue)
+            try queue.read { db in
+                let row = try XCTUnwrap(Row.fetchOne(db, sql: "SELECT * FROM federation_peers"))
+                XCTAssertEqual(row["offered"], 3)
+                XCTAssertEqual([row["offered_folders"], row["downloads"], row["downloaded"]], [0, 0, 0])
+                XCTAssertEqual(try Bool.fetchOne(db, sql: "SELECT writable FROM federation_shares"), false)
+                XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM federation_folders"), 0)
+            }
+        }
+    }
+
     func testStoreKeepsFolders() throws {
         let store = FederationStore(database: makeDatabaseController(tempDir: folder))
         func server(_ id: String, _ digit: String) throws -> LinkedServer {
