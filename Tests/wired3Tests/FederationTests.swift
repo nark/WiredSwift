@@ -270,21 +270,29 @@ final class FederationTests: XCTestCase {
         while count < 3000, short.add(post()) { count += 1 }
         XCTAssertEqual(count, LinkLimits.posts)
 
-        // What an honest server sends at most is read.
+        // What an honest server sends at most is read, however many reacted.
+        for (reacted, expected) in [(20, LinkLimits.posts), (LinkLimits.reactionAuthors, 300)] {
+            let read = try honestAnswer(reactedBy: (0..<reacted).map { String(repeating: "f", count: 48) + " \($0)" }, first: text(String(repeating: "a", count: LinkLimits.text)))
+            XCTAssertGreaterThanOrEqual(read, expected)
+        }
+    }
+
+    /// - Returns: How many posts are read of a very long thread.
+    private func honestAnswer(reactedBy authors: [String], first: P7Message) throws -> Int {
         var honest = ThreadReader(), writer = IconWriter()
         let posts = (0..<LinkLimits.posts).map { number in
             RelayedPost(uuid: UUID().uuidString.lowercased(), text: String(repeating: "a", count: 3000), nick: "Zoé", icon: Data(repeating: UInt8(number % 50), count: 900),
                         postDate: Date(), reactions: (0..<LinkLimits.reactions).map { RelayedPost.Reaction(emoji: "👍🏽\($0)", count: 9) })
         }
-        XCTAssertTrue(honest.add(text(String(repeating: "a", count: LinkLimits.text))))
-        for post in IncomingLink.latest(posts, within: LinkLimits.threadSize) {
+        XCTAssertTrue(honest.add(first))
+        for post in IncomingLink.latest(posts, within: LinkLimits.threadSize, reactedBy: Dictionary(uniqueKeysWithValues: posts.map { ($0.uuid, authors) })) {
             let message = P7Message(withName: "wired.federation.post_list", spec: spec)
             post.write(to: message, thread: UUID().uuidString)
             writer.write(post.icon, to: message)
-            RelayedPost.Reaction.write(post.reactions, by: (0..<20).map { String(repeating: "f", count: 48) + " \($0)" }, to: message)
-            guard honest.add(P7Message(withData: message.bin(), spec: spec)) else { return XCTFail("refused after \(honest.thread?.posts.count ?? 0)") }
+            RelayedPost.Reaction.write(post.reactions, by: authors, to: message)
+            XCTAssertTrue(honest.add(P7Message(withData: message.bin(), spec: spec)))
         }
-        XCTAssertEqual(honest.thread?.posts.count, LinkLimits.posts)
+        return honest.thread?.posts.count ?? 0
     }
 
     func testWhatIsReceivedCounts() {

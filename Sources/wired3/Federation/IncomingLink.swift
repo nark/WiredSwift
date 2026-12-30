@@ -289,7 +289,7 @@ final class IncomingLink {
         RelayedPost.Reaction.write(thread.reactions, by: authors[uuid], to: message)
         reply(message, to: request)
 
-        for post in Self.latest(thread.posts.filter(\.isValid), within: LinkLimits.threadSize) {
+        for post in Self.latest(thread.posts.filter(\.isValid), within: LinkLimits.threadSize, reactedBy: authors) {
             guard socket.connected else { return }
             let message = P7Message(withName: "wired.federation.post_list", spec: socket.spec)
             post.write(to: message, thread: uuid)
@@ -303,12 +303,15 @@ final class IncomingLink {
         reply(done, to: request)
     }
 
-    /// The last posts, as many as `size` holds.
-    static func latest(_ posts: [RelayedPost], within size: Int) -> ArraySlice<RelayedPost> {
-        var left = size
+    /// The last posts, as many as `size` holds. Their reactions may take half as much again: the other server
+    /// refuses the whole thread beyond twice this size.
+    static func latest(_ posts: [RelayedPost], within size: Int, reactedBy authors: [String: [String]] = [:]) -> ArraySlice<RelayedPost> {
+        var left = size, leftForReactions = size / 2
         let count = posts.reversed().prefix { post in
             left -= min(post.text.utf8.count, LinkLimits.text) + min(post.icon.count, LinkLimits.icon) + 256
-            return left >= 0
+            leftForReactions -= post.reactions.prefix(LinkLimits.reactions).reduce(0) { $0 + $1.emoji.utf8.count + 16 }
+            leftForReactions -= (authors[post.uuid] ?? []).prefix(LinkLimits.reactionAuthors).reduce(0) { $0 + $1.utf8.count + 4 }
+            return left >= 0 && leftForReactions >= 0
         }.count
         return posts.suffix(count)
     }
