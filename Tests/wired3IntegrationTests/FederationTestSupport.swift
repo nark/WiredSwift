@@ -71,7 +71,13 @@ final class ServerProcess {
     func stop() {
         guard let process, process.isRunning else { return }
         process.terminate()
-        process.waitUntilExit()
+        // Not `waitUntilExit()`: it runs a run loop, which now and then does not wake up on Linux.
+        let end = Date().addingTimeInterval(15)
+        while process.isRunning, Date() < end { Foundation.Thread.sleep(forTimeInterval: 0.02) }
+        if process.isRunning {
+            XCTFail("\(name) does not stop")
+            kill(process.processIdentifier, SIGKILL)
+        }
         self.process = nil
     }
 
