@@ -91,3 +91,11 @@ public struct LinkProof {
                                              publicKey: postQuantumIdentityKey)
     }
 }
+
+extension Data {
+    /// `P7Socket.exportedKey(label:)`, from the secret of the session. It is here because CryptoSwift,
+    /// which `P7Socket` imports as well, has an `HMAC` of its own.
+    func exportedKey(label: String) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: Data(label.utf8), using: SymmetricKey(data: self)))
+    }
+}

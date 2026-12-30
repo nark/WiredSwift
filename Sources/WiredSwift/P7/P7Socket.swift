@@ -2513,8 +2513,7 @@ public class P7Socket: NSObject {
     /// `nil` before the key exchange is over, and with a peer older than P7 1.4.
     public func exportedKey(label: String) -> Data? {
         guard self.encryptionEnabled, let exportSecret else { return nil }
-        let code = HMAC<SHA256>.authenticationCode(for: Data(label.utf8), using: SymmetricKey(data: exportSecret))
-        return Data(code)
+        return exportSecret.exportedKey(label: label)
     }
 
     /// Reads what the server answers while connecting. A server that stops answering in the
