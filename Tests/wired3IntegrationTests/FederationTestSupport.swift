@@ -54,7 +54,7 @@ final class ServerProcess {
                              "--root", root.appendingPathComponent("files").path, "--config", root.appendingPathComponent("config.ini").path,
                              "--spec", integrationPackageRoot().appendingPathComponent("Sources/WiredSwift/Resources/wired.xml").path]
         let output = root.appendingPathComponent("output.txt")
-        if !FileManager.default.fileExists(atPath: output.path) { FileManager.default.createFile(atPath: output.path, contents: nil) }
+        if !FileManager.default.fileExists(atPath: output.path) { _ = FileManager.default.createFile(atPath: output.path, contents: nil) }
         let handle = try FileHandle(forWritingTo: output)
         handle.seekToEndOfFile()
         process.standardOutput = handle

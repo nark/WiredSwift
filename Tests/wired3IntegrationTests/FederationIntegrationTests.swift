@@ -146,7 +146,8 @@ final class FederationIntegrationTests: SerializedIntegrationTestCase {
         XCTAssertEqual(try self.accept("WIRED1ABC"), "invitation_invalid")
         // Failures do not use the invitation, nor keep the users of the address away.
         XCTAssertNil(try self.accept(code))
-        try worker.close(); worker = try workshop.signIn()
+        worker.close()
+        worker = try workshop.signIn()
     }
 
     func testWrongTokensDoNotBanTheAddress() throws {
@@ -156,9 +157,10 @@ final class FederationIntegrationTests: SerializedIntegrationTestCase {
             XCTAssertThrowsError(try LinkConnection.open(XCTUnwrap(ServerAddress(gardenAddress)), as: .link(number), password: "wrong",
                                                          expecting: fingerprints, spec: App.spec))
         }
-        try eventually("the failures are counted") { App.federationController.attempts.isHeldBack("127.0.0.1") }
+        eventually("the failures are counted") { App.federationController.attempts.isHeldBack("127.0.0.1") }
         XCTAssertFalse(App.serverController.isRateLimited(ip: "127.0.0.1"))
-        try signIn().close()
+        let client = try signIn()
+        client.close()
     }
 
     func testCallbackRefusedKeepsTheInvitation() throws {
