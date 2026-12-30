@@ -1350,8 +1350,9 @@ extension ServerController {
             guard let refreshedUser = userWithPrivileges(matchingUsername: currentName) else { continue }
 
             let hadOfflineList = connectedClient.user?.hasPrivilege(name: "wired.account.user.list_offline_users") ?? false
-            let previousColor = connectedClient.accountColor
+            let previousColor = connectedClient.accountColor, former = connectedClient.user
             connectedClient.user = refreshedUser
+            if let former { App.federationController?.userChanged(connectedClient, from: former) }
             // The others see the new colour at once, not at the next change of status.
             if connectedClient.accountColor != previousColor { sendUserStatus(forClient: connectedClient) }
 
@@ -1396,6 +1397,7 @@ extension ServerController {
             guard let refreshedUser = userWithPrivileges(matchingUsername: username) else { continue }
             let hadOfflineList = currentUser.hasPrivilege(name: "wired.account.user.list_offline_users")
             connectedClient.user = refreshedUser
+            App.federationController?.userChanged(connectedClient, from: currentUser)
 
             if !refreshedUser.hasPrivilege(name: "wired.account.account.list_accounts") {
                 connectedClient.isSubscribedToAccounts = false

@@ -318,6 +318,29 @@ extension FederationController {
         return Set(old.keys).union(new.keys).filter { old[$0] != new[$0] }.count
     }
 
+    /// A user has other groups, or another account of the same name: the chats they may not see any more go, and
+    /// those they may see now come.
+    func userChanged(_ client: Client, from former: User) {
+        guard !currentLinks.isEmpty else { return }
+        work.async {
+            guard let user = client.user else { return }
+            for offer in self.read({ Array($0.chat.offers.values) }) {
+                let could = self.canSee(offer, former), can = self.canSee(offer, user)
+                guard could != can else { continue }
+                for (number, chat) in offer.chats.sorted(by: { $0.key < $1.key }) {
+                    if can {
+                        _ = client.send(self.chatMessage("wired.chat.public_chat_created", number, chat, offer, for: client))
+                    } else {
+                        self.leave(number, client)
+                        let message = P7Message(withName: "wired.chat.public_chat_deleted", spec: self.spec)
+                        message.addParameter(field: "wired.chat.id", value: number)
+                        _ = client.send(message)
+                    }
+                }
+            }
+        }
+    }
+
     /// A linked server is away, or back. Its people are not there meanwhile; the users of this one stay.
     /// Call in `work`.
     func availabilityChanged(_ isAvailable: Bool, of peer: String) {

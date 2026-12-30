@@ -265,6 +265,12 @@ extension FederationController {
             return state.chat.people[key].map { (former, $0) }
         }
         guard let (former, person) = entry else { return .failure(LinkRefusal("link_busy")) }
+        // Banned meanwhile: whoever did it may have looked for them just before they were there.
+        guard (try? store.isBanned(author, of: peer)) == false else {
+            if let former { takeOut(former, by: nil, "") }
+            change { $0.chat.people.remove(person.id) }
+            return .failure(LinkRefusal("permission_denied"))
+        }
         if isFirst { link.tell { self.list(of: chat, for: link) } }
         return .success {
             if let former, former.id == person.id {
@@ -273,6 +279,8 @@ extension FederationController {
             }
             if let former { self.tellGone(former) }
             self.announceArrival(of: person)
+            // Taken out before it was said that they came.
+            guard self.read({ $0.chat.people[person.id] != nil }) else { return self.announceDeparture(of: person.id, from: person.chat) }
             self.tellVisitors(ofChat: person.chat, except: peer, "chat_join") { message, _ in
                 Self.write(person, to: message)
                 message.addParameter(field: "wired.federation.author", value: LinkLimits.line(person.server))
