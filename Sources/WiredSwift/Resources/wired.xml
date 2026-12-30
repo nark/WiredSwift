@@ -1840,6 +1840,9 @@
                 Set on a board of this server that linked servers can read: their names, sorted. What is written
                 there may be read by their users. A board below a shared one has it too, unless it stays out. A
                 server that is away counts. Absent when no other server can read the board.
+
+                The same for a shared folder, and for the files and folders it holds. Only a user who may read a
+                folder is told.
             </p7:documentation>
         </p7:field>
         <p7:field name="wired.federation.share" type="uuid" id="12200" version="3.6">
@@ -3526,6 +3529,7 @@
             <p7:parameter field="wired.file.sync.exclude_patterns" version="2.0" />
             <p7:parameter field="wired.federation.origin" version="3.6" />
             <p7:parameter field="wired.federation.available" version="3.6" />
+            <p7:parameter field="wired.federation.shared_with" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.file.file_list.done" id="7002" version="2.0">
@@ -3591,6 +3595,7 @@
             <p7:parameter field="wired.file.sync.exclude_patterns" version="2.0" />
             <p7:parameter field="wired.federation.origin" version="3.6" />
             <p7:parameter field="wired.federation.available" version="3.6" />
+            <p7:parameter field="wired.federation.shared_with" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.file.move" id="7005" version="2.0">

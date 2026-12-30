@@ -442,6 +442,103 @@ final class FederationFoldersTests: SerializedIntegrationTestCase {
         XCTAssertEqual(try refusal(branch + "/Tools"), "file_not_found")
     }
 
+    // MARK: - What the users of the server that shares are told
+
+    /// What is said to be read elsewhere in a list, as "path: names".
+    private func readElsewhere(_ path: String, _ client: TestClient) throws -> [String] {
+        try list(path, recursive: true, client).compactMap { file in
+            file.stringList(forField: "wired.federation.shared_with").map { "\(file.string(forField: "wired.file.path") ?? ""): \($0.joined(separator: ", "))" }
+        }.sorted()
+    }
+
+    private func readers(_ path: String, _ client: TestClient) throws -> [String]? {
+        try client.ask("wired.file.get_info", ["wired.file.path": path]).first?.stringList(forField: "wired.federation.shared_with")
+    }
+
+    /// The folders a client was told to list again since `forget()`.
+    private func changes(_ client: TestClient) throws -> [String] {
+        // What the server had left to do is done, then what it sent has been heard.
+        Foundation.Thread.sleep(forTimeInterval: 0.5)
+        _ = try list("/", client)
+        return Set(client.heard.filter { $0.name == "wired.file.directory_changed" }.compactMap { $0.string(forField: "wired.file.path") }).sorted()
+    }
+
+    func testUsersKnowWhichFoldersAreReadElsewhere() throws {
+        let link = try self.link(), name = "Integration Test Server"
+        try worker.ask("wired.account.create_user", ["wired.account.name": "reader", "wired.account.password": "reader".sha256(),
+                                                     "wired.account.board.read_boards": true,
+                                                     "wired.account.file.list_files": true, "wired.account.file.get_info": true])
+        let reader = try TestClient(port: workshop.port, username: "reader", password: "reader")
+        defer { reader.close() }
+        let old = try TestClient(port: workshop.port, username: "admin", password: workshop.password,
+                                 specPath: olderSpecification("3.5", without: ["3.6"], in: garden.rootURL))
+        defer { old.close() }
+        try make("/Tools/Staff", .dropbox, ["owner.read", "group.read"])
+        try write("Tools/Staff/rota.txt", "rota")
+        try make("/Tools/Open", .dropbox, ["everyone.read"])
+        try write("Tools/Open/a.txt", "a")
+        try FileManager.default.createSymbolicLink(at: there("Tools/way"), withDestinationURL: there("Private"))
+        try FileManager.default.createSymbolicLink(at: there("plans"), withDestinationURL: there("Tools/Plans"))
+        XCTAssertEqual(try readElsewhere("/", worker), [])
+        for client in [reader, old] {
+            for path in ["/", "/Tools", "/Tools/Plans", "/Private"] { try client.ask("wired.file.subscribe_directory", ["wired.file.path": path]) }
+        }
+        // The disk is watched too: what it says of the files made above has come.
+        Foundation.Thread.sleep(forTimeInterval: 1.5)
+        func forget() throws {
+            for client in [reader, old] {
+                _ = try changes(client)
+                client.forget()
+            }
+        }
+        try forget()
+
+        try share("/Tools", with: [link])
+        XCTAssertEqual(try changes(reader), ["/", "/Tools", "/Tools/Plans"])
+        XCTAssertEqual(try changes(old), [], "nothing new for an older client")
+        let shared = ["/Tools", "/Tools/Open", "/Tools/Open/a.txt", "/Tools/Plans", "/Tools/Plans/lathe.txt", "/Tools/notes.txt"]
+        // By another way, it is the same folder.
+        XCTAssertEqual(Set(try readElsewhere("/", reader)).subtracting(["/plans/lathe.txt: \(name)"]), Set((shared + ["/plans"]).map { "\($0): \(name)" }))
+        for path in shared { XCTAssertEqual(try readers(path, reader), [name], path) }
+        for path in ["/Private", "/Private/secret.txt", "/Tools/way"] { XCTAssertNil(try readers(path, reader), path) }
+        // What stays out does not say it, even to whoever reads it.
+        for path in ["/Tools/Staff", "/Tools/Staff/rota.txt"] { XCTAssertNil(try readers(path, worker), path) }
+        XCTAssertNil(try readers("/Tools", old))
+        XCTAssertEqual(try readElsewhere("/", old), [])
+        // Nor does the other server hear of it.
+        try eventually("the folder is there") { try paths(branch) == [branch + "/Tools"] }
+        XCTAssertFalse(try list(branch, recursive: true).contains { $0.stringList(forField: "wired.federation.shared_with") != nil })
+
+        // Ticked itself, a restricted folder says it to those who read it only.
+        try forget()
+        try share("/Tools/Staff", with: [link])
+        XCTAssertEqual(try changes(reader), [])
+        XCTAssertEqual(try readers("/Tools/Staff/rota.txt", worker), [name])
+        XCTAssertFalse(try readElsewhere("/Tools", reader).contains { $0.hasPrefix("/Tools/Staff") })
+        try share("/Tools/Staff", with: [])
+
+        // Closed to some, a folder inside stays out. The administrator reads it still.
+        try worker.ask("wired.file.subscribe_directory", ["wired.file.path": "/Tools"])
+        worker.forget()
+        try setMode("/Tools/Open", ["owner.read"])
+        _ = try worker.hear("wired.file.directory_changed") { $0.string(forField: "wired.file.path") == "/Tools" }
+        XCTAssertNil(try readers("/Tools/Open/a.txt", worker))
+
+        try worker.ask("wired.file.move", ["wired.file.path": "/Tools", "wired.file.new_path": "/Machines"])
+        try eventually("it follows") { try readers("/Machines/notes.txt", reader) == [name] }
+
+        // Away, the other server will read when it is back.
+        gardener.close()
+        try garden.stop(cleanup: false)
+        try eventually("the other server is away") { try worker.links().first?.enumeration(forField: "wired.federation.state") != 0 }
+        XCTAssertEqual(try readers("/Machines", reader), [name])
+        try forget()
+        try worker.ask("wired.federation.unlink", ["wired.federation.link": XCTUnwrap(worker.links().first?.uuid(forField: "wired.federation.link"))])
+        XCTAssertEqual(try changes(reader), ["/"])
+        XCTAssertEqual(try changes(old), [])
+        XCTAssertEqual(try readElsewhere("/", reader), [])
+    }
+
     // MARK: - Downloads
 
     func testDownloadingAndResuming() throws {
