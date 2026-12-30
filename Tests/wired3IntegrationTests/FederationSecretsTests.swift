@@ -7,7 +7,8 @@ import WiredSwift
 private final class Secrets {
     private let lock = NSLock()
     private var values: [(name: String, forms: [Data])] = []
-    private var findings: Set<String> = []
+    /// All that was seen: a secret may be known only after it went by.
+    private var seen: [(data: Data, place: String)] = []
     private(set) var messages: [String: Int] = [:]
 
     func add(_ name: String, _ text: String) { add(name, forms: [text]) }
@@ -22,9 +23,7 @@ private final class Secrets {
     }
 
     func look(in data: Data, _ place: String) {
-        lock.withLock {
-            for value in values where value.forms.contains(where: { data.range(of: $0) != nil }) { findings.insert("\(value.name) in \(place)") }
-        }
+        lock.withLock { seen.append((data, place)) }
     }
 
     func look(in text: String, _ place: String) { look(in: Data(text.utf8), place) }
@@ -41,7 +40,13 @@ private final class Secrets {
         }
     }
 
-    var found: [String] { lock.withLock { findings.sorted() } }
+    var found: [String] {
+        lock.withLock {
+            Set(values.flatMap { value in
+                seen.filter { item in value.forms.contains { item.data.range(of: $0) != nil } }.map { "\(value.name) in \($0.place)" }
+            }).sorted()
+        }
+    }
 }
 
 private func signIn(_ port: Int, _ login: String, _ password: String, nick: String = "Inès") throws -> TestClient {
