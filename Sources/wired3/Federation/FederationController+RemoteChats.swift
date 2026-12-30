@@ -11,10 +11,11 @@ extension FederationController {
     // MARK: - What a linked server says
 
     /// All the chats a linked server shares, at each connection and each change.
-    func received(_ offered: OfferedChats, from server: LinkedServer, isNewSession: Bool) {
+    /// - Returns: How many messages each client was sent.
+    func received(_ offered: OfferedChats, from server: LinkedServer, isNewSession: Bool) -> Int {
         let peer = server.fingerprints.identity
-        work.sync {
-            guard link(server.id)?.server.status == .active else { return }
+        return work.sync {
+            guard link(server.id)?.server.status == .active else { return 0 }
             let own = App?.chatsController?.chatIDs ?? []
             let isChanged = change { state -> Bool in
                 let known = state.chat.remote.filter { $0.value.peer == peer }
@@ -28,9 +29,10 @@ extension FederationController {
                 }
                 return Set(known.values.map(\.name)) != Set(offered.entries.map(\.name))
             }
-            announceChats(of: peer)
+            let told = announceChats(of: peer)
             if isNewSession { comeBack(to: peer) }
             if isChanged { broadcastLinksChanged() }
+            return told + (isChanged ? 1 : 0)
         }
     }
 
@@ -64,16 +66,17 @@ extension FederationController {
     }
 
     /// Something happened in a chat of a linked server.
-    func receivedChat(_ message: P7Message, from server: LinkedServer, seal: AuthorSeal?) {
+    /// - Returns: How many messages those who are in it were sent.
+    func receivedChat(_ message: P7Message, from server: LinkedServer, seal: AuthorSeal?) -> Int {
         let peer = server.fingerprints.identity
         guard let share = LinkLimits.uuid(message.uuid(forField: "wired.federation.chat")),
-              let number = read({ $0.chat.number(peer: peer, share: share) }) else { return }
+              let number = read({ $0.chat.number(peer: peer, share: share) }) else { return 0 }
         let key = message.uint32(forField: "wired.federation.person").map { RemotePerson.Key(peer: peer, chat: number, number: $0) }
         switch message.name {
         case "wired.federation.chat_join", "wired.federation.chat_users":
-            if let key { appeared(key, message, server, isListed: message.name == "wired.federation.chat_users") }
+            return key.map { appeared($0, message, server, isListed: message.name == "wired.federation.chat_users") } == true ? 1 : 0
         case "wired.federation.chat_users.done":
-            listed(number)
+            return listed(number)
         case "wired.federation.chat_leave":
             let gone = change { state in key.flatMap { state.chat.people[$0] }.flatMap { state.chat.people.remove($0.id) } }
             if let gone { announceDeparture(of: gone.id, from: number) }
@@ -83,7 +86,7 @@ extension FederationController {
             receivedSaying(message, number, key)
         case "wired.federation.chat_typing":
             guard let person = key.flatMap({ key in read { $0.chat.people[key] } }), let isTyping = message.bool(forField: "wired.chat.typing"),
-                  App?.chatsController?.updateTypingState(chatID: number, userID: person.id, isTyping: isTyping) == true else { return }
+                  App?.chatsController?.updateTypingState(chatID: number, userID: person.id, isTyping: isTyping) == true else { return 0 }
             showTyping(isTyping, by: person.id, inChat: number)
         case "wired.federation.chat_topic":
             receivedTopic(message, number, server)
@@ -92,18 +95,20 @@ extension FederationController {
         case "wired.federation.chat_kick":
             receivedKick(message, number, key)
         default:
-            break
+            return 0
         }
+        return read { $0.chat.remote[number]?.members.isEmpty } == false ? 1 : 0
     }
 
     /// The list of who is in a chat is complete: the others left during a cut.
-    private func listed(_ number: UInt32) {
+    private func listed(_ number: UInt32) -> Int {
         let gone = change { state -> [RemotePerson] in
             guard let listed = state.chat.remote[number]?.listed else { return [] }
             state.chat.remote[number]?.listed = nil
             return state.chat.people.remove { $0.chat == number && !listed.contains($0.id) }
         }
         gone.forEach { announceDeparture(of: $0.id, from: number) }
+        return gone.count
     }
 
     private func changed(_ key: RemotePerson.Key, _ message: P7Message) {
@@ -130,25 +135,31 @@ extension FederationController {
         if isNew { forEachMember(ofChat: number) { _ = $0.send(self.topicMessage(topic, number, of: server.name, for: $0)) } }
     }
 
-    private func appeared(_ key: RemotePerson.Key, _ message: P7Message, _ server: LinkedServer, isListed: Bool) {
-        guard let card = PersonCard(from: message), let id = App?.usersController?.nextUserID() else { return }
+    /// - Returns: Whether those who are in the chat were told.
+    private func appeared(_ key: RemotePerson.Key, _ message: P7Message, _ server: LinkedServer, isListed: Bool) -> Bool {
+        guard let card = PersonCard(from: message), let id = App?.usersController?.nextUserID() else { return false }
         let icon = LinkLimits.icon(message.data(forField: "wired.user.icon"))
         let origin = LinkLimits.line(message.string(forField: "wired.federation.author") ?? "")
-        let (former, current) = change { state -> (RemotePerson?, RemotePerson?) in
+        let (former, current, isSeen) = change { state -> (RemotePerson?, RemotePerson?, Bool) in
             // Nobody is there to see them.
-            guard let chat = state.chat.remote[key.chat], !chat.isDeserted else { return (nil, nil) }
+            guard let chat = state.chat.remote[key.chat], !chat.isDeserted else { return (nil, nil, false) }
             let former = state.chat.people[key]
-            guard former != nil || state.chat.people.count(of: key.peer) < LinkLimits.people else { return (nil, nil) }
+            guard former != nil || state.chat.people.count(of: key.peer) < LinkLimits.people else { return (nil, nil, false) }
             var person = former ?? RemotePerson(id: id, key: key, server: origin.isEmpty ? server.name : origin, card: card, icon: icon,
                                                 session: UUID())
             (person.card, person.icon) = (card, icon)
             state.chat.people.put(person)
             if isListed { state.chat.remote[key.chat]?.listed = (chat.listed ?? []).union([person.id]) }
-            return (former, state.chat.people[key])
+            return (former, state.chat.people[key], !chat.members.isEmpty)
         }
-        guard let current else { return }
-        guard let former else { return announceArrival(of: current) }
-        if former.card != current.card || former.icon != current.icon { announceChange(of: current, withIcon: former.icon != current.icon) }
+        guard let current else { return false }
+        if let former {
+            guard former.card != current.card || former.icon != current.icon else { return false }
+            announceChange(of: current, withIcon: former.icon != current.icon)
+        } else {
+            announceArrival(of: current)
+        }
+        return isSeen
     }
 
     private func receivedSaying(_ message: P7Message, _ number: UInt32, _ key: RemotePerson.Key?) {
@@ -260,13 +271,15 @@ extension FederationController {
     }
 
     /// Tells the users what changed in the chats of a linked server since the last time. Call in `work`.
-    func announceChats(of peer: String) {
+    /// - Returns: How many messages each client was sent at most.
+    @discardableResult
+    func announceChats(of peer: String) -> Int {
         let after = offer(of: peer)
         let before = change { state -> ChatOffer? in
             defer { state.chat.offers[peer] = after }
             return state.chat.offers[peer]
         }
-        guard before != after else { return }
+        guard before != after else { return 0 }
         // Those who may not see a chat any more are not in it either.
         for (number, members) in read({ state in state.chat.remote.filter { $0.value.peer == peer }.mapValues { $0.members + Array($0.joining.values) } }) {
             for client in members where after == nil || client.user.map({ canSee(number, $0) }) != true { leave(number, client) }
@@ -288,6 +301,9 @@ extension FederationController {
                 }
             }
         }
+        let old = before?.chats ?? [:], new = after?.chats ?? [:]
+        guard before?.isAvailable == after?.isAvailable, before?.origin == after?.origin else { return Set(old.keys).union(new.keys).count }
+        return Set(old.keys).union(new.keys).filter { old[$0] != new[$0] }.count
     }
 
     /// A linked server is away, or back. Its people are not there meanwhile; the users of this one stay.

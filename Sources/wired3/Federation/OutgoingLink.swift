@@ -56,6 +56,10 @@ final class OutgoingLink {
     /// Reads the identifiers given to the users of this server.
     let seal: AuthorSeal?
 
+    /// What the clients are sent on its behalf, by all the sessions one after the other: a client on a slow line
+    /// must keep up with the worst of servers. Used by the thread of the link only.
+    private var telling = LinkPace(perSecond: 20, burst: 1000)
+
     init(server: LinkedServer, controller: FederationController) {
         self.server = server
         self.controller = controller
@@ -241,7 +245,7 @@ final class OutgoingLink {
                     return .closed
                 }
             case "wired.federation.thread_headers.done":
-                if let boards = snapshot { controller.received(boards, from: server.id) }
+                if let boards = snapshot { noteTold(controller.received(boards, from: server.id)) }
                 snapshot = nil
             case "wired.okay", "wired.error":
                 if !receiveOutcome(message) { receiveAnswer(message, on: socket) }
@@ -253,7 +257,7 @@ final class OutgoingLink {
                 writer.async { _ = socket.write(P7Message(withName: "wired.ping", spec: socket.spec)) }
             default:
                 // Another message is one of a later version, or an announcement.
-                controller.receivedAnnouncement(message, from: server.id, seal: seal)
+                noteTold(controller.receivedAnnouncement(message, from: server.id, seal: seal), message)
             }
         }
         return stopped ? .over : .closed
@@ -263,13 +267,22 @@ final class OutgoingLink {
     /// - Returns: `false` when it is not about chats.
     private func receiveChat(_ message: P7Message, _ isKnown: Bool) -> Bool {
         if message.name == "wired.federation.chats" {
-            controller.received(OfferedChats(from: message), from: server, isNewSession: !isKnown)
+            noteTold(controller.received(OfferedChats(from: message), from: server, isNewSession: !isKnown))
             return true
         }
         // Before the list, nothing is known to be shared in this session.
         guard message.name?.hasPrefix("wired.federation.chat_") == true else { return false }
-        if isKnown { controller.receivedChat(message, from: server, seal: seal) }
+        if isKnown { noteTold(controller.receivedChat(message, from: server, seal: seal), message) }
         return true
+    }
+
+    /// Slows down a server that makes the clients receive much.
+    /// - Parameter count: How many messages each client was just sent.
+    /// - Parameter message: What they hold the content of.
+    private func noteTold(_ count: Int, _ message: P7Message? = nil) {
+        guard count > 0 else { return }
+        // A change of icon is as much as many words.
+        Self.rest(telling.spend(Double(count) + (message.map { LinkPace.cost(of: $0) - 1 } ?? 0) * 4))
     }
 
     private static func rest(_ duration: TimeInterval) {

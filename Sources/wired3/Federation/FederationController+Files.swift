@@ -312,9 +312,10 @@ extension FederationController {
     // MARK: - What a linked server says
 
     /// All the folders that a linked server shares, at each connection and each change.
-    func received(_ folders: RemoteFolders, from id: String) {
+    /// - Returns: How many messages each client was sent.
+    func received(_ folders: RemoteFolders, from id: String) -> Int {
         work.sync {
-            guard let link = link(id), link.server.status == .active else { return }
+            guard let link = link(id), link.server.status == .active else { return 0 }
             let before = branch(id)
             let count = folders.entries.count
             if count != link.server.offeredFolders {
@@ -326,26 +327,35 @@ extension FederationController {
                 state.links[id]?.folders.offered = folders
                 state.links[id]?.folders.cache = RemoteFileCache()
             }
-            announce(from: before, to: branch(id))
-            if folders != link.folders.offered || count != link.server.offeredFolders { broadcastLinksChanged() }
+            let told = announce(from: before, to: branch(id))
+            guard folders != link.folders.offered || count != link.server.offeredFolders else { return told }
+            broadcastLinksChanged()
+            return told + 1
         }
     }
 
     // MARK: - Announcements to clients
 
     /// Tells the clients that look at the files what changed in a branch.
-    func announceFiles(from before: Branch?, to after: Branch?) {
-        guard let files = App?.filesController else { return }
+    /// - Returns: How many messages each was sent at most.
+    func announceFiles(from before: Branch?, to after: Branch?) -> Int {
+        guard let files = App?.filesController else { return 0 }
         let old = before?.hasFolders == true ? before : nil, new = after?.hasFolders == true ? after : nil
-        guard old != nil || new != nil else { return }
+        guard old != nil || new != nil else { return 0 }
         if old?.root != new?.root || old?.isAvailable != new?.isAvailable || old?.board != new?.board || old?.folders != new?.folders {
             files.notifyDirectoryChanged(path: "/")
         }
-        guard let old else { return }
+        guard let old else { return 1 }
         let root = "/" + old.root
-        guard let new, new.root == old.root else { return files.notifyDeletedBranch(root) }
-        for entry in old.folders.entries where !new.folders.entries.contains(entry) { files.notifyDeletedBranch(root + "/" + entry.name) }
-        if old.folders != new.folders || old.isAvailable != new.isAvailable { files.notifyDirectoryChanged(path: root) }
+        guard let new, new.root == old.root else {
+            files.notifyDeletedBranch(root)
+            return 1 + old.folders.entries.count
+        }
+        let gone = old.folders.entries.filter { !new.folders.entries.contains($0) }
+        gone.forEach { files.notifyDeletedBranch(root + "/" + $0.name) }
+        guard old.folders != new.folders || old.isAvailable != new.isAvailable else { return 1 }
+        files.notifyDirectoryChanged(path: root)
+        return 2 + gone.count
     }
 }
 

@@ -67,10 +67,11 @@ extension FederationController {
     // MARK: - What a linked server says
 
     /// All that a linked server shares, at each connection and each change.
-    func received(_ received: RemoteBoards, from id: String) {
+    /// - Returns: How many messages each client was sent.
+    func received(_ received: RemoteBoards, from id: String) -> Int {
         var received = received
-        work.sync {
-            guard let link = link(id), link.server.status == .active else { return }
+        let told = work.sync { () -> Int in
+            guard let link = link(id), link.server.status == .active else { return 0 }
             takeThreadsBack(from: link.server)
             let sent = received.threads.count
             received.removeThreads { isTaken($0, by: id) }
@@ -90,11 +91,13 @@ extension FederationController {
                 // What was announced during a cut was missed.
                 state.links[id]?.cache = ThreadCache()
             }
-            announce(from: before, to: branch(id))
-            announceChats(of: link.server.fingerprints.identity)
-            if count != link.server.offered || received.topLevel != link.boards.topLevel { broadcastLinksChanged() }
+            let told = announce(from: before, to: branch(id)) + announceChats(of: link.server.fingerprints.identity)
+            guard count != link.server.offered || received.topLevel != link.boards.topLevel else { return told }
+            broadcastLinksChanged()
+            return told + 1
         }
         linkChanged(id, to: .connected)
+        return told
     }
 
     /// A server that was linked again with new keys has two links, until an administrator undoes the
@@ -116,25 +119,27 @@ extension FederationController {
         boards.getThread(uuid: thread) != nil || read { state in state.links.contains { $0.key != id && $0.value.boards.threads[thread] != nil } }
     }
 
-    func receivedAnnouncement(_ message: P7Message, from id: String, seal: AuthorSeal? = nil) {
+    /// - Returns: How many messages each client was sent.
+    func receivedAnnouncement(_ message: P7Message, from id: String, seal: AuthorSeal? = nil) -> Int {
         if message.name == "wired.federation.folders" { return received(RemoteFolders(from: message), from: id) }
-        guard let uuid = LinkLimits.uuid(message.uuid(forField: "wired.board.thread")) else { return }
-        work.sync {
+        guard let uuid = LinkLimits.uuid(message.uuid(forField: "wired.board.thread")) else { return 0 }
+        return work.sync {
             switch message.name {
             case "wired.federation.thread_put":
-                guard let header = ThreadHeader(from: message, seal: seal) else { return }
+                guard let header = ThreadHeader(from: message, seal: seal) else { return 0 }
                 guard !isTaken(uuid, by: id) else {
                     change { $0.links[id]?.lacksThreads = true }
-                    return
+                    return 0
                 }
                 let text = message.string(forField: "wired.board.text").map { LinkLimits.clip($0, LinkLimits.text) }
-                put(header, text: text, icon: LinkLimits.icon(message.data(forField: "wired.user.icon")), from: id)
+                return put(header, text: text, icon: LinkLimits.icon(message.data(forField: "wired.user.icon")), from: id)
             case "wired.federation.thread_removed":
                 let isKnown = change { state -> Bool in
                     state.links[id]?.cache.remove(uuid)
                     return state.links[id]?.boards.remove(thread: uuid) ?? false
                 }
-                if isKnown, let branch = branch(id) { announceRemoval(of: uuid, in: branch) }
+                guard isKnown, let branch = branch(id) else { return 0 }
+                announceRemoval(of: uuid, in: branch)
             case "wired.federation.post_put", "wired.federation.post_removed":
                 let header = change { state -> ThreadHeader? in
                     guard var header = state.links[id]?.boards.threads[uuid] else { return nil }
@@ -143,29 +148,31 @@ extension FederationController {
                     state.links[id]?.cache.remove(uuid)
                     return header
                 }
-                guard let header, let branch = branch(id) else { return }
+                guard let header, let branch = branch(id) else { return 0 }
                 let post = message.name == "wired.federation.post_put"
                     ? RelayedPost(from: message, icon: LinkLimits.icon(message.data(forField: "wired.user.icon")), seal: seal) : nil
                 announceChange(of: header, post: post, in: branch)
             default:
-                break
+                return 0
             }
+            return 1
         }
     }
 
-    private func put(_ header: ThreadHeader, text: String?, icon: Data, from id: String) {
+    private func put(_ header: ThreadHeader, text: String?, icon: Data, from id: String) -> Int {
         let (former, isKept) = change { state -> (ThreadHeader?, Bool) in
             let former = state.links[id]?.boards.threads[header.uuid]
             state.links[id]?.cache.remove(header.uuid)
             return (former, state.links[id]?.boards.put(header) ?? false)
         }
-        guard isKept, let branch = branch(id) else { return }
-        if let former {
-            if former.board != header.board { announceMove(of: header, in: branch) }
-            announceChange(of: header, post: nil, in: branch)
-        } else {
+        guard isKept, let branch = branch(id) else { return 0 }
+        guard let former else {
             announceNew(header, text: text, icon: icon, in: branch)
+            return 1
         }
+        if former.board != header.board { announceMove(of: header, in: branch) }
+        announceChange(of: header, post: nil, in: branch)
+        return former.board == header.board ? 1 : 2
     }
 
     func cache(_ thread: RelayedThread, of uuid: String, from id: String) {
@@ -186,36 +193,54 @@ extension FederationController {
     // MARK: - Announcements to clients
 
     /// Tells the clients what changed in a branch: that it appeared, went, or anything in between.
-    func announce(from before: Branch?, to after: Branch?) {
-        guard before != after else { return }
-        announceFiles(from: before, to: after)
+    /// - Returns: How many messages each of them was sent at most, or what they count for.
+    @discardableResult
+    func announce(from before: Branch?, to after: Branch?) -> Int {
+        guard before != after else { return 0 }
+        let files = announceFiles(from: before, to: after)
         let old = before?.paths ?? [], new = after?.paths ?? []
-        let kept = Set(old).intersection(new)
-        for path in old.reversed() where !kept.contains(path) {
-            App?.serverController?.forEachBoardSubscriber { client, _ in
-                let message = P7Message(withName: "wired.board.board_deleted", spec: self.spec)
-                message.addParameter(field: "wired.board.board", value: path)
-                _ = client.send(message)
+        let kept = Set(old).intersection(new), gone = old.reversed().filter { !kept.contains($0) }, added = new.filter { !kept.contains($0) }
+        if let after, after.hasBoards {
+            let isSame = before?.root == after.root && before?.hasBoards == true
+            let threads = isSame ? before.map { changes(from: $0, to: after, in: kept) } ?? [] : []
+            // Told in detail, a server that changes everything without end would fill the clients.
+            guard gone.count + added.count + threads.count <= Self.longestList else {
+                if !isSame { gone.forEach(announceRemoval(ofBoard:)) }
+                if !kept.contains(after.root) { announceNew([after.root], in: after) }
+                announceRoot(after, from: before, reload: true)
+                return files + Self.longestList + (isSame ? 0 : gone.count)
             }
+            gone.forEach(announceRemoval(ofBoard:))
+            announceNew(added, in: after)
+            if isSame { announceRoot(after, from: before, reload: false) }
+            threads.forEach { $0() }
+            return files + gone.count + added.count + threads.count + 1
         }
-        guard let after else { return }
-        for path in new where !kept.contains(path) {
-            forEachReader(of: after) { client, _ in _ = client.send(self.boardMessage("wired.board.board_added", path, in: after, for: client)) }
-        }
-        guard let before, before.root == after.root, before.hasBoards, after.hasBoards else { return }
-        let threads = changes(from: before, to: after, in: kept)
-        let isLong = threads.count > Self.longestList
-        announceRoot(after, from: before, reload: isLong)
-        if !isLong { threads.forEach { $0() } }
+        gone.forEach(announceRemoval(ofBoard:))
+        return files + gone.count
     }
 
-    /// Beyond this many threads, clients are told to read the list again.
-    private static let longestList = 200
+    private func announceRemoval(ofBoard path: String) {
+        App?.serverController?.forEachBoardSubscriber { client, _ in
+            let message = P7Message(withName: "wired.board.board_deleted", spec: self.spec)
+            message.addParameter(field: "wired.board.board", value: path)
+            _ = client.send(message)
+        }
+    }
+
+    private func announceNew(_ paths: [String], in branch: Branch) {
+        for path in paths {
+            forEachReader(of: branch) { client, _ in _ = client.send(self.boardMessage("wired.board.board_added", path, in: branch, for: client)) }
+        }
+    }
+
+    /// Beyond this many changes, clients are told once to read everything again, which counts for as much.
+    static let longestList = 200
 
     /// The clients read the boards again when one of them changes: only the root is said to, for all.
-    private func announceRoot(_ after: Branch, from before: Branch, reload: Bool) {
-        let isRestricted = before.board != after.board
-        guard isRestricted || reload || before.isAvailable != after.isAvailable || before.boards.writable != after.boards.writable else { return }
+    private func announceRoot(_ after: Branch, from before: Branch?, reload: Bool) {
+        let isRestricted = before.map { $0.board != after.board } == true
+        guard isRestricted || reload || before?.isAvailable != after.isAvailable || before?.boards.writable != after.boards.writable else { return }
         App?.serverController?.forEachBoardSubscriber { client, user in
             // An older client does not know what "available" is, and would read everything again for nothing.
             guard isRestricted || (after.canRead(user) && (reload || Self.isRecent(client))) else { return }

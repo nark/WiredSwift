@@ -147,4 +147,34 @@ final class FederationStressTests: HostileServerTestCase {
         clients.forEach { $0.close() }
         XCTAssertNoThrow(try self.client("last").chats())
     }
+
+    /// Lists that change entirely, as fast as they go: a user on a slow line stays connected.
+    func testAServerThatChangesEverythingWithoutEnd() throws {
+        try gardener.ask("wired.file.subscribe_directory", ["wired.file.path": "/"])
+        let socket = try acceptConnection()
+        defer { socket.disconnect() }
+        let crowd = Crowd()
+        crowd.start("lists") { _ in
+            func names(_ count: Int) -> [String] { (0..<count).map { _ in UUID().uuidString } }
+            let chats = names(LinkLimits.chats), folders = names(LinkLimits.folders), boards = names(LinkLimits.boards)
+            _ = socket.write(self.message("wired.federation.chats", ["wired.federation.chat_ids": chats, "wired.federation.chat_names": chats]))
+            _ = socket.write(self.message("wired.federation.folders", ["wired.federation.folder_ids": folders, "wired.federation.folder_names": folders]))
+            _ = socket.write(self.message("wired.federation.shares", ["wired.federation.share_ids": boards, "wired.federation.share_paths": boards]))
+            _ = socket.write(self.message("wired.federation.thread_headers.done"))
+            if !socket.connected { usleep(100_000) }
+        }
+        var count = 0
+        let end = Date().addingTimeInterval(15)
+        while Date() < end, gardener.socket.connected {
+            if (try? gardener.socket.readMessage(timeout: 0.5, enforceDeadline: true)) != nil { count += 1 }
+            usleep(5000)
+        }
+        crowd.end()
+        socket.abort()
+        XCTAssertTrue(crowd.wait(20))
+        XCTAssertTrue(gardener.socket.connected)
+        XCTAssertGreaterThan(count, 100)
+        XCTAssertLessThan(count, 2500)
+        XCTAssertNoThrow(try gardener.links())
+    }
 }
