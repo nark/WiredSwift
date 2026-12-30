@@ -8,8 +8,9 @@
 #include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
-#include <netinet/tcp.h>
+#include <linux/tcp.h>
 #include <poll.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -26,6 +27,22 @@ intptr_t wired_win_socket_open(int32_t family, int32_t type, int32_t protocol)
 }
 int32_t wired_win_socket_close(wired_win_socket s) { return RESULT(close((int)s)); }
 int32_t wired_win_socket_shutdown(wired_win_socket s) { return RESULT(shutdown((int)s, SHUT_RDWR)); }
+int32_t wired_win_socket_drop_unsent(wired_win_socket s)
+{
+  struct linger at_once = {1, 0};
+  return RESULT(setsockopt((int)s, SOL_SOCKET, SO_LINGER, &at_once, sizeof(at_once)));
+}
+int32_t wired_win_socket_sent(wired_win_socket s, uint64_t *sent)
+{
+  struct tcp_info info = {0};
+  socklen_t length = sizeof(info);
+  if (getsockopt((int)s, IPPROTO_TCP, TCP_INFO, &info, &length) < 0) return -errno;
+  if (length < offsetof(struct tcp_info, tcpi_bytes_retrans) + sizeof(info.tcpi_bytes_retrans)) return -ENOTSUP;
+  /* TCP_ESTABLISHED, and TCP_CLOSE_WAIT: the peer has closed its side alone. */
+  if (info.tcpi_state != 1 && info.tcpi_state != 8) return -ENOTCONN;
+  *sent = info.tcpi_bytes_sent > info.tcpi_bytes_retrans ? info.tcpi_bytes_sent - info.tcpi_bytes_retrans : 0;
+  return 0;
+}
 intptr_t wired_win_socket_receive(wired_win_socket s, void *buffer, size_t size)
 {
   ssize_t count = recv((int)s, buffer, size, 0);
