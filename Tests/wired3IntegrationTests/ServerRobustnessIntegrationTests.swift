@@ -53,15 +53,17 @@ final class ServerRobustnessIntegrationTests: SerializedIntegrationTestCase {
     }
 
     func testOldLoginFailuresAreForgotten() throws {
-        let server = try ServerController(port: 0, spec: P7Spec())
-        let now = Date()
-        for i in 0..<300 {
-            server.loginAttempts["10.0.\(i / 250).\(i % 250)"] = .init(failureCount: 1, bannedUntil: nil, lastFailure: now.addingTimeInterval(-3600))
+        try withServer { _ in
+            let server = try XCTUnwrap(App.serverController)
+            let now = Date()
+            for i in 0..<300 {
+                server.loginAttempts["10.0.\(i / 250).\(i % 250)"] = .init(failureCount: 1, bannedUntil: nil, lastFailure: now.addingTimeInterval(-3600))
+            }
+            server.loginAttempts["192.0.2.1"] = .init(failureCount: 2, bannedUntil: nil, lastFailure: now)
+            server.loginAttempts["192.0.2.2"] = .init(failureCount: 5, bannedUntil: now.addingTimeInterval(30), lastFailure: now.addingTimeInterval(-3600))
+            server.forgetOldLoginFailures(now: now)
+            XCTAssertEqual(Set(server.loginAttempts.keys), ["192.0.2.1", "192.0.2.2"])
         }
-        server.loginAttempts["192.0.2.1"] = .init(failureCount: 2, bannedUntil: nil, lastFailure: now)
-        server.loginAttempts["192.0.2.2"] = .init(failureCount: 5, bannedUntil: now.addingTimeInterval(30), lastFailure: now.addingTimeInterval(-3600))
-        server.forgetOldLoginFailures(now: now)
-        XCTAssertEqual(Set(server.loginAttempts.keys), ["192.0.2.1", "192.0.2.2"])
     }
 
     /// A second error used to follow, and was read as the answer to the next request.
