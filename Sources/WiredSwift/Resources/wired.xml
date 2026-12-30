@@ -76,6 +76,7 @@
             <p7:enum name="wired.error.link_callback_failed" value="34" version="3.6" />
             <p7:enum name="wired.error.link_identity_mismatch" value="35" version="3.6" />
             <p7:enum name="wired.error.link_server_too_old" value="36" version="3.6" />
+            <p7:enum name="wired.error.link_busy" value="37" version="3.6" />
         </p7:field>
         
         <p7:field name="wired.error.string" type="string" id="1002" version="2.0">
@@ -1836,6 +1837,34 @@
                 server that is away counts. Absent when no other server can read the board.
             </p7:documentation>
         </p7:field>
+        <p7:field name="wired.federation.writable" type="bool" id="12029" version="3.6">
+            <p7:documentation>
+                Whether the users of the linked servers may write in what is shared with them.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.writable_paths" type="list" listtype="string" id="12030" version="3.6">
+            <p7:documentation>
+                Between servers. Those of [field:wired.federation.share_paths] where the users of the other server may write.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.author_id" type="data" id="12031" version="3.6">
+            <p7:documentation>
+                Between servers. Stands for an account of the server that wrote something, for the other one to know
+                the same author again. Only the server that made it can read it.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.submission" type="uuid" id="12032" version="3.6">
+            <p7:documentation>
+                Between servers. Identifier of the thread or post being submitted, given by the server of its author. One
+                that is sent again, when no answer came, is recorded once.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.reaction_authors" type="list" listtype="string" id="12033" version="3.6">
+            <p7:documentation>
+                Between servers. Reactions of the users of the server that asks: a [field:wired.federation.author_id] in
+                hexadecimal, a space, and the emoji.
+            </p7:documentation>
+        </p7:field>
     </p7:fields>
     
     <p7:collections>
@@ -3078,21 +3107,23 @@
 
         <p7:message name="wired.board.edit_post" id="6031" version="2.0">
             <p7:documentation>
-                TBD
+                Edits a post. [field:wired.board.thread] is needed for a board that comes from a linked server.
             </p7:documentation>
             <p7:parameter field="wired.transaction" version="2.0" />
             <p7:parameter field="wired.board.post" use="required" version="2.0" />
             <p7:parameter field="wired.board.subject" use="required" version="2.0" />
             <p7:parameter field="wired.board.text" use="required" version="2.0" />
             <p7:parameter field="wired.attachment.ids" version="3.2" />
+            <p7:parameter field="wired.board.thread" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.board.delete_post" id="6032" version="2.0">
             <p7:documentation>
-                TBD
+                Deletes a post. [field:wired.board.thread] is needed for a board that comes from a linked server.
             </p7:documentation>
             <p7:parameter field="wired.transaction" version="2.0" />
             <p7:parameter field="wired.board.post" use="required" version="2.0" />
+            <p7:parameter field="wired.board.thread" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.board.subscribe_boards" id="6033" version="2.0">
@@ -3133,6 +3164,7 @@
             <p7:parameter field="wired.board.snippet" use="required" version="2.0" />
             <p7:parameter field="wired.board.post" version="2.0" />
             <p7:parameter field="wired.board.edit_date" version="2.0" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
         </p7:message>
         <p7:message name="wired.board.search_list.done" id="6037" version="2.0">
             <p7:documentation>
@@ -4377,6 +4409,7 @@
             </p7:documentation>
             <p7:parameter field="wired.federation.share_ids" use="required" version="3.6" />
             <p7:parameter field="wired.federation.share_paths" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.writable_paths" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.federation.thread_headers" id="12005" version="3.6">
@@ -4394,6 +4427,8 @@
             <p7:parameter field="wired.board.latest_reply_date" version="3.6" />
             <p7:parameter field="wired.board.reaction.emojis" version="3.6" />
             <p7:parameter field="wired.user.nick" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
+            <p7:parameter field="wired.federation.author_id" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.federation.thread_headers.done" id="12006" version="3.6">
@@ -4419,6 +4454,8 @@
             <p7:parameter field="wired.user.nick" use="required" version="3.6" />
             <p7:parameter field="wired.board.text" version="3.6" />
             <p7:parameter field="wired.user.icon" version="3.6" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
+            <p7:parameter field="wired.federation.author_id" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.federation.thread_removed" id="12008" version="3.6">
@@ -4443,6 +4480,8 @@
             <p7:parameter field="wired.board.latest_reply_date" version="3.6" />
             <p7:parameter field="wired.user.nick" use="required" version="3.6" />
             <p7:parameter field="wired.user.icon" version="3.6" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
+            <p7:parameter field="wired.federation.author_id" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.federation.post_removed" id="12010" version="3.6">
@@ -4476,6 +4515,7 @@
             <p7:parameter field="wired.federation.icon" version="3.6" />
             <p7:parameter field="wired.user.icon" version="3.6" />
             <p7:parameter field="wired.federation.reactions" version="3.6" />
+            <p7:parameter field="wired.federation.reaction_authors" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.federation.post_list" id="12013" version="3.6">
@@ -4492,6 +4532,9 @@
             <p7:parameter field="wired.federation.icon" version="3.6" />
             <p7:parameter field="wired.user.icon" version="3.6" />
             <p7:parameter field="wired.federation.reactions" version="3.6" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
+            <p7:parameter field="wired.federation.author_id" version="3.6" />
+            <p7:parameter field="wired.federation.reaction_authors" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.federation.post_list.done" id="12014" version="3.6">
@@ -4627,19 +4670,88 @@
         <p7:message name="wired.federation.board_shares" id="12028" version="3.6">
             <p7:documentation>
                 The linked servers a board is itself shared with. A board inside a shared one is not listed here.
+                For a board shared with nobody, [field:wired.federation.writable] is what to propose.
             </p7:documentation>
             <p7:parameter field="wired.transaction" version="3.6" />
             <p7:parameter field="wired.board.board" use="required" version="3.6" />
             <p7:parameter field="wired.federation.links" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.writable" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.federation.set_shares" id="12029" version="3.6">
             <p7:documentation>
-                Shares a board with these linked servers, and with no other.
+                Shares a board with these linked servers, and with no other. [field:wired.federation.writable] goes for
+                all of them; without it, what is shared already stays as it is and what is new is read only.
             </p7:documentation>
             <p7:parameter field="wired.transaction" version="3.6" />
             <p7:parameter field="wired.board.board" use="required" version="3.6" />
             <p7:parameter field="wired.federation.links" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.writable" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.submit_thread" id="12030" version="3.6">
+            <p7:documentation>
+                Between servers. A user of the server that connected opens a thread in a board shared with it.
+                Replied to with [message:wired.okay] once it is recorded, or [message:wired.error].
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.submission" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.author_id" use="required" version="3.6" />
+            <p7:parameter field="wired.user.nick" use="required" version="3.6" />
+            <p7:parameter field="wired.user.icon" version="3.6" />
+            <p7:parameter field="wired.board.board" use="required" version="3.6" />
+            <p7:parameter field="wired.board.subject" use="required" version="3.6" />
+            <p7:parameter field="wired.board.text" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.submit_post" id="12031" version="3.6">
+            <p7:documentation>
+                Between servers. A user of the server that connected replies in a thread.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.submission" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.author_id" use="required" version="3.6" />
+            <p7:parameter field="wired.user.nick" use="required" version="3.6" />
+            <p7:parameter field="wired.user.icon" version="3.6" />
+            <p7:parameter field="wired.board.thread" use="required" version="3.6" />
+            <p7:parameter field="wired.board.text" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.submit_edit" id="12032" version="3.6">
+            <p7:documentation>
+                Between servers. A user of the server that connected changes their thread, or their post.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.author_id" use="required" version="3.6" />
+            <p7:parameter field="wired.user.nick" use="required" version="3.6" />
+            <p7:parameter field="wired.board.thread" use="required" version="3.6" />
+            <p7:parameter field="wired.board.post" version="3.6" />
+            <p7:parameter field="wired.board.subject" version="3.6" />
+            <p7:parameter field="wired.board.text" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.submit_delete" id="12033" version="3.6">
+            <p7:documentation>
+                Between servers. A user of the server that connected deletes their thread, or their post.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.author_id" use="required" version="3.6" />
+            <p7:parameter field="wired.user.nick" use="required" version="3.6" />
+            <p7:parameter field="wired.board.thread" use="required" version="3.6" />
+            <p7:parameter field="wired.board.post" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.submit_reaction" id="12034" version="3.6">
+            <p7:documentation>
+                Between servers. A user of the server that connected puts or removes a reaction, as with
+                [message:wired.board.add_reaction].
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.author_id" use="required" version="3.6" />
+            <p7:parameter field="wired.user.nick" use="required" version="3.6" />
+            <p7:parameter field="wired.board.thread" use="required" version="3.6" />
+            <p7:parameter field="wired.board.post" version="3.6" />
+            <p7:parameter field="wired.board.reaction.emoji" use="required" version="3.6" />
         </p7:message>
 
     </p7:messages>

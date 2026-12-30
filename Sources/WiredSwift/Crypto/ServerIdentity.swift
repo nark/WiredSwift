@@ -63,6 +63,11 @@ public class ServerIdentity: ServerIdentityProvider {
         try? postQuantumKey?.signature(for: data, context: P7Socket.postQuantumIdentityContext)
     }
 
+    /// A secret of this server alone, the same as long as its identity is: one for each purpose.
+    public func secret(for purpose: String) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: Data(("wired-secret:" + purpose).utf8), using: SymmetricKey(data: privateKey.rawRepresentation)))
+    }
+
     /// Proves to a linked server, within one session, who is connecting. `nil` without a
     /// post-quantum identity: links need both.
     public func linkProof(for statement: LinkStatement) -> LinkProof? {
