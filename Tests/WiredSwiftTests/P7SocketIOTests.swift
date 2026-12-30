@@ -249,7 +249,7 @@ final class P7SocketIOTests: XCTestCase {
 
         XCTAssertNil(serverError)
         XCTAssertEqual(client.remoteName, "Wired")
-        XCTAssertEqual(client.remoteVersion, "3.5")
+        XCTAssertEqual(client.remoteVersion, "3.6")
         XCTAssertFalse(client.compressionEnabled)
         XCTAssertFalse(client.encryptionEnabled)
         XCTAssertFalse(client.checksumEnabled)

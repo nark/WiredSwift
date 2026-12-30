@@ -3,7 +3,7 @@
              xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
              xsi:schemaLocation="http://www.read-write.fr/wired/html/p7-specification.xsd"
              name="Wired"
-             version="3.5">
+             version="3.6">
     <p7:documentation>
         TBD
         
@@ -67,6 +67,15 @@
             <p7:enum name="wired.error.thread_not_found" value="25" version="2.0" />
             <p7:enum name="wired.error.post_not_found" value="26" version="2.0" />
             <p7:enum name="wired.error.rsrc_not_supported" value="27" version="2.0" />
+            <p7:enum name="wired.error.invitation_invalid" value="28" version="3.6" />
+            <p7:enum name="wired.error.invitation_used" value="29" version="3.6" />
+            <p7:enum name="wired.error.invitation_expired" value="30" version="3.6" />
+            <p7:enum name="wired.error.invitation_cancelled" value="31" version="3.6" />
+            <p7:enum name="wired.error.link_not_found" value="32" version="3.6" />
+            <p7:enum name="wired.error.link_unreachable" value="33" version="3.6" />
+            <p7:enum name="wired.error.link_callback_failed" value="34" version="3.6" />
+            <p7:enum name="wired.error.link_identity_mismatch" value="35" version="3.6" />
+            <p7:enum name="wired.error.link_server_too_old" value="36" version="3.6" />
         </p7:field>
         
         <p7:field name="wired.error.string" type="string" id="1002" version="2.0">
@@ -1562,6 +1571,13 @@
             <p7:enum name="wired.event.tracker.got_categories" value="64" version="2.0" />
             <p7:enum name="wired.event.tracker.got_servers" value="65" version="2.0" />
             <p7:enum name="wired.event.tracker.registered_server" value="66" version="2.0" />
+            <p7:enum name="wired.event.federation.created_invitation" value="68" version="3.6" />
+            <p7:enum name="wired.event.federation.cancelled_invitation" value="69" version="3.6" />
+            <p7:enum name="wired.event.federation.linked_server" value="70" version="3.6" />
+            <p7:enum name="wired.event.federation.suspended_link" value="71" version="3.6" />
+            <p7:enum name="wired.event.federation.unlinked_server" value="72" version="3.6" />
+            <p7:enum name="wired.event.federation.opened_share" value="73" version="3.6" />
+            <p7:enum name="wired.event.federation.closed_share" value="74" version="3.6" />
         </p7:field>
         <p7:field name="wired.event.time" type="date" id="10008" version="2.0">
             <p7:documentation>
@@ -1633,6 +1649,148 @@
         <p7:field name="wired.tracker.users" type="uint32" id="11006" version="2.0">
             <p7:documentation>
                 Number of users currently logged in to a server registered with a tracker.
+            </p7:documentation>
+        </p7:field>
+
+        <p7:field name="wired.federation.link" type="uuid" id="12000" version="3.6">
+            <p7:documentation>
+                Number of a link between two servers. It is public: both servers use the same one, and connect to
+                each other as "peer:" followed by it, with the secret of the link as password.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.invitation" type="uuid" id="12001" version="3.6">
+            <p7:documentation>
+                Number of an invitation. It is public: the invited server connects as "link:" followed by it, with
+                the token of the invitation as password.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.code" type="string" id="12002" version="3.6">
+            <p7:documentation>
+                The invitation as text to paste: "WIRED1" and letters and digits, on one line. It holds the token:
+                it is a secret until it has been used.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.url" type="string" id="12003" version="3.6">
+            <p7:documentation>
+                The same invitation as a link: "wired3://host:port/?invite=...".
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.name" type="string" id="12004" version="3.6">
+            <p7:documentation>
+                Name of a linked server, as it gave it when the link was made.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.address" type="string" id="12005" version="3.6">
+            <p7:documentation>
+                Address of a server, "host" or "host:port".
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.identity_key" type="data" id="12006" version="3.6">
+            <p7:documentation>
+                Public identity key of the server that connects (P-256, 64 bytes).
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.identity_pq_key" type="data" id="12007" version="3.6">
+            <p7:documentation>
+                Public post-quantum identity key of the server that connects (ML-DSA-65).
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.identity_sig" type="data" id="12008" version="3.6">
+            <p7:documentation>
+                Signature, by [field:wired.federation.identity_key], of what the two servers share in this very
+                session: it is worth nothing in another one.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.identity_pq_sig" type="data" id="12009" version="3.6">
+            <p7:documentation>
+                Same as [field:wired.federation.identity_sig], by [field:wired.federation.identity_pq_key].
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.fingerprint" type="string" id="12010" version="3.6">
+            <p7:documentation>
+                Fingerprint of the identity key of a linked server (SHA-256, hexadecimal).
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.fingerprint_pq" type="string" id="12011" version="3.6">
+            <p7:documentation>
+                Fingerprint of the post-quantum identity key of a linked server (SHA-256, hexadecimal).
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.secret" type="data" id="12012" version="3.6">
+            <p7:documentation>
+                Secret of a link (32 bytes), chosen by the server that invited and sent once.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.state" type="enum" id="12013" version="3.6">
+            <p7:documentation>
+                State of the connection to a linked server.
+            </p7:documentation>
+            <p7:enum name="wired.federation.state.connected" value="0" version="3.6" />
+            <p7:enum name="wired.federation.state.unreachable" value="1" version="3.6" />
+            <p7:enum name="wired.federation.state.refused" value="2" version="3.6" />
+            <p7:enum name="wired.federation.state.identity_changed" value="3" version="3.6" />
+        </p7:field>
+        <p7:field name="wired.federation.shown" type="bool" id="12014" version="3.6">
+            <p7:documentation>
+                Whether what the linked server shares is shown to the users of this one.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.offered" type="uint32" id="12015" version="3.6">
+            <p7:documentation>
+                How many boards the linked server shares with this one, shown or not.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.created" type="date" id="12016" version="3.6">
+            <p7:documentation>
+                When an invitation was created, or a link made.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.expires" type="date" id="12017" version="3.6">
+            <p7:documentation>
+                When an invitation stops being valid.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.links" type="list" listtype="string" id="12018" version="3.6">
+            <p7:documentation>
+                Numbers of the links a board is shared with.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.share_ids" type="list" listtype="string" id="12019" version="3.6">
+            <p7:documentation>
+                Identifier of the share each board of [field:wired.federation.share_paths] belongs to, in the
+                same order. It stays the same when the board is renamed or moved.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.share_paths" type="list" listtype="string" id="12020" version="3.6">
+            <p7:documentation>
+                Paths of the boards shared, as the other server should show them: relative to its branch.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.origin" type="string" id="12021" version="3.6">
+            <p7:documentation>
+                Set on a board that comes from a linked server: the name of that server. Such a board can be
+                read, not written to.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.available" type="bool" id="12022" version="3.6">
+            <p7:documentation>
+                Whether the linked server a board comes from can be reached at the moment.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.author" type="string" id="12023" version="3.6">
+            <p7:documentation>
+                Set on a thread or a post whose author is a user of another server: the name of that server.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.icon" type="uint32" id="12024" version="3.6">
+            <p7:documentation>
+                Number of an icon within one answer to [message:wired.federation.get_thread]. The first message
+                with a number also holds [field:wired.user.icon], the next ones do not repeat it.
+            </p7:documentation>
+        </p7:field>
+        <p7:field name="wired.federation.reactions" type="list" listtype="string" id="12025" version="3.6">
+            <p7:documentation>
+                Reactions to a thread or a post, each one as a count, a space and the emoji: "3 X".
             </p7:documentation>
         </p7:field>
     </p7:fields>
@@ -2516,6 +2674,8 @@
             <p7:parameter field="wired.board.board" use="required" version="2.0" />
             <p7:parameter field="wired.board.readable" use="required" version="2.0" />
             <p7:parameter field="wired.board.writable" use="required" version="2.0" />
+            <p7:parameter field="wired.federation.origin" version="3.6" />
+            <p7:parameter field="wired.federation.available" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.board.board_list.done" id="6002" version="2.0">
@@ -2549,6 +2709,7 @@
             <p7:parameter field="wired.board.subject" use="required" version="2.0" />
             <p7:parameter field="wired.user.nick" use="required" version="2.0" />
             <p7:parameter field="wired.board.reaction.emojis" version="3.1" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.board.thread_list.done" id="6005" version="2.0">
@@ -2591,6 +2752,7 @@
             <p7:parameter field="wired.board.own_post" use="required" version="2.0" />
             <p7:parameter field="wired.board.text" use="required" version="2.0" />
             <p7:parameter field="wired.attachment.descriptors" version="3.2" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.board.post_list.done" id="6009" version="2.0">
@@ -2624,6 +2786,8 @@
             <p7:parameter field="wired.board.board" use="required" version="2.0" />
             <p7:parameter field="wired.board.readable" use="required" version="2.0" />
             <p7:parameter field="wired.board.writable" use="required" version="2.0" />
+            <p7:parameter field="wired.federation.origin" version="3.6" />
+            <p7:parameter field="wired.federation.available" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.board.rename_board" id="6012" version="2.0">
@@ -2722,6 +2886,8 @@
             <p7:parameter field="wired.board.board" use="required" version="2.0" />
             <p7:parameter field="wired.board.readable" use="required" version="2.0" />
             <p7:parameter field="wired.board.writable" use="required" version="2.0" />
+            <p7:parameter field="wired.federation.origin" version="3.6" />
+            <p7:parameter field="wired.federation.available" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.board.add_thread" id="6022" version="2.0">
@@ -2756,6 +2922,7 @@
             <p7:parameter field="wired.user.nick" use="required" version="2.0" />
             <p7:parameter field="wired.user.icon" use="required" version="2.0" />
             <p7:parameter field="wired.attachment.descriptors" version="3.2" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.board.edit_thread" id="6024" version="2.0">
@@ -2787,6 +2954,7 @@
             <p7:parameter field="wired.user.nick" version="2.0" />
             <p7:parameter field="wired.user.icon" version="2.0" />
             <p7:parameter field="wired.attachment.descriptors" version="3.2" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
         </p7:message>
 
         <p7:message name="wired.board.move_thread" id="6026" version="2.0">
@@ -4078,6 +4246,328 @@
             <p7:parameter field="wired.info.files.size" use="required" version="2.0" />
         </p7:message>
         
+        <p7:message name="wired.federation.link" id="12000" version="3.6">
+            <p7:documentation>
+                Between servers. Accepts an invitation: sent by the invited server, on a session opened as "link:".
+                The other one checks the signatures, connects back to [field:wired.federation.address] to see that the
+                same server answers there, then replies with [message:wired.federation.link_done].
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.invitation" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.name" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.address" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.identity_key" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.identity_pq_key" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.identity_sig" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.identity_pq_sig" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.link_done" id="12001" version="3.6">
+            <p7:documentation>
+                Between servers. The link is made.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.link" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.secret" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.name" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.hello" id="12002" version="3.6">
+            <p7:documentation>
+                Between servers. First message of a session opened as "peer:": proves the identity of the server
+                that connects. Replied to with [message:wired.okay], or [message:wired.federation.unlink] when the
+                link was undone meanwhile.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.identity_key" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.identity_pq_key" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.identity_sig" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.identity_pq_sig" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.unlink" id="12003" version="3.6">
+            <p7:documentation>
+                Undoes a link. From a client: [field:wired.federation.link] names it. Between servers: the link of
+                the session is undone, by either side, and the field is left out.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.link" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.shares" id="12004" version="3.6">
+            <p7:documentation>
+                Between servers. All the boards shared with the server that connected: replaces what was sent
+                before. Followed by [message:wired.federation.thread_headers].
+            </p7:documentation>
+            <p7:parameter field="wired.federation.share_ids" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.share_paths" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.thread_headers" id="12005" version="3.6">
+            <p7:documentation>
+                Between servers. A thread of the shared boards, without its text.
+                [field:wired.board.board] is one of [field:wired.federation.share_paths].
+            </p7:documentation>
+            <p7:parameter field="wired.board.board" use="required" version="3.6" />
+            <p7:parameter field="wired.board.thread" use="required" version="3.6" />
+            <p7:parameter field="wired.board.subject" use="required" version="3.6" />
+            <p7:parameter field="wired.board.post_date" use="required" version="3.6" />
+            <p7:parameter field="wired.board.edit_date" version="3.6" />
+            <p7:parameter field="wired.board.replies" use="required" version="3.6" />
+            <p7:parameter field="wired.board.latest_reply" version="3.6" />
+            <p7:parameter field="wired.board.latest_reply_date" version="3.6" />
+            <p7:parameter field="wired.board.reaction.emojis" version="3.6" />
+            <p7:parameter field="wired.user.nick" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.thread_headers.done" id="12006" version="3.6">
+            <p7:documentation>
+                Between servers. End of the threads: one that was known and was not listed is gone.
+            </p7:documentation>
+        </p7:message>
+
+        <p7:message name="wired.federation.thread_put" id="12007" version="3.6">
+            <p7:documentation>
+                Between servers. A thread was added or changed. [field:wired.board.text] and
+                [field:wired.user.icon] are only there for a new one.
+            </p7:documentation>
+            <p7:parameter field="wired.board.board" use="required" version="3.6" />
+            <p7:parameter field="wired.board.thread" use="required" version="3.6" />
+            <p7:parameter field="wired.board.subject" use="required" version="3.6" />
+            <p7:parameter field="wired.board.post_date" use="required" version="3.6" />
+            <p7:parameter field="wired.board.edit_date" version="3.6" />
+            <p7:parameter field="wired.board.replies" use="required" version="3.6" />
+            <p7:parameter field="wired.board.latest_reply" version="3.6" />
+            <p7:parameter field="wired.board.latest_reply_date" version="3.6" />
+            <p7:parameter field="wired.board.reaction.emojis" version="3.6" />
+            <p7:parameter field="wired.user.nick" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
+            <p7:parameter field="wired.board.text" version="3.6" />
+            <p7:parameter field="wired.user.icon" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.thread_removed" id="12008" version="3.6">
+            <p7:documentation>
+                Between servers. A thread was deleted, or is not shared any more.
+            </p7:documentation>
+            <p7:parameter field="wired.board.thread" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.post_put" id="12009" version="3.6">
+            <p7:documentation>
+                Between servers. A post was added or changed. [field:wired.board.replies] and the latest reply are
+                those of its thread.
+            </p7:documentation>
+            <p7:parameter field="wired.board.thread" use="required" version="3.6" />
+            <p7:parameter field="wired.board.post" use="required" version="3.6" />
+            <p7:parameter field="wired.board.text" use="required" version="3.6" />
+            <p7:parameter field="wired.board.post_date" use="required" version="3.6" />
+            <p7:parameter field="wired.board.edit_date" version="3.6" />
+            <p7:parameter field="wired.board.replies" use="required" version="3.6" />
+            <p7:parameter field="wired.board.latest_reply" version="3.6" />
+            <p7:parameter field="wired.board.latest_reply_date" version="3.6" />
+            <p7:parameter field="wired.user.nick" use="required" version="3.6" />
+            <p7:parameter field="wired.user.icon" version="3.6" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.post_removed" id="12010" version="3.6">
+            <p7:documentation>
+                Between servers. A post was deleted.
+            </p7:documentation>
+            <p7:parameter field="wired.board.thread" use="required" version="3.6" />
+            <p7:parameter field="wired.board.post" use="required" version="3.6" />
+            <p7:parameter field="wired.board.replies" use="required" version="3.6" />
+            <p7:parameter field="wired.board.latest_reply" version="3.6" />
+            <p7:parameter field="wired.board.latest_reply_date" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.get_thread" id="12011" version="3.6">
+            <p7:documentation>
+                Between servers. Asks for the text of a thread and for its posts. Replied to with
+                [message:wired.federation.thread], [message:wired.federation.post_list] for each post and
+                [message:wired.federation.post_list.done], or [message:wired.error].
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.board.thread" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.thread" id="12012" version="3.6">
+            <p7:documentation>
+                Between servers. Text of a thread.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.board.thread" use="required" version="3.6" />
+            <p7:parameter field="wired.board.text" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.icon" version="3.6" />
+            <p7:parameter field="wired.user.icon" version="3.6" />
+            <p7:parameter field="wired.federation.reactions" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.post_list" id="12013" version="3.6">
+            <p7:documentation>
+                Between servers. A post of a thread.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.board.thread" use="required" version="3.6" />
+            <p7:parameter field="wired.board.post" use="required" version="3.6" />
+            <p7:parameter field="wired.board.text" use="required" version="3.6" />
+            <p7:parameter field="wired.board.post_date" use="required" version="3.6" />
+            <p7:parameter field="wired.board.edit_date" version="3.6" />
+            <p7:parameter field="wired.user.nick" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.author" version="3.6" />
+            <p7:parameter field="wired.federation.icon" version="3.6" />
+            <p7:parameter field="wired.user.icon" version="3.6" />
+            <p7:parameter field="wired.federation.reactions" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.post_list.done" id="12014" version="3.6">
+            <p7:documentation>
+                Between servers. End of the posts of a thread.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.board.thread" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.create_invitation" id="12015" version="3.6">
+            <p7:documentation>
+                Creates an invitation, for one server and for 24 hours. [field:wired.federation.address] is the
+                address of this server, as other servers can reach it. Replied to with
+                [message:wired.federation.invitation].
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.address" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.invitation" id="12016" version="3.6">
+            <p7:documentation>
+                A new invitation. This is the only time its code is given.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.invitation" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.code" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.url" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.address" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.expires" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.list_invitations" id="12017" version="3.6">
+            <p7:documentation>
+                Lists the invitations that can still be used.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.invitation_list" id="12018" version="3.6">
+            <p7:documentation>
+                An invitation that can still be used.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.invitation" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.address" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.created" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.expires" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.invitation_list.done" id="12019" version="3.6">
+            <p7:documentation>
+                End of the invitations.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.cancel_invitation" id="12020" version="3.6">
+            <p7:documentation>
+                Cancels an invitation.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.invitation" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.accept_invitation" id="12021" version="3.6">
+            <p7:documentation>
+                Accepts the invitation of another server. [field:wired.federation.code] is the code or the link that
+                was received, [field:wired.federation.address] the address of this server, as the other one can
+                reach it. Replied to once the link is made, or has failed: this may take up to a minute.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.code" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.address" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.list_links" id="12022" version="3.6">
+            <p7:documentation>
+                Lists the linked servers.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.link_list" id="12023" version="3.6">
+            <p7:documentation>
+                A linked server.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.link" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.name" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.address" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.fingerprint" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.fingerprint_pq" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.state" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.shown" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.offered" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.created" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.link_list.done" id="12024" version="3.6">
+            <p7:documentation>
+                End of the linked servers.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.links_changed" id="12025" version="3.6">
+            <p7:documentation>
+                Sent to those who may manage the linked servers when one of them changed: a new link, another
+                state, something new shared.
+            </p7:documentation>
+        </p7:message>
+
+        <p7:message name="wired.federation.show_link" id="12026" version="3.6">
+            <p7:documentation>
+                Shows to the users of this server what a linked server shares.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.federation.link" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.get_shares" id="12027" version="3.6">
+            <p7:documentation>
+                Asks which linked servers a board is shared with. Replied to with
+                [message:wired.federation.board_shares].
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.board.board" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.board_shares" id="12028" version="3.6">
+            <p7:documentation>
+                The linked servers a board is itself shared with. A board inside a shared one is not listed here.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.board.board" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.links" use="required" version="3.6" />
+        </p7:message>
+
+        <p7:message name="wired.federation.set_shares" id="12029" version="3.6">
+            <p7:documentation>
+                Shares a board with these linked servers, and with no other.
+            </p7:documentation>
+            <p7:parameter field="wired.transaction" version="3.6" />
+            <p7:parameter field="wired.board.board" use="required" version="3.6" />
+            <p7:parameter field="wired.federation.links" use="required" version="3.6" />
+        </p7:message>
+
     </p7:messages>
 
     <p7:transactions>
@@ -6048,6 +6538,117 @@
             </p7:or>
         </p7:transaction>
      
+        <p7:transaction message="wired.federation.create_invitation" originator="client" version="3.6">
+            <p7:documentation>
+                [message:wired.error] should be replied with [enum:wired.error.permission_denied] unless
+                [field:wired.account.settings.set_settings] is set.
+            </p7:documentation>
+            <p7:or>
+                <p7:reply message="wired.federation.invitation" count="1" use="required" version="3.6" />
+                <p7:reply message="wired.error" count="1" use="required" version="3.6" />
+            </p7:or>
+        </p7:transaction>
+
+        <p7:transaction message="wired.federation.list_invitations" originator="client" version="3.6">
+            <p7:documentation>
+                [message:wired.error] should be replied with [enum:wired.error.permission_denied] unless
+                [field:wired.account.settings.set_settings] is set.
+            </p7:documentation>
+            <p7:or>
+                <p7:and>
+                    <p7:reply message="wired.federation.invitation_list" count="*" use="required" version="3.6" />
+                    <p7:reply message="wired.federation.invitation_list.done" count="1" use="required" version="3.6" />
+                </p7:and>
+                <p7:reply message="wired.error" count="1" use="required" version="3.6" />
+            </p7:or>
+        </p7:transaction>
+
+        <p7:transaction message="wired.federation.cancel_invitation" originator="client" version="3.6">
+            <p7:documentation>
+                [message:wired.error] should be replied with [enum:wired.error.permission_denied] unless
+                [field:wired.account.settings.set_settings] is set.
+            </p7:documentation>
+            <p7:or>
+                <p7:reply message="wired.okay" count="1" use="required" version="3.6" />
+                <p7:reply message="wired.error" count="1" use="required" version="3.6" />
+            </p7:or>
+        </p7:transaction>
+
+        <p7:transaction message="wired.federation.accept_invitation" originator="client" version="3.6">
+            <p7:documentation>
+                [message:wired.error] should be replied with [enum:wired.error.permission_denied] unless
+                [field:wired.account.settings.set_settings] is set.
+                
+                The other errors say what went wrong: [enum:wired.error.invitation_invalid],
+                [enum:wired.error.invitation_used], [enum:wired.error.invitation_expired],
+                [enum:wired.error.invitation_cancelled], [enum:wired.error.link_unreachable],
+                [enum:wired.error.link_callback_failed], [enum:wired.error.link_identity_mismatch],
+                [enum:wired.error.link_server_too_old].
+            </p7:documentation>
+            <p7:or>
+                <p7:reply message="wired.okay" count="1" use="required" version="3.6" />
+                <p7:reply message="wired.error" count="1" use="required" version="3.6" />
+            </p7:or>
+        </p7:transaction>
+
+        <p7:transaction message="wired.federation.list_links" originator="client" version="3.6">
+            <p7:documentation>
+                [message:wired.error] should be replied with [enum:wired.error.permission_denied] unless
+                [field:wired.account.settings.set_settings] is set.
+            </p7:documentation>
+            <p7:or>
+                <p7:and>
+                    <p7:reply message="wired.federation.link_list" count="*" use="required" version="3.6" />
+                    <p7:reply message="wired.federation.link_list.done" count="1" use="required" version="3.6" />
+                </p7:and>
+                <p7:reply message="wired.error" count="1" use="required" version="3.6" />
+            </p7:or>
+        </p7:transaction>
+
+        <p7:transaction message="wired.federation.show_link" originator="client" version="3.6">
+            <p7:documentation>
+                [message:wired.error] should be replied with [enum:wired.error.permission_denied] unless
+                [field:wired.account.settings.set_settings] is set.
+            </p7:documentation>
+            <p7:or>
+                <p7:reply message="wired.okay" count="1" use="required" version="3.6" />
+                <p7:reply message="wired.error" count="1" use="required" version="3.6" />
+            </p7:or>
+        </p7:transaction>
+
+        <p7:transaction message="wired.federation.unlink" originator="client" version="3.6">
+            <p7:documentation>
+                [message:wired.error] should be replied with [enum:wired.error.permission_denied] unless
+                [field:wired.account.settings.set_settings] is set.
+            </p7:documentation>
+            <p7:or>
+                <p7:reply message="wired.okay" count="1" use="required" version="3.6" />
+                <p7:reply message="wired.error" count="1" use="required" version="3.6" />
+            </p7:or>
+        </p7:transaction>
+
+        <p7:transaction message="wired.federation.get_shares" originator="client" version="3.6">
+            <p7:documentation>
+                [message:wired.error] should be replied with [enum:wired.error.permission_denied] unless
+                [field:wired.account.settings.set_settings] is set.
+            </p7:documentation>
+            <p7:or>
+                <p7:reply message="wired.federation.board_shares" count="1" use="required" version="3.6" />
+                <p7:reply message="wired.error" count="1" use="required" version="3.6" />
+            </p7:or>
+        </p7:transaction>
+
+        <p7:transaction message="wired.federation.set_shares" originator="client" version="3.6">
+            <p7:documentation>
+                [message:wired.error] should be replied with [enum:wired.error.permission_denied] unless
+                [field:wired.account.settings.set_settings] is set.
+            </p7:documentation>
+            <p7:or>
+                <p7:reply message="wired.okay" count="1" use="required" version="3.6" />
+                <p7:reply message="wired.error" count="1" use="required" version="3.6" />
+            </p7:or>
+        </p7:transaction>
+
     </p7:transactions>
     
     <p7:broadcasts>
@@ -6237,5 +6838,11 @@
             </p7:documentation>
         </p7:broadcast>
         
+        <p7:broadcast message="wired.federation.links_changed" version="3.6">
+            <p7:documentation>
+                May be sent at any time to those who may manage the linked servers.
+            </p7:documentation>
+        </p7:broadcast>
+
     </p7:broadcasts>
 </p7:protocol>
