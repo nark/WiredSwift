@@ -288,6 +288,43 @@ final class FederationHostileTests: HostileServerTestCase {
         eventually("all are over") { App.transfersController.transfers.isEmpty }
     }
 
+    /// It takes what users write only as far as the system does by itself.
+    func testAServerThatNeverReadsWhatIsWrittenThere() throws {
+        FederationTiming.current.stall = 6
+        let socket = try acceptConnection()
+        defer { socket.disconnect() }
+        let thread = UUID().uuidString
+        _ = socket.write(message("wired.federation.shares", ["wired.federation.share_ids": [UUID().uuidString], "wired.federation.share_paths": ["Board"],
+                                                             "wired.federation.writable_paths": ["Board"]]))
+        _ = socket.write(header(uuid: thread))
+        _ = socket.write(message("wired.federation.thread_headers.done"))
+        try eventually("the board is there") { try gardener.board(branch + "/Board")?.bool(forField: "wired.board.writable") == true }
+
+        socket.setReceiveBuffer(bytes: 8192)
+        // It is there, and says so.
+        DispatchQueue.global().async { while socket.write(self.message("wired.send_ping")) { usleep(500_000) } }
+        // More than what the systems keep on the way.
+        let writers = try (0..<4).map { number -> TestClient in
+            garden.ensurePrivilegedUser(username: "writer\(number)", password: "secret")
+            return try TestClient(port: garden.port, username: "writer\(number)", password: "secret")
+        }
+        defer { writers.forEach { $0.close() } }
+        let start = Date()
+        let text = Data((0..<750_000).map { _ in UInt8.random(in: 0...255) }).base64EncodedString()
+        try writers.forEach {
+            XCTAssertEqual(try $0.refusal("wired.board.add_post", ["wired.board.thread": thread, "wired.board.text": text]), "link_unreachable")
+        }
+        XCTAssertEqual(try gardener.refusal("wired.board.get_thread", ["wired.board.thread": thread]), "link_unreachable")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 8, "nobody waits for what cannot leave")
+        // Then it is left alone, and tried again: it may be better.
+        let again = expectation(description: "connects again")
+        DispatchQueue.global().async { [listener] in
+            guard (try? listener?.accept()) != nil else { return }
+            again.fulfill()
+        }
+        wait(for: [again], timeout: 12)
+    }
+
     /// Plays the part of the server that sends a file.
     private func send(_ announced: UInt64, _ body: @escaping (P7Socket) -> Void) throws -> Result<Data, TestClient.Refusal> {
         let user = try TestClient(port: garden.port, username: "gardener", password: "secret")

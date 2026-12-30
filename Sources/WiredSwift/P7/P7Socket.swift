@@ -117,8 +117,9 @@ public class P7Socket: NSObject {
 
     /// Longest time a write may wait without the peer accepting a single byte.
     static let writeStallTimeout: TimeInterval = 30
-    /// Longest time a client waits for a server that answers but reads nothing.
-    static let longestStall: TimeInterval = 3600
+    /// Longest time a client waits for a server that answers but reads nothing, and a server for a peer it is
+    /// patient with. A server that connects to another one waits less.
+    public var longestStall: TimeInterval = 3600
     /// Set on the side that opened the connection.
     private var opensConnection = false
     /// Set while a client sends a block, and for good when the block could not be sent whole.
@@ -1187,7 +1188,7 @@ public class P7Socket: NSObject {
         isPatient: Bool
     ) -> Int {
         var written = 0
-        let stallTimeout = isPatient ? max(timeout, Self.writeStallTimeout) : Self.writeStallTimeout
+        let stallTimeout = min(isPatient ? max(timeout, Self.writeStallTimeout) : Self.writeStallTimeout, longestStall)
         let watch = !enforceDeadline && (opensConnection || isPatient) ? PeerWatch() : nil
         let start = Date()
         var lastProgress = start
@@ -1200,7 +1201,7 @@ public class P7Socket: NSObject {
             let stall = Date().timeIntervalSince(lastProgress)
             if stall >= stallTimeout {
                 // Only a client, or a server that passes a file on, waits longer, and only while the system of the server still answers.
-                guard let watch, stall < Self.longestStall, watch.isAnswering(on: socket) else {
+                guard let watch, stall < longestStall, watch.isAnswering(on: socket) else {
                     Logger.error("Peer stopped reading, giving up")
                     break
                 }

@@ -34,7 +34,10 @@ final class OutgoingLink {
 
     let server: LinkedServer
     private let controller: FederationController
+    /// Writes, and waits as long as the other server does not read.
     private let writer = DispatchQueue(label: "fr.read-write.wired3.link-out")
+    /// Never waits: what is due after a while, or must be said at once to a user, does not depend on the writes.
+    private let clock = DispatchQueue(label: "fr.read-write.wired3.link-clock")
 
     /// Protects all that follows, and wakes the thread up.
     private let condition = NSCondition()
@@ -83,11 +86,9 @@ final class OutgoingLink {
         condition.broadcast()
         condition.unlock()
         guard goodbye, let socket else { return }
-        writer.async {
-            _ = socket.write(P7Message(withName: "wired.federation.unlink", spec: socket.spec))
-            // The other server closes once it has read it.
-            self.writer.asyncAfter(deadline: .now() + 5) { socket.abort() }
-        }
+        writer.async { _ = socket.write(P7Message(withName: "wired.federation.unlink", spec: socket.spec)) }
+        // The other server closes once it has read it.
+        clock.asyncAfter(deadline: .now() + 5) { socket.abort() }
     }
 
     /// The other server has just come: it can be reached again, no need to wait.
@@ -305,11 +306,11 @@ final class OutgoingLink {
         condition.lock()
         guard isOpen, let socket else {
             condition.unlock()
-            return writer.async { completion(.refused("wired.error.link_unreachable")) }
+            return clock.async { completion(.refused("wired.error.link_unreachable")) }
         }
         guard submissions.count < Self.maxRequests else {
             condition.unlock()
-            return writer.async { completion(.refused("wired.error.link_busy")) }
+            return clock.async { completion(.refused("wired.error.link_busy")) }
         }
         lastRequest &+= 1
         let id = lastRequest
@@ -317,7 +318,7 @@ final class OutgoingLink {
         condition.unlock()
         message.addParameter(field: "wired.transaction", value: id)
         writer.async { _ = socket.write(message) }
-        writer.asyncAfter(deadline: .now() + FederationTiming.current.thread) { [weak self] in self?.takeSubmission(id)?(.lost) }
+        clock.asyncAfter(deadline: .now() + FederationTiming.current.thread) { [weak self] in self?.takeSubmission(id)?(.lost) }
     }
 
     /// Sends something that needs no answer, unless the other server is away. A server that does not read is
@@ -359,7 +360,7 @@ final class OutgoingLink {
         condition.lock()
         guard isOpen, let socket, requests.reduce(0, { $0 + $1.completions.count }) < Self.maxRequests else {
             condition.unlock()
-            writer.async { completion(nil) }
+            clock.async { completion(nil) }
             return
         }
         // Several users open the same thread at the same time, most often when it has just changed.
@@ -374,7 +375,7 @@ final class OutgoingLink {
         if requests.count == 1 { ask(requests[0], on: socket) }
         condition.unlock()
 
-        writer.asyncAfter(deadline: .now() + FederationTiming.current.thread) { [weak self] in self?.finish(id, with: nil, on: socket) }
+        clock.asyncAfter(deadline: .now() + FederationTiming.current.thread) { [weak self] in self?.finish(id, with: nil, on: socket) }
     }
 
     private func ask(_ request: Request, on socket: P7Socket) {

@@ -127,10 +127,9 @@ final class IncomingLink {
 
     /// Tells the other server that the link is undone, then ends the connection.
     func sayGoodbye() {
-        writer.async {
-            _ = self.socket.write(P7Message(withName: "wired.federation.unlink", spec: self.socket.spec))
-            self.writer.asyncAfter(deadline: .now() + 5) { self.socket.abort() }
-        }
+        writer.async { _ = self.socket.write(P7Message(withName: "wired.federation.unlink", spec: self.socket.spec)) }
+        // Not from the queue that writes, which waits when the other server does not read.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { self.socket.abort() }
     }
 
     // MARK: - Announcements

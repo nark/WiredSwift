@@ -35,6 +35,7 @@ enum LinkConnection {
         socket.connectTimeout = FederationTiming.current.connect
         socket.handshakeReplyTimeout = FederationTiming.current.reply
         socket.incomingMessageLimit = LinkLimits.message
+        socket.longestStall = FederationTiming.current.stall
         socket.requiresPostQuantumKeyExchange = true
         // Both are checked before the number or the password are sent.
         var isExpected = true
@@ -85,6 +86,8 @@ struct FederationTiming {
     var grace: TimeInterval = 15
     /// For the text of a thread to come.
     var thread: TimeInterval = 10
+    /// A server that reads nothing of what it is sent for so long is no longer waited for.
+    var stall: TimeInterval = 30
     /// How many messages of a linked server are read each second, and how many each client is sent for it.
     var reading = 100.0
     var telling = 20.0
