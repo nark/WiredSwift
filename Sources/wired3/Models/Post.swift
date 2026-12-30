@@ -30,6 +30,8 @@ public class Post {
     public var editDate: Date?
     /// Author's icon image data, if provided.
     public var icon: Data?
+    /// Name of the linked server the author is a user of, or `nil` for a user of this one.
+    public var origin: String?
 
     /// Creates a new `Post`.
     ///
@@ -41,13 +43,15 @@ public class Post {
     ///   - login: Author's login name.
     ///   - postDate: Creation timestamp.
     ///   - icon: Optional author icon image data.
+    ///   - origin: Name of the linked server the author is a user of.
     public init(uuid: String,
                 thread: String,
                 text: String,
                 nick: String,
                 login: String,
                 postDate: Date,
-                icon: Data? = nil) {
+                icon: Data? = nil,
+                origin: String? = nil) {
         self.uuid     = uuid
         self.thread   = thread
         self.text     = text
@@ -55,5 +59,6 @@ public class Post {
         self.login    = login
         self.postDate = postDate
         self.icon     = icon
+        self.origin   = origin
     }
 }

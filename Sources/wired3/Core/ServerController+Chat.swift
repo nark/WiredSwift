@@ -282,13 +282,17 @@ extension ServerController {
             let pending: [PendingMessage] = try App.databaseController.dbQueue.read { db in
                 let rows = try Row.fetchAll(db, sql: """
                     SELECT om.id, om.sender_login, om.body, om.sent_at, om.is_encrypted, om.message_id,
-                           u.last_nick AS sender_nick
+                           CASE WHEN om.sender_login = 'guest' THEN NULL ELSE u.last_nick END AS sender_nick
                     FROM offline_messages om
                     LEFT JOIN users u ON u.username = om.sender_login
                     WHERE om.recipient_login = ?
                       AND (om.recipient_key IS NULL OR om.recipient_key = ?)
+                      AND NOT (om.recipient_key IS NULL AND EXISTS (
+                          SELECT 1 FROM offline_messages same
+                          WHERE same.message_id = om.message_id AND same.recipient_login = om.recipient_login
+                            AND same.recipient_key = ?))
                     ORDER BY om.sent_at ASC, om.id ASC
-                """, arguments: [recipientLogin, recipientKey])
+                """, arguments: [recipientLogin, recipientKey, recipientKey])
                 return rows.map {
                     let encryptedInt: Int = $0["is_encrypted"] ?? 0
                     return PendingMessage(

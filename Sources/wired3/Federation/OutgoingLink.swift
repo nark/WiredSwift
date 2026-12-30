@@ -24,6 +24,14 @@ final class OutgoingLink {
         var icons = IconReader()
     }
 
+    /// What became of something a user wrote.
+    enum Answer: Equatable {
+        case recorded
+        case refused(String)
+        /// Nobody answered: it may have been recorded, or not.
+        case lost
+    }
+
     let server: LinkedServer
     private let controller: FederationController
     private let writer = DispatchQueue(label: "fr.read-write.wired3.link-out")
@@ -41,6 +49,9 @@ final class OutgoingLink {
     private static let maxRequests = 64
     /// The questions about files.
     let files = RemoteFileRequests()
+    private var submissions: [UInt32: (Answer) -> Void] = [:]
+    /// Reads the identifiers given to the users of this server.
+    private(set) lazy var seal = controller.identity.map { AuthorSeal(identity: $0, peer: server.fingerprints.identity) }
 
     init(server: LinkedServer, controller: FederationController) {
         self.server = server
@@ -145,10 +156,13 @@ final class OutgoingLink {
         isOpen = false
         let abandoned = requests
         requests = []
+        let unanswered = submissions
+        submissions = [:]
         condition.unlock()
         socket?.disconnect()
         files.close()
         abandoned.flatMap(\.completions).forEach { $0(nil) }
+        unanswered.values.forEach { $0(.lost) }
     }
 
     private func session() -> End {
@@ -217,14 +231,16 @@ final class OutgoingLink {
             case "wired.federation.shares":
                 snapshot = RemoteBoards(from: message)
             case "wired.federation.thread_headers":
-                guard snapshot?.add(message) != false else {
+                guard snapshot?.add(message, seal: seal) != false else {
                     Logger.warning("Linked server \(server.name) lists too many threads: closing the connection")
                     return .closed
                 }
             case "wired.federation.thread_headers.done":
                 if let boards = snapshot { controller.received(boards, from: server.id) }
                 snapshot = nil
-            case "wired.federation.thread", "wired.federation.post_list", "wired.federation.post_list.done", "wired.error":
+            case "wired.okay", "wired.error":
+                if !receiveOutcome(message) { receiveAnswer(message, on: socket) }
+            case "wired.federation.thread", "wired.federation.post_list", "wired.federation.post_list.done":
                 receiveAnswer(message, on: socket)
             case "wired.federation.folders":
                 controller.received(RemoteFolders(from: message), from: server.id)
@@ -232,7 +248,7 @@ final class OutgoingLink {
                 writer.async { _ = socket.write(P7Message(withName: "wired.ping", spec: socket.spec)) }
             default:
                 // Another message is one of a later version, or an announcement.
-                controller.receivedAnnouncement(message, from: server.id)
+                controller.receivedAnnouncement(message, from: server.id, seal: seal)
             }
         }
         return stopped ? .over : .closed
@@ -242,11 +258,43 @@ final class OutgoingLink {
         switch message.name {
         // Asked for, one at a time.
         case "wired.federation.thread", "wired.federation.post_list", "wired.federation.post_list.done": return 0
-        default:
-            let text = message.string(forField: "wired.board.text")?.utf8.count ?? 0
-            let icon = message.data(forField: "wired.user.icon")?.count ?? 0
-            return 1 + Double(text + icon) / 16384
+        default: return LinkPace.cost(of: message)
         }
+    }
+
+    // MARK: - What users write
+
+    /// Sends what a user wrote. `completion` is called once, at once when the other server is away.
+    func submit(_ message: P7Message, completion: @escaping (Answer) -> Void) {
+        condition.lock()
+        guard isOpen, let socket else {
+            condition.unlock()
+            return completion(.refused("wired.error.link_unreachable"))
+        }
+        guard submissions.count < Self.maxRequests else {
+            condition.unlock()
+            return completion(.refused("wired.error.link_busy"))
+        }
+        lastRequest &+= 1
+        let id = lastRequest
+        submissions[id] = completion
+        condition.unlock()
+        message.addParameter(field: "wired.transaction", value: id)
+        writer.async { _ = socket.write(message) }
+        writer.asyncAfter(deadline: .now() + FederationTiming.current.thread) { [weak self] in self?.takeSubmission(id)?(.lost) }
+    }
+
+    private func takeSubmission(_ id: UInt32) -> ((Answer) -> Void)? {
+        condition.lock()
+        defer { condition.unlock() }
+        return submissions.removeValue(forKey: id)
+    }
+
+    /// - Returns: `false` when it does not answer something a user wrote.
+    private func receiveOutcome(_ message: P7Message) -> Bool {
+        guard let completion = message.uint32(forField: "wired.transaction").flatMap(takeSubmission) else { return false }
+        completion(message.name == "wired.okay" ? .recorded : .refused(message.errorName ?? "wired.error.internal_error"))
+        return true
     }
 
     // MARK: - Text of threads
@@ -306,16 +354,16 @@ final class OutgoingLink {
         case "wired.federation.thread":
             let icon = request.icons.read(from: message)
             request.answer = RelayedThread(text: LinkLimits.clip(message.string(forField: "wired.board.text") ?? "", LinkLimits.text), icon: icon,
-                                           reactions: RelayedPost.Reaction.read(from: message))
+                                           reactions: RelayedPost.Reaction.read(from: message, seal: seal))
         case "wired.federation.post_list":
             let icon = request.icons.read(from: message)
-            if let post = RelayedPost(from: message, icon: icon) { request.answer?.posts.append(post) }
+            if let post = RelayedPost(from: message, icon: icon, seal: seal) { request.answer?.posts.append(post) }
             if let answer = request.answer, answer.posts.count > LinkLimits.posts || answer.size > LinkLimits.threadSize * 2 {
                 request.answer = nil
                 isOver = true
             }
         default:
-            if message.name == "wired.error" { request.answer = nil }
+            if message.name != "wired.federation.post_list.done" { request.answer = nil }
             isOver = true
         }
         requests[0] = request

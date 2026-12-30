@@ -44,7 +44,8 @@ extension FederationController {
             answer(message, thread: thread, in: branch, from: client, user)
             return true
         }
-        // The posts of other servers are not listed here: one that this server does not have is theirs.
+        // The posts of other servers are not listed here: one that this server does not have is theirs. To
+        // change one, their thread must be named.
         if message.name == "wired.board.edit_post" || message.name == "wired.board.delete_post",
            let post = LinkLimits.uuid(message.uuid(forField: "wired.board.post")), boards.relayed(post: post) == nil {
             replyError("wired.error.permission_denied", to: client, message)
@@ -64,6 +65,8 @@ extension FederationController {
         let isRoot = path.isEmpty
 
         switch message.name {
+        case "wired.board.add_thread" where isAllowed("read_boards") && isAllowed("add_threads") && branch.canRead(user):
+            submitThread(message, path, in: branch, from: client, user)
         case "wired.board.get_threads" where isAllowed("read_boards") && branch.canRead(user):
             sendThreads(ofBoard: path, in: branch, to: client, message)
             reply(P7Message(withName: "wired.board.thread_list.done", spec: spec), to: client, message)
@@ -87,9 +90,10 @@ extension FederationController {
 
     private func answer(_ message: P7Message, thread: String, in branch: Branch, from client: Client, _ user: User) {
         let isReading = message.name == "wired.board.get_thread" || message.name == "wired.board.get_reactions"
-        guard isReading, user.hasPrivilege(name: "wired.account.board.read_boards"), branch.canRead(user) else {
+        guard user.hasPrivilege(name: "wired.account.board.read_boards"), branch.canRead(user) else {
             return replyError("wired.error.permission_denied", to: client, message)
         }
+        guard isReading else { return submit(message, thread: thread, in: branch, from: client, user) }
         read(thread, in: branch) { content in
             if message.name == "wired.board.get_thread" {
                 self.send(content, thread, in: branch, to: client, message)
@@ -103,7 +107,7 @@ extension FederationController {
 
     /// `completion` is called with `nil` when the other server cannot be reached. The thread that serves
     /// the client goes on meanwhile.
-    private func read(_ thread: String, in branch: Branch, completion: @escaping (RelayedThread?) -> Void) {
+    func read(_ thread: String, in branch: Branch, completion: @escaping (RelayedThread?) -> Void) {
         let (cached, outgoing) = change { state -> (RelayedThread?, OutgoingLink?) in
             (state.links[branch.id]?.cache.thread(thread), state.links[branch.id]?.outgoing)
         }
@@ -128,8 +132,8 @@ extension FederationController {
             let message = P7Message(withName: "wired.board.post_list", spec: spec)
             post.write(to: message, thread: thread)
             message.addParameter(field: "wired.user.icon", value: post.icon)
-            message.addParameter(field: "wired.board.own_post", value: false)
-            sign(message, nick: post.nick, of: branch, for: client)
+            message.addParameter(field: "wired.board.own_post", value: client.user.map { Self.isOwn(post.author, $0) } == true)
+            Self.sign(message, nick: post.nick, of: branch.server(of: post.author), for: client)
             reply(message, to: client, request)
         }
         let done = P7Message(withName: "wired.board.post_list.done", spec: spec)
@@ -147,7 +151,8 @@ extension FederationController {
             if let post { message.addParameter(field: "wired.board.post", value: post) }
             message.addParameter(field: "wired.board.reaction.emoji", value: reaction.emoji)
             message.addParameter(field: "wired.board.reaction.count", value: reaction.count)
-            message.addParameter(field: "wired.board.reaction.is_own", value: false)
+            let isOwn = client.user.map { user in reaction.users.contains { Self.isOwn($0, user) } } == true
+            message.addParameter(field: "wired.board.reaction.is_own", value: isOwn)
             reply(message, to: client, request)
         }
         reply(P7Message(withName: "wired.okay", spec: spec), to: client, request)

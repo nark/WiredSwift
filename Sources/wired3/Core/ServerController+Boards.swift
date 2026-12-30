@@ -100,7 +100,7 @@ extension ServerController {
             reply.addParameter(field: "wired.board.own_thread", value: BoardOwnership.isShownAsOwn(login: thread.login, nick: thread.nick, to: username, called: client.nick))
             reply.addParameter(field: "wired.board.replies", value: UInt32(thread.replies))
             reply.addParameter(field: "wired.board.subject", value: thread.subject)
-            reply.addParameter(field: "wired.user.nick", value: thread.nick)
+            FederationController.sign(reply, nick: thread.nick, of: thread.origin, for: client)
             if let editDate = thread.editDate {
                 reply.addParameter(field: "wired.board.edit_date", value: editDate)
             }
@@ -174,7 +174,7 @@ extension ServerController {
             postReply.addParameter(field: "wired.board.post_date", value: post.postDate)
             postReply.addParameter(field: "wired.board.own_post", value: BoardOwnership.isShownAsOwn(login: post.login, nick: post.nick, to: username, called: client.nick))
             postReply.addParameter(field: "wired.board.text", value: post.text)
-            postReply.addParameter(field: "wired.user.nick", value: post.nick)
+            FederationController.sign(postReply, nick: post.nick, of: post.origin, for: client)
             postReply.addParameter(field: "wired.user.icon", value: post.icon ?? Data())
             addAttachmentDescriptors(App.attachmentsController.descriptorsForBoardPost(post.uuid), to: postReply)
             if let editDate = post.editDate {
@@ -255,7 +255,7 @@ extension ServerController {
                 reply.addParameter(field: "wired.board.board", value: result.boardPath)
                 reply.addParameter(field: "wired.board.thread", value: result.threadUUID)
                 reply.addParameter(field: "wired.board.subject", value: result.subject)
-                reply.addParameter(field: "wired.user.nick", value: result.nick)
+                FederationController.sign(reply, nick: result.nick, of: result.origin, for: client)
                 reply.addParameter(field: "wired.board.post_date", value: result.postDate)
                 reply.addParameter(field: "wired.board.snippet", value: result.snippet)
                 if let postUUID = result.postUUID {
@@ -1106,11 +1106,18 @@ extension ServerController {
         }
 
         App.serverController.replyOK(client: client, message: message)
+        broadcastReaction(emoji, result, board: board.path, threadUUID: threadUUID, postUUID: postUUID, nick: nick)
+        App.federationController?.threadChanged(threadUUID)
+    }
 
+    // MARK: - Broadcast helpers
+
+    func broadcastReaction(_ emoji: String, _ result: BoardsController.ReactionToggleOutcome, board: String, threadUUID: String,
+                           postUUID: String?, nick: String) {
         if let oldEmoji = result.replacedEmoji {
             broadcastReactionChanged(
                 BoardReactionBroadcastPayload(
-                    board: board.path,
+                    board: board,
                     threadUUID: threadUUID,
                     postUUID: postUUID,
                     emoji: oldEmoji,
@@ -1122,7 +1129,7 @@ extension ServerController {
         }
         broadcastReactionChanged(
             BoardReactionBroadcastPayload(
-                board: board.path,
+                board: board,
                 threadUUID: threadUUID,
                 postUUID: postUUID,
                 emoji: emoji,
@@ -1131,10 +1138,7 @@ extension ServerController {
                 added: result.added
             )
         )
-        App.federationController?.threadChanged(threadUUID)
     }
-
-    // MARK: - Broadcast helpers
 
     private func broadcastReactionChanged(_ payload: BoardReactionBroadcastPayload) {
         let messageName = payload.added ? "wired.board.reaction_added" : "wired.board.reaction_removed"
@@ -1220,7 +1224,7 @@ extension ServerController {
         _ = self.send(message: message, client: client)
     }
 
-    private func broadcastThreadAdded(thread: Thread) {
+    func broadcastThreadAdded(thread: Thread) {
         forEachBoardSubscriber { connectedClient, connectedUser in
             let username = connectedUser.username ?? ""
             let groupName = connectedUser.group ?? ""
@@ -1235,14 +1239,14 @@ extension ServerController {
             broadcast.addParameter(field: "wired.board.replies", value: UInt32(thread.replies))
             broadcast.addParameter(field: "wired.board.subject", value: thread.subject)
             broadcast.addParameter(field: "wired.board.text", value: thread.text)
-            broadcast.addParameter(field: "wired.user.nick", value: thread.nick)
+            FederationController.sign(broadcast, nick: thread.nick, of: thread.origin, for: connectedClient)
             broadcast.addParameter(field: "wired.user.icon", value: thread.icon ?? Data())
             addAttachmentDescriptors(App.attachmentsController.descriptorsForBoardThread(thread.uuid), to: broadcast)
             _ = self.send(message: broadcast, client: connectedClient)
         }
     }
 
-    private func broadcastThreadChanged(thread: Thread, appendedPost: Post? = nil) {
+    func broadcastThreadChanged(thread: Thread, appendedPost: Post? = nil) {
         forEachBoardSubscriber { connectedClient, connectedUser in
             let username = connectedUser.username ?? ""
             let groupName = connectedUser.group ?? ""
@@ -1266,7 +1270,7 @@ extension ServerController {
             if let appendedPost {
                 broadcast.addParameter(field: "wired.board.post", value: appendedPost.uuid)
                 broadcast.addParameter(field: "wired.board.text", value: appendedPost.text)
-                broadcast.addParameter(field: "wired.user.nick", value: appendedPost.nick)
+                FederationController.sign(broadcast, nick: appendedPost.nick, of: appendedPost.origin, for: connectedClient)
                 broadcast.addParameter(field: "wired.user.icon", value: appendedPost.icon ?? Data())
                 broadcast.addParameter(field: "wired.board.post_date", value: appendedPost.postDate)
                 broadcast.addParameter(field: "wired.board.own_post",
@@ -1301,7 +1305,7 @@ extension ServerController {
         }
     }
 
-    private func broadcastThreadDeleted(uuid: String) {
+    func broadcastThreadDeleted(uuid: String) {
         forEachBoardSubscriber { connectedClient, _ in
             let broadcast = P7Message(withName: "wired.board.thread_deleted", spec: self.spec)
             broadcast.addParameter(field: "wired.board.thread", value: uuid)

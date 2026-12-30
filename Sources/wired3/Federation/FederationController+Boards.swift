@@ -28,6 +28,9 @@ struct Branch: Equatable {
         return path.hasPrefix(root + "/") ? String(path.dropFirst(root.count + 1)) : nil
     }
 
+    /// Name of the server of whoever wrote something in the branch, `nil` for a user of this one.
+    func server(of author: RemoteAuthor) -> String? { author.user == nil ? author.server ?? origin : nil }
+
     func canRead(_ user: User) -> Bool {
         Board(path: root, owner: board.owner, group: board.group, ownerRead: board.ownerRead, groupRead: board.groupRead,
               everyoneRead: board.everyoneRead).canRead(user: user.username ?? "", group: user.group ?? "")
@@ -111,16 +114,16 @@ extension FederationController {
     }
 
     /// Whether a thread with this identifier is already somewhere else.
-    private func isTaken(_ thread: String, by id: String) -> Bool {
+    func isTaken(_ thread: String, by id: String) -> Bool {
         boards.getThread(uuid: thread) != nil || read { state in state.links.contains { $0.key != id && $0.value.boards.threads[thread] != nil } }
     }
 
-    func receivedAnnouncement(_ message: P7Message, from id: String) {
+    func receivedAnnouncement(_ message: P7Message, from id: String, seal: AuthorSeal? = nil) {
         guard let uuid = LinkLimits.uuid(message.uuid(forField: "wired.board.thread")) else { return }
         work.sync {
             switch message.name {
             case "wired.federation.thread_put":
-                guard let header = ThreadHeader(from: message) else { return }
+                guard let header = ThreadHeader(from: message, seal: seal) else { return }
                 guard !isTaken(uuid, by: id) else {
                     change { $0.links[id]?.lacksThreads = true }
                     return
@@ -143,7 +146,7 @@ extension FederationController {
                 }
                 guard let header, let branch = branch(id) else { return }
                 let post = message.name == "wired.federation.post_put"
-                    ? RelayedPost(from: message, icon: LinkLimits.icon(message.data(forField: "wired.user.icon"))) : nil
+                    ? RelayedPost(from: message, icon: LinkLimits.icon(message.data(forField: "wired.user.icon")), seal: seal) : nil
                 announceChange(of: header, post: post, in: branch)
             default:
                 break
@@ -212,7 +215,7 @@ extension FederationController {
     /// The clients read the boards again when one of them changes: only the root is said to, for all.
     private func announceRoot(_ after: Branch, from before: Branch, reload: Bool) {
         let isRestricted = before.board != after.board
-        guard isRestricted || reload || before.isAvailable != after.isAvailable else { return }
+        guard isRestricted || reload || before.isAvailable != after.isAvailable || before.boards.writable != after.boards.writable else { return }
         App?.serverController?.forEachBoardSubscriber { client, user in
             // An older client does not know what "available" is, and would read everything again for nothing.
             guard isRestricted || (after.canRead(user) && (reload || Self.isRecent(client))) else { return }
@@ -256,7 +259,7 @@ extension FederationController {
     }
 
     private func announceChange(of header: ThreadHeader, post: RelayedPost?, in branch: Branch) {
-        forEachReader(of: branch) { client, _ in
+        forEachReader(of: branch) { client, user in
             let message = P7Message(withName: "wired.board.thread_changed", spec: self.spec)
             message.addParameter(field: "wired.board.board", value: branch.path(of: header.board))
             message.addParameter(field: "wired.board.thread", value: header.uuid)
@@ -268,9 +271,9 @@ extension FederationController {
                 message.addParameter(field: "wired.board.text", value: post.text)
                 message.addParameter(field: "wired.user.icon", value: post.icon)
                 message.addParameter(field: "wired.board.post_date", value: post.postDate)
-                message.addParameter(field: "wired.board.own_post", value: false)
+                message.addParameter(field: "wired.board.own_post", value: Self.isOwn(post.author, user))
                 if let editDate = post.editDate { message.addParameter(field: "wired.board.edit_date", value: editDate) }
-                self.sign(message, nick: post.nick, of: branch, for: client)
+                Self.sign(message, nick: post.nick, of: branch.server(of: post.author), for: client)
             }
             _ = client.send(message)
         }
@@ -300,7 +303,8 @@ extension FederationController {
         let message = P7Message(withName: name, spec: spec)
         message.addParameter(field: "wired.board.board", value: path)
         message.addParameter(field: "wired.board.readable", value: true)
-        message.addParameter(field: "wired.board.writable", value: false)
+        let canWrite = client.user.map { mayWrite($0, from: client) } == true && branch.relativePath(of: path).map(branch.boards.isWritable) == true
+        message.addParameter(field: "wired.board.writable", value: canWrite)
         message.addParameter(field: "wired.federation.origin", value: branch.origin)
         message.addParameter(field: "wired.federation.available", value: branch.isAvailable)
         return message
@@ -310,18 +314,22 @@ extension FederationController {
     func threadMessage(_ name: String, _ header: ThreadHeader, in branch: Branch, for client: Client) -> P7Message {
         let message = P7Message(withName: name, spec: spec)
         header.write(to: message, board: branch.path(of: header.board))
-        message.addParameter(field: "wired.board.own_thread", value: false)
-        sign(message, nick: header.nick, of: branch, for: client)
+        message.addParameter(field: "wired.board.own_thread", value: client.user.map { Self.isOwn(header.author, $0) } == true)
+        Self.sign(message, nick: header.nick, of: branch.server(of: header.author), for: client)
         return message
     }
 
     /// Says who wrote something. A client that does not know the field for the server reads it in the nick.
-    func sign(_ message: P7Message, nick: String, of branch: Branch, for client: Client) {
-        if Self.isRecent(client) {
+    /// - Parameter server: Name of the server they are a user of, `nil` for this one.
+    static func sign(_ message: P7Message, nick: String, of server: String?, for client: Client) {
+        guard let server else { return message.addParameter(field: "wired.user.nick", value: nick) }
+        if isRecent(client) {
             message.addParameter(field: "wired.user.nick", value: nick)
-            message.addParameter(field: "wired.federation.author", value: branch.origin)
+            message.addParameter(field: "wired.federation.author", value: server)
         } else {
-            message.addParameter(field: "wired.user.nick", value: "\(nick) · \(branch.origin)")
+            message.addParameter(field: "wired.user.nick", value: Self.fullNick(nick, of: server))
         }
     }
+
+    static func fullNick(_ nick: String, of server: String) -> String { "\(nick) · \(server)" }
 }

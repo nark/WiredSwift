@@ -18,18 +18,24 @@ struct SharedBoards: Equatable {
         let share: String
         /// Path as the other server is told: the boards above the shared one are nobody's business.
         let shownPath: String
+        /// Whether its users may write in it.
+        var isWritable = false
     }
 
     /// Parents before children.
     private(set) var entries: [Entry] = []
     private var shownPaths: [String: String] = [:]
+    private var writablePaths: Set<String> = []
 
     static let limit = 500
 
     /// - Parameters:
     ///   - boards: Whether every connected user may read each board, by path.
     ///   - shares: The identifier of the share of each ticked board, by path.
-    init(boards: [String: Bool], shares: [String: String]) {
+    ///   - writable: The ticked boards where the users of the other server may write.
+    ///   - writableByAll: The boards where every connected user may. One below a ticked board must be
+    ///     among them, for nobody to write from elsewhere where the users of this server cannot.
+    init(boards: [String: Bool], shares: [String: String], writable: Set<String> = [], writableByAll: Set<String> = []) {
         guard !shares.isEmpty else { return }
         let paths = boards.keys.sorted { ($0.split(separator: "/").count, $0) < ($1.split(separator: "/").count, $1) }
         var used: Set<String> = []
@@ -44,9 +50,15 @@ struct SharedBoards: Equatable {
                 number += 1
             }
             shownPaths[path] = shown
-            entries.append(Entry(path: path, share: share, shownPath: shown))
+            let isWritable = shares[path] != nil ? writable.contains(path)
+                : writableByAll.contains(path) && Self.parent(of: path).map(writablePaths.contains) == true
+            if isWritable { writablePaths.insert(path) }
+            entries.append(Entry(path: path, share: share, shownPath: shown, isWritable: isWritable))
         }
     }
+
+    /// Whether the users of the other server may write in a board, by its path here.
+    func isWritable(_ board: String) -> Bool { writablePaths.contains(board) }
 
     /// The name the other server knows a board by, or `nil` when it is not shared.
     func shownPath(of board: String) -> String? { shownPaths[board] }
@@ -81,6 +93,7 @@ struct ThreadHeader: Equatable {
     var latestReplyDate: Date?
     /// Emojis put on the thread, separated by "|".
     var emojis: String
+    var author = RemoteAuthor()
 
     var lastActivity: Date { max(postDate, latestReplyDate ?? postDate) }
 }
@@ -95,10 +108,13 @@ struct RelayedPost: Equatable {
     var editDate: Date?
     /// Emoji and how many times.
     var reactions: [Reaction] = []
+    var author = RemoteAuthor()
 
     struct Reaction: Equatable {
         let emoji: String
         let count: UInt32
+        /// On the server that reads: numbers of the accounts of its users who reacted so.
+        var users: Set<Int64> = []
     }
 
     var size: Int { text.utf8.count + icon.count + 256 }
@@ -128,6 +144,22 @@ struct RelayedThread: Equatable {
 extension BoardsController {
     func readableByAll() -> [String: Bool] {
         withLock { boards.mapValues(\.everyoneRead) }
+    }
+
+    func writableByAll() -> Set<String> {
+        withLock { Set(boards.values.filter(\.everyoneWrite).map(\.path)) }
+    }
+
+    /// The reactions of the users of a linked server to a thread and its posts: author and emoji, by
+    /// identifier of what they are about.
+    func reactions(inThread uuid: String, from server: String) -> [String: [String]] {
+        let prefix = RemoteLogin.prefix(server)
+        // A fingerprint is made of digits and letters: nothing that LIKE would take for something else.
+        let rows = rows("""
+            SELECT target_uuid, substr(login, \(prefix.count + 1)) || ' ' || emoji, 0 FROM board_reactions
+            WHERE login LIKE '\(prefix)%' AND (target_uuid = ?1 OR target_uuid IN (SELECT uuid FROM board_posts WHERE thread_uuid = ?1));
+            """, uuid)
+        return Dictionary(grouping: rows, by: \.target).mapValues { $0.map(\.text) }
     }
 
     /// The threads of each of `paths`, the most recently active first, `limit` at most for one board.
@@ -169,12 +201,12 @@ extension BoardsController {
     private static func header(_ thread: Thread, emojis: String) -> ThreadHeader {
         ThreadHeader(uuid: thread.uuid, board: thread.board, subject: thread.subject, nick: thread.nick, postDate: thread.postDate,
                      editDate: thread.editDate, replies: thread.replies, latestReply: thread.latestReplyUUID,
-                     latestReplyDate: thread.latestReplyDate, emojis: emojis)
+                     latestReplyDate: thread.latestReplyDate, emojis: emojis, author: RemoteAuthor(server: thread.origin, login: thread.login))
     }
 
     private static func relayed(_ post: Post, files: [String], reactions: [RelayedPost.Reaction]) -> RelayedPost {
         RelayedPost(uuid: post.uuid, text: RelayedPost.text(post.text, files: files), nick: post.nick, icon: post.icon ?? Data(), postDate: post.postDate,
-                    editDate: post.editDate, reactions: reactions)
+                    editDate: post.editDate, reactions: reactions, author: RemoteAuthor(server: post.origin, login: post.login))
     }
 
     /// The names of the files attached to a thread and to its posts, by identifier of the one they belong to.

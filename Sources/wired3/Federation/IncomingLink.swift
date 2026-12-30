@@ -44,6 +44,8 @@ final class IncomingLink {
     /// Serves the connection until it ends.
     func serve() {
         var pace = LinkPace(perSecond: 10, burst: 50)
+        // What its users write stays here for good: some hundreds an hour.
+        var writing = LinkPace(perSecond: 0.2, burst: 120)
         while let message = try? socket.readMessage(timeout: FederationTiming.current.silence, enforceDeadline: true) {
             let wait = pace.spend(1)
             if wait > 0 { Foundation.Thread.sleep(forTimeInterval: wait) }
@@ -51,6 +53,14 @@ final class IncomingLink {
             case "wired.federation.get_thread":
                 // Waits for the answer to leave: a server that does not read cannot ask for more.
                 writer.sync { sendThread(for: message) }
+            case "wired.federation.submit_thread", "wired.federation.submit_post", "wired.federation.submit_edit", "wired.federation.submit_delete",
+                 "wired.federation.submit_reaction":
+                guard writing.accepts(LinkPace.cost(of: message)) else {
+                    Logger.warning("Linked server \(server.name) writes too much")
+                    writer.sync { replyError("wired.error.link_busy", to: message) }
+                    break
+                }
+                receiveSubmission(message)
             case "wired.federation.unlink":
                 controller.peerUnlinked(server.id)
                 return
@@ -63,6 +73,17 @@ final class IncomingLink {
             default:
                 writer.sync { replyError("wired.error.unrecognized_message", to: message) }
             }
+        }
+    }
+
+    /// The other server is answered once what it sends is recorded, and before anybody is told of it.
+    private func receiveSubmission(_ message: P7Message) {
+        switch controller.record(message, from: server) {
+        case .success(let announce):
+            writer.sync { reply(P7Message(withName: "wired.okay", spec: socket.spec), to: message) }
+            announce()
+        case .failure(let refusal):
+            writer.sync { replyError(refusal.name, to: message) }
         }
     }
 
@@ -124,6 +145,7 @@ final class IncomingLink {
             guard let post = boards.relayed(post: uuid) else { return }
             let message = P7Message(withName: "wired.federation.post_put", spec: socket.spec)
             post.write(to: message, thread: thread)
+            post.author.write(to: message, for: server.fingerprints.identity)
             header.writeReplies(to: message)
             if !post.icon.isEmpty { message.addParameter(field: "wired.user.icon", value: LinkLimits.icon(post.icon)) }
             _ = socket.write(message)
@@ -145,6 +167,8 @@ final class IncomingLink {
         let shares = P7Message(withName: "wired.federation.shares", spec: socket.spec)
         shares.addParameter(field: "wired.federation.share_ids", value: shared.entries.map(\.share))
         shares.addParameter(field: "wired.federation.share_paths", value: shared.entries.map(\.shownPath))
+        let writable = shared.entries.filter(\.isWritable).map(\.shownPath)
+        if !writable.isEmpty { shares.addParameter(field: "wired.federation.writable_paths", value: writable) }
         _ = socket.write(shares)
 
         told = []
@@ -152,6 +176,7 @@ final class IncomingLink {
             guard socket.connected, let path = shared.shownPath(of: header.board) else { continue }
             let message = P7Message(withName: "wired.federation.thread_headers", spec: socket.spec)
             header.write(to: message, board: path)
+            header.author.write(to: message, for: server.fingerprints.identity)
             _ = socket.write(message)
             told.insert(header.uuid)
         }
@@ -173,6 +198,7 @@ final class IncomingLink {
         guard let header = boards.header(ofThread: uuid), let path = shared.shownPath(of: header.board) else { return sendRemoval(uuid) }
         let message = P7Message(withName: "wired.federation.thread_put", spec: socket.spec)
         header.write(to: message, board: path)
+        header.author.write(to: message, for: server.fingerprints.identity)
         if isNew, let thread = boards.relayed(thread: uuid, posts: 0) {
             message.addParameter(field: "wired.board.text", value: LinkLimits.clip(thread.text, LinkLimits.text))
             if !thread.icon.isEmpty { message.addParameter(field: "wired.user.icon", value: LinkLimits.icon(thread.icon)) }
@@ -197,20 +223,22 @@ final class IncomingLink {
               let thread = boards.relayed(thread: uuid, posts: LinkLimits.posts) else {
             return replyError("wired.error.thread_not_found", to: request)
         }
+        let authors = boards.reactions(inThread: uuid, from: server.fingerprints.identity)
         var icons = IconWriter()
         let message = P7Message(withName: "wired.federation.thread", spec: socket.spec)
         message.addParameter(field: "wired.board.thread", value: uuid)
         message.addParameter(field: "wired.board.text", value: LinkLimits.clip(thread.text, LinkLimits.text))
         icons.write(thread.icon, to: message)
-        RelayedPost.Reaction.write(thread.reactions, to: message)
+        RelayedPost.Reaction.write(thread.reactions, by: authors[uuid], to: message)
         reply(message, to: request)
 
         for post in Self.latest(thread.posts, within: LinkLimits.threadSize) {
             guard socket.connected else { return }
             let message = P7Message(withName: "wired.federation.post_list", spec: socket.spec)
             post.write(to: message, thread: uuid)
+            post.author.write(to: message, for: server.fingerprints.identity)
             icons.write(post.icon, to: message)
-            RelayedPost.Reaction.write(post.reactions, to: message)
+            RelayedPost.Reaction.write(post.reactions, by: authors[post.uuid], to: message)
             reply(message, to: request)
         }
         let done = P7Message(withName: "wired.federation.post_list.done", spec: socket.spec)

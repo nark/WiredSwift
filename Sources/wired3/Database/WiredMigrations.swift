@@ -78,6 +78,9 @@ enum WiredMigrations {
         migrator.registerMigration("v23_federation_folders") { db in
             try WiredMigrations.addSharedFolders(db)
         }
+        migrator.registerMigration("v24_federation_writing") { db in
+            try WiredMigrations.v24(db)
+        }
     }
 
     static func v2(_ db: Database) throws {

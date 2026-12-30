@@ -186,6 +186,7 @@ extension ServerController {
         reply.addParameter(field: "wired.board.board", value: path)
         // Written as clients read the other identifiers.
         reply.addParameter(field: "wired.federation.links", value: federation.shares(of: path).map { $0.uppercased() })
+        reply.addParameter(field: "wired.federation.writable", value: federation.isShareWritable(path))
         self.reply(client: client, reply: reply, message: message)
     }
 
@@ -194,13 +195,14 @@ extension ServerController {
         guard let path = boardToShare(client, message, federation) else { return }
         // Absent and empty are the same thing on the wire: shared with nobody.
         let links = (message.stringList(forField: "wired.federation.links") ?? []).filter { !$0.isEmpty }.map { LinkLimits.uuid($0) }
+        let writable = message.bool(forField: "wired.federation.writable")
         federation.work.async {
             guard links.allSatisfy({ $0.flatMap(federation.link) != nil }) else {
                 self.replyError(client: client, error: "wired.error.link_not_found", message: message)
                 return
             }
             do {
-                let (opened, closed) = try federation.setShares(of: path, with: Set(links.compactMap { $0 }))
+                let (opened, closed) = try federation.setShares(of: path, with: Set(links.compactMap { $0 }), writable: writable)
                 self.replyOK(client: client, message: message)
                 for (servers, event) in [(opened, WiredServerEvent.federationOpenedShare), (closed, .federationClosedShare)] {
                     for server in servers {

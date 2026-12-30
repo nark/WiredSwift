@@ -223,6 +223,15 @@ final class TestClient {
 
     func subjects(in board: String) throws -> [String] { try threads(in: board).compactMap { $0.string(forField: "wired.board.subject") } }
 
+    func board(_ path: String) throws -> P7Message? {
+        try ask("wired.board.get_boards").first { $0.string(forField: "wired.board.board") == path }
+    }
+
+    /// The posts of a thread.
+    func posts(_ thread: String) throws -> [P7Message] {
+        try ask("wired.board.get_thread", ["wired.board.thread": thread]).filter { $0.name == "wired.board.post_list" }
+    }
+
     /// The text of a thread, then those of its posts.
     func texts(_ thread: String) throws -> [String] {
         try ask("wired.board.get_thread", ["wired.board.thread": thread]).compactMap { $0.string(forField: "wired.board.text") }
@@ -236,8 +245,10 @@ final class TestClient {
 
     func links() throws -> [P7Message] { try ask("wired.federation.list_links") }
 
-    func share(_ board: String, with links: [String]) throws {
-        try ask("wired.federation.set_shares", ["wired.board.board": board, "wired.federation.links": links])
+    func share(_ board: String, with links: [String], writable: Bool? = nil) throws {
+        var fields: [String: Any] = ["wired.board.board": board, "wired.federation.links": links]
+        if let writable { fields["wired.federation.writable"] = writable }
+        try ask("wired.federation.set_shares", fields)
     }
 }
 

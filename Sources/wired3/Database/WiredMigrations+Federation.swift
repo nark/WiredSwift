@@ -38,4 +38,12 @@ extension WiredMigrations {
             t.column("expires_at", .real).notNull()
         }
     }
+
+    // v24: Whether the users of a linked server may write in a board shared with it. What was shared
+    //      before stays read only.
+    static func v24(_ db: Database) throws {
+        try db.alter(table: "federation_shares") { t in
+            t.add(column: "writable", .boolean).notNull().defaults(to: false)
+        }
+    }
 }

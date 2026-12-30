@@ -181,15 +181,8 @@ final class FederationHostileTests: SerializedIntegrationTestCase {
         try gardener.addBoard("Local")
         try gardener.addThread("First", in: "Local", text: String(repeating: "word ", count: 20_000))
         try gardener.share("Local", with: [server.id])
-        let own = try XCTUnwrap(App.serverController.serverIdentity?.fingerprints)
-        let socket = try LinkConnection.open(XCTUnwrap(ServerAddress("127.0.0.1:\(garden.port)")), as: .peer(server.id), password: server.password,
-                                             expecting: own, spec: App.spec)
+        let socket = try connect()
         defer { socket.disconnect() }
-        let statement = try XCTUnwrap(LinkStatement(.hello, from: server.fingerprints, to: own, session: socket, details: [server.id]))
-        let hello = message("wired.federation.hello")
-        hello.add(try XCTUnwrap(identity.linkProof(for: statement)))
-        XCTAssertTrue(socket.write(hello))
-        XCTAssertEqual(try socket.readMessage(timeout: 5, enforceDeadline: true).name, "wired.okay")
 
         // It never reads again: the users of this server do not notice.
         let start = Date()
@@ -422,5 +415,125 @@ final class FederationHostileTests: SerializedIntegrationTestCase {
         XCTAssertEqual(try send(.max) { _ in }, .failure(TestClient.Refusal(name: "wired.error.internal_error")))
         eventually("nothing remains") { App.transfersController.transfers.isEmpty && App.federationController.link(self.server.id)?.folders.relays.isEmpty == true }
         XCTAssertEqual(try list("/" + branch), ["/\(branch)/Good"])
+    }
+
+    // MARK: - Writing
+
+    /// What the user wrote may have been recorded: sent again, it says that it is the same.
+    func testAnswerThatIsLostDoesNotMakeTwoPosts() throws {
+        let socket = try acceptConnection()
+        defer { socket.disconnect() }
+        let thread = UUID().uuidString
+        _ = socket.write(message("wired.federation.shares", ["wired.federation.share_ids": [UUID().uuidString], "wired.federation.share_paths": ["Board"],
+                                                             "wired.federation.writable_paths": ["Board"]]))
+        _ = socket.write(header(uuid: thread))
+        _ = socket.write(message("wired.federation.thread_headers.done"))
+        try eventually("the board is there") { try gardener.board(branch + "/Board")?.bool(forField: "wired.board.writable") == true }
+
+        func submission(_ text: String, answer: String?) throws -> String? {
+            let received = DispatchSemaphore(value: 0)
+            var submission: String?
+            DispatchQueue.global().async {
+                defer { received.signal() }
+                while let message = try? socket.readMessage(timeout: 5, enforceDeadline: true) {
+                    guard message.name == "wired.federation.submit_post" else { continue }
+                    submission = message.uuid(forField: "wired.federation.submission")
+                    guard let answer, let id = message.uint32(forField: "wired.transaction") else { return }
+                    let reply = answer == "okay" ? P7Message(withName: "wired.okay", spec: App.spec) : FederationController.error("wired.error." + answer, spec: App.spec)
+                    reply.addParameter(field: "wired.transaction", value: id)
+                    _ = socket.write(reply)
+                    return
+                }
+            }
+            let refusal = try gardener.refusal("wired.board.add_post", ["wired.board.thread": thread, "wired.board.text": text])
+            switch answer {
+            case nil: XCTAssertEqual(refusal, "link_unreachable")
+            case "okay": XCTAssertNil(refusal)
+            // Only the errors that make sense here are passed on.
+            case "account_exists": XCTAssertEqual(refusal, "internal_error")
+            default: XCTAssertEqual(refusal, answer)
+            }
+            received.wait()
+            return submission
+        }
+        let first = try XCTUnwrap(submission("Hello", answer: nil))
+        XCTAssertEqual(try submission("Hello", answer: nil), first)
+        XCTAssertNotEqual(try submission("Something else", answer: "account_exists"), first)
+        XCTAssertEqual(try submission("Hello", answer: "okay"), first)
+        XCTAssertNotEqual(try submission("Hello", answer: "link_busy"), first)
+    }
+
+    func testAnotherServerWritesOnlyWhereItMay() throws {
+        for board in ["Open", "Closed", "Private"] { try gardener.addBoard(board) }
+        let open = try gardener.addThread("Open", in: "Open"), closed = try gardener.addThread("Closed", in: "Closed")
+        let hidden = try gardener.addThread("Private", in: "Private")
+        try gardener.share("Open", with: [server.id], writable: true)
+        try gardener.share("Closed", with: [server.id], writable: false)
+        let socket = try connect()
+        defer { socket.disconnect() }
+        let mallory = Data(repeating: 1, count: 24), other = Data(repeating: 2, count: 24)
+        var transaction: UInt32 = 0
+        func submit(_ name: String, _ fields: [String: Any], by author: Data? = nil) throws -> String? {
+            transaction += 1
+            let all: [String: Any] = ["wired.transaction": transaction, "wired.federation.author_id": author ?? mallory, "wired.user.nick": "Mallory",
+                                      "wired.federation.submission": UUID().uuidString]
+            XCTAssertTrue(socket.write(message("wired.federation.submit_" + name, all.merging(fields) { $1 })))
+            while true {
+                let reply = try socket.readMessage(timeout: 5, enforceDeadline: true)
+                guard reply.uint32(forField: "wired.transaction") == transaction else { continue }
+                return reply.errorName?.replacingOccurrences(of: "wired.error.", with: "")
+            }
+        }
+        let text = ["wired.board.text": "x"]
+        func post(_ thread: String, _ fields: [String: Any] = [:], by author: Data? = nil) throws -> String? {
+            try submit("post", ["wired.board.thread": thread, "wired.board.text": "x"].merging(fields) { $1 }, by: author)
+        }
+        func thread(_ board: String) throws -> String? { try submit("thread", ["wired.board.board": board, "wired.board.subject": "x", "wired.board.text": "x"]) }
+
+        XCTAssertEqual(try post(closed), "permission_denied")
+        XCTAssertEqual(try post(hidden), "thread_not_found")
+        XCTAssertEqual(try post(UUID().uuidString), "thread_not_found")
+        XCTAssertEqual(try thread("Closed"), "permission_denied")
+        XCTAssertEqual(try thread("Private"), "board_not_found")
+        XCTAssertEqual(try submit("edit", text.merging(["wired.board.thread": open]) { $1 }), "permission_denied")
+        XCTAssertEqual(try submit("delete", ["wired.board.thread": open]), "permission_denied")
+        XCTAssertEqual(try post(open, by: Data([1])), "invalid_message")
+        XCTAssertEqual(try post(open, ["wired.user.nick": "\u{202E}\n"]), "invalid_message")
+        // It cannot take the place of what exists.
+        XCTAssertEqual(try post(open, ["wired.federation.submission": hidden]), "invalid_message")
+        XCTAssertEqual(try gardener.posts(open).count, 0)
+
+        // Once, however many times it is said; and by its author only.
+        let mine = UUID().uuidString
+        for _ in 0..<3 { XCTAssertNil(try post(open, ["wired.federation.submission": mine])) }
+        XCTAssertEqual(try post(open, ["wired.federation.submission": mine], by: other), "invalid_message")
+        XCTAssertEqual(try gardener.posts(open).count, 1)
+        let edit = ["wired.board.thread": open, "wired.board.post": mine, "wired.board.text": "changed"]
+        XCTAssertEqual(try submit("edit", edit, by: other), "permission_denied")
+        XCTAssertEqual(try submit("edit", edit.merging(["wired.board.thread": closed]) { $1 }), "permission_denied")
+        XCTAssertNil(try submit("edit", edit))
+        XCTAssertEqual(try gardener.texts(open), ["Text", "changed"])
+
+        // It writes too much: it is told so, and the others go on.
+        var refusal: String?
+        for _ in 0..<200 where refusal == nil { refusal = try post(open) }
+        XCTAssertEqual(refusal, "link_busy")
+        XCTAssertTrue(try gardener.boards().contains("Open"))
+
+        // The link is undone: nothing comes in any more, what was written stays with its name.
+        try gardener.ask("wired.federation.unlink", ["wired.federation.link": server.id])
+        XCTAssertEqual(try gardener.posts(open).first?.string(forField: "wired.federation.author"), "Hostile")
+    }
+
+    private func connect() throws -> P7Socket {
+        let own = try XCTUnwrap(App.serverController.serverIdentity?.fingerprints)
+        let socket = try LinkConnection.open(XCTUnwrap(ServerAddress("127.0.0.1:\(garden.port)")), as: .peer(server.id), password: server.password,
+                                             expecting: own, spec: App.spec)
+        let statement = try XCTUnwrap(LinkStatement(.hello, from: server.fingerprints, to: own, session: socket, details: [server.id]))
+        let hello = message("wired.federation.hello")
+        hello.add(try XCTUnwrap(identity.linkProof(for: statement)))
+        XCTAssertTrue(socket.write(hello))
+        XCTAssertEqual(try socket.readMessage(timeout: 5, enforceDeadline: true).name, "wired.okay")
+        return socket
     }
 }
