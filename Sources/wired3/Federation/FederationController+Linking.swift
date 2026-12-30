@@ -270,6 +270,8 @@ extension FederationController {
                                       offeredFolders: former?.server.offeredFolders ?? 0,
                                       branch: former?.server.branch ?? LinkedServer.Branch(name: ""))
             if former == nil { server.branch.name = freeBranchName(for: server) }
+            // Its place among the links too.
+            if let former { server.createdAt = former.server.createdAt }
             do {
                 guard try store.add(server, using: invitation) else { return false }
             } catch {

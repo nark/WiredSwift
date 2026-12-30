@@ -79,7 +79,10 @@ extension FederationController {
             takeThreadsBack(from: link.server)
             verify(&received, from: link.server.fingerprints.identity)
             let sent = received.threads.count
-            received.removeThreads { isTaken($0, by: id) }
+            let others = olderLinks(than: id).map(\.boards.threads)
+            received.removeThreads { uuid in boards.getThread(uuid: uuid) != nil || others.contains { $0[uuid] != nil } }
+            if received.threads.count < sent { noteConflict(sent - received.threads.count, of: link.server) }
+            let claimed = claim(Set(received.threads.keys), for: id)
             let lacksThreads = received.threads.count < sent
             let count = received.boards.count
             if count != link.server.offered {
@@ -96,7 +99,7 @@ extension FederationController {
                 // What was announced during a cut was missed.
                 state.links[id]?.cache = ThreadCache()
             }
-            let told = announce(from: before, to: branch(id)) + announceChats(of: link.server.fingerprints.identity)
+            let told = claimed + announce(from: before, to: branch(id)) + announceChats(of: link.server.fingerprints.identity)
             guard count != link.server.offered || received.topLevel != link.boards.topLevel else { return told }
             broadcastLinksChanged()
             return told + 1
@@ -119,9 +122,36 @@ extension FederationController {
         }
     }
 
-    /// Whether a thread with this identifier is already somewhere else.
-    func isTaken(_ thread: String, by id: String) -> Bool {
-        boards.getThread(uuid: thread) != nil || read { state in state.links.contains { $0.key != id && $0.value.boards.threads[thread] != nil } }
+    /// Whether a thread with this identifier is here, or in the branch of any link.
+    func isKnown(_ thread: String) -> Bool {
+        boards.getThread(uuid: thread) != nil || read { state in state.links.contains { $0.value.boards.threads[thread] != nil } }
+    }
+
+    /// The clients know a thread by its identifier: two servers may not both have it. The one linked first is
+    /// right, whichever spoke first.
+    private func olderLinks(than id: String) -> ArraySlice<Link> { currentLinks.prefix { $0.server.id != id } }
+
+    /// Takes threads from the links made after that of `id`, which has them.
+    /// - Returns: How many messages each client was sent.
+    private func claim(_ threads: Set<String>, for id: String) -> Int {
+        var told = 0
+        for link in currentLinks.drop(while: { $0.server.id != id }).dropFirst() {
+            let taken = threads.filter { link.boards.threads[$0] != nil }
+            guard !taken.isEmpty else { continue }
+            noteConflict(taken.count, of: link.server)
+            let before = branch(link.server.id)
+            change { state in
+                state.links[link.server.id]?.boards.removeThreads(where: taken.contains)
+                state.links[link.server.id]?.lacksThreads = true
+                taken.forEach { state.links[link.server.id]?.cache.remove($0) }
+            }
+            told += announce(from: before, to: branch(link.server.id))
+        }
+        return told
+    }
+
+    private func noteConflict(_ count: Int, of server: LinkedServer) {
+        Logger.warning("\(server.name) (\(server.address)) says that it has \(count) thread(s) of this server or of one linked before it: left out")
     }
 
     /// - Returns: How many messages each client was sent.
@@ -133,14 +163,19 @@ extension FederationController {
             case "wired.federation.thread_put":
                 guard var header = ThreadHeader(from: message, seal: seal) else { return 0 }
                 verify(&header, from: peer)
-                guard !isTaken(uuid, by: id) else {
-                    change { $0.links[id]?.lacksThreads = true }
+                guard boards.getThread(uuid: uuid) == nil, !olderLinks(than: id).contains(where: { $0.boards.threads[uuid] != nil }) else {
+                    // Said once, not at each change of the thread.
+                    if change({ state in
+                        defer { state.links[id]?.lacksThreads = true }
+                        return state.links[id]?.lacksThreads == false
+                    }), let server = link(id)?.server { noteConflict(1, of: server) }
                     return 0
                 }
-                guard let text = message.string(forField: "wired.board.text") else { return put(header, nil, from: id) }
+                let claimed = claim([uuid], for: id)
+                guard let text = message.string(forField: "wired.board.text") else { return claimed + put(header, nil, from: id) }
                 var thread = RelayedThread(text: LinkLimits.clip(text, LinkLimits.text), icon: LinkLimits.icon(message.data(forField: "wired.user.icon")))
                 verify(&thread, of: header, from: peer)
-                return put(header, thread, from: id)
+                return claimed + put(header, thread, from: id)
             case "wired.federation.thread_removed":
                 let isKnown = change { state -> Bool in
                     state.links[id]?.cache.remove(uuid)

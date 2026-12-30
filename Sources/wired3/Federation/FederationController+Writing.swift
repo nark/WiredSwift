@@ -241,7 +241,7 @@ extension FederationController {
         guard let board = shared.entries.first(where: { $0.shownPath == shown }) else { return .failure(LinkRefusal("board_not_found")) }
         guard board.isWritable else { return .failure(LinkRefusal("permission_denied")) }
         if let author = author(of: uuid) { return author == writer.login ? .success({}) : .failure(LinkRefusal("invalid_message")) }
-        guard !isTaken(uuid, by: "") else { return .failure(LinkRefusal("invalid_message")) }
+        guard !isKnown(uuid) else { return .failure(LinkRefusal("invalid_message")) }
         guard let thread = boards.addThread(board: board.path, subject: LinkLimits.line(subject, LinkLimits.subject), text: text, nick: writer.nick,
                                             login: writer.login, icon: writer.icon, uuid: uuid, origin: writer.server) else { return Self.failure }
         return .success {
