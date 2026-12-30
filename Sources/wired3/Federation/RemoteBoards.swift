@@ -60,6 +60,14 @@ struct RemoteBoards: Equatable {
         return threads[header.uuid] != nil
     }
 
+    mutating func changeThreads(_ body: (inout ThreadHeader) -> Void) {
+        for uuid in threads.keys {
+            guard var header = threads[uuid] else { continue }
+            body(&header)
+            threads[uuid] = header
+        }
+    }
+
     mutating func remove(thread: String) -> Bool { threads.removeValue(forKey: thread) != nil }
 
     /// Leaves out threads that `isTaken` says exist elsewhere: a server cannot take the place of

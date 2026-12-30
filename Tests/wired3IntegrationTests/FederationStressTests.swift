@@ -65,6 +65,8 @@ final class FederationStressTests: HostileServerTestCase {
     }
 
     func testNobodyWaitsForEver() throws {
+        // As much as it can.
+        (FederationTiming.current.reading, FederationTiming.current.telling) = (1e6, 1e6)
         try gardener.addBoard("Local")
         try gardener.addThread("Mine", in: "Local")
         try gardener.share("Local", with: [server.id])

@@ -126,6 +126,8 @@ extension FederationController {
         message.addParameter(field: "wired.board.thread", value: thread)
         message.addParameter(field: "wired.board.text", value: content.text)
         message.addParameter(field: "wired.user.icon", value: content.icon)
+        // An older client does not know the field: it is left out.
+        if content.isChanged { message.addParameter(field: "wired.federation.author", value: branch.origin) }
         reply(message, to: client, request)
 
         for post in content.posts {

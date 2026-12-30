@@ -248,7 +248,7 @@ extension FederationController {
     // MARK: - Both
 
     /// The name this server gives itself.
-    private var ownName: String {
+    var ownName: String {
         let name = LinkLimits.line(App?.serverController?.serverName ?? "")
         return name.isEmpty ? "Wired Server" : name
     }

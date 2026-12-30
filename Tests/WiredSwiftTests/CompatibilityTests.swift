@@ -172,7 +172,8 @@ final class CompatibilityTests: XCTestCase {
         }
         // What was added to a message of before is optional, and dropped for a client that does not know it.
         for (name, field) in [("wired.board.board_list", "wired.federation.origin"), ("wired.board.board_list", "wired.federation.shared_with"),
-                              ("wired.board.thread_list", "wired.federation.author"), ("wired.chat.chat_list", "wired.federation.origin"),
+                              ("wired.board.thread_list", "wired.federation.author"), ("wired.board.thread", "wired.federation.author"),
+                              ("wired.chat.chat_list", "wired.federation.origin"),
                               ("wired.chat.chat_list", "wired.chat.writable"), ("wired.chat.user_join", "wired.federation.author")] {
             let nodes = try document.nodes(forXPath: "//*[local-name()='message'][@name='\(name)']/*[@field='\(field)']")
             let parameter = try XCTUnwrap(nodes.first as? XMLElement, "\(name) \(field)")

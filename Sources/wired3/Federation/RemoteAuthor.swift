@@ -8,8 +8,13 @@ struct RemoteAuthor: Equatable {
     var server: String?
     /// Login recorded at the origin. It never leaves it.
     var login = ""
-    /// On the server that reads: number of their account, when they are one of its users.
+    /// On the server that reads: number of the account of one of its users, according to the other one. It
+    /// proves nothing: see `FederationController.verify`.
+    private(set) var claimed: Int64?
+    /// The same once verified: they did write there under this identifier.
     var user: Int64?
+    /// What is shown is not what they sent: it was changed on the server that has the board.
+    var isChanged = false
 
     /// - Parameter peer: Fingerprint of the server this is for. Its own users are named to it by the
     ///   identifier it gave them; the others by the name of their server.
@@ -23,7 +28,7 @@ struct RemoteAuthor: Equatable {
 
     /// - Parameter seal: What identifiers were made with here for the server that says this.
     init(from message: P7Message, seal: AuthorSeal?) {
-        user = message.data(forField: "wired.federation.author_id").flatMap { seal?.user($0) }
+        claimed = message.data(forField: "wired.federation.author_id").flatMap { seal?.user($0) }
         server = message.string(forField: "wired.federation.author").map { LinkLimits.line($0) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 

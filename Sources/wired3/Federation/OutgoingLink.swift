@@ -58,7 +58,7 @@ final class OutgoingLink {
 
     /// What the clients are sent on its behalf, by all the sessions one after the other: a client on a slow line
     /// must keep up with the worst of servers. Used by the thread of the link only.
-    private var telling = LinkPace(perSecond: 20, burst: 1000)
+    private var telling = LinkPace(perSecond: FederationTiming.current.telling, burst: 1000)
 
     init(server: LinkedServer, controller: FederationController) {
         self.server = server
@@ -225,7 +225,7 @@ final class OutgoingLink {
         defer { ping.cancel() }
 
         // A whole list of threads at once, then what a very busy server says.
-        var pace = LinkPace(perSecond: 100, burst: Double(LinkLimits.threads + LinkLimits.boards) * 1.5)
+        var pace = LinkPace(perSecond: timing.reading, burst: Double(LinkLimits.threads + LinkLimits.boards) * 1.5)
         var snapshot: RemoteBoards?
         var knowsChats = false
         while let message = try? socket.readMessage(timeout: timing.silence, enforceDeadline: true) {
@@ -393,7 +393,7 @@ final class OutgoingLink {
         let request = requests.remove(at: index)
         if index == 0, let next = requests.first { ask(next, on: socket) }
         condition.unlock()
-        if let answer { controller.cache(answer, of: request.thread, from: server.id) }
+        let answer = answer.flatMap { controller.receivedText($0, of: request.thread, from: server.id) }
         request.completions.forEach { $0(answer) }
     }
 

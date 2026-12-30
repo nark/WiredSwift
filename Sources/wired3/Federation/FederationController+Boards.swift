@@ -28,8 +28,12 @@ struct Branch: Equatable {
         return path.hasPrefix(root + "/") ? String(path.dropFirst(root.count + 1)) : nil
     }
 
-    /// Name of the server of whoever wrote something in the branch, `nil` for a user of this one.
-    func server(of author: RemoteAuthor) -> String? { author.user == nil ? author.server ?? origin : nil }
+    /// Name of the server of whoever wrote something in the branch, `nil` for a user of this one. What they wrote
+    /// and was changed since is no longer their word: it is that of the server that has it.
+    func server(of author: RemoteAuthor) -> String? {
+        guard author.user != nil else { return author.server ?? origin }
+        return author.isChanged ? origin : nil
+    }
 
     func canRead(_ user: User) -> Bool { board.canRead(user) }
 }
@@ -73,6 +77,7 @@ extension FederationController {
         let told = work.sync { () -> Int in
             guard let link = link(id), link.server.status == .active else { return 0 }
             takeThreadsBack(from: link.server)
+            verify(&received, from: link.server.fingerprints.identity)
             let sent = received.threads.count
             received.removeThreads { isTaken($0, by: id) }
             let lacksThreads = received.threads.count < sent
@@ -122,17 +127,20 @@ extension FederationController {
     /// - Returns: How many messages each client was sent.
     func receivedAnnouncement(_ message: P7Message, from id: String, seal: AuthorSeal? = nil) -> Int {
         if message.name == "wired.federation.folders" { return received(RemoteFolders(from: message), from: id) }
-        guard let uuid = LinkLimits.uuid(message.uuid(forField: "wired.board.thread")) else { return 0 }
+        guard let uuid = LinkLimits.uuid(message.uuid(forField: "wired.board.thread")), let peer = link(id)?.server.fingerprints.identity else { return 0 }
         return work.sync {
             switch message.name {
             case "wired.federation.thread_put":
-                guard let header = ThreadHeader(from: message, seal: seal) else { return 0 }
+                guard var header = ThreadHeader(from: message, seal: seal) else { return 0 }
+                verify(&header, from: peer)
                 guard !isTaken(uuid, by: id) else {
                     change { $0.links[id]?.lacksThreads = true }
                     return 0
                 }
-                let text = message.string(forField: "wired.board.text").map { LinkLimits.clip($0, LinkLimits.text) }
-                return put(header, text: text, icon: LinkLimits.icon(message.data(forField: "wired.user.icon")), from: id)
+                guard let text = message.string(forField: "wired.board.text") else { return put(header, nil, from: id) }
+                var thread = RelayedThread(text: LinkLimits.clip(text, LinkLimits.text), icon: LinkLimits.icon(message.data(forField: "wired.user.icon")))
+                verify(&thread, of: header, from: peer)
+                return put(header, thread, from: id)
             case "wired.federation.thread_removed":
                 let isKnown = change { state -> Bool in
                     state.links[id]?.cache.remove(uuid)
@@ -149,9 +157,9 @@ extension FederationController {
                     return header
                 }
                 guard let header, let branch = branch(id) else { return 0 }
-                let post = message.name == "wired.federation.post_put"
-                    ? RelayedPost(from: message, icon: LinkLimits.icon(message.data(forField: "wired.user.icon")), seal: seal) : nil
-                announceChange(of: header, post: post, in: branch)
+                var posts = [RelayedPost(from: message, icon: LinkLimits.icon(message.data(forField: "wired.user.icon")), seal: seal)].compactMap { $0 }
+                verify(&posts, from: peer)
+                announceChange(of: header, post: message.name == "wired.federation.post_put" ? posts.first : nil, in: branch)
             default:
                 return 0
             }
@@ -159,7 +167,7 @@ extension FederationController {
         }
     }
 
-    private func put(_ header: ThreadHeader, text: String?, icon: Data, from id: String) -> Int {
+    private func put(_ header: ThreadHeader, _ thread: RelayedThread?, from id: String) -> Int {
         let (former, isKept) = change { state -> (ThreadHeader?, Bool) in
             let former = state.links[id]?.boards.threads[header.uuid]
             state.links[id]?.cache.remove(header.uuid)
@@ -167,7 +175,7 @@ extension FederationController {
         }
         guard isKept, let branch = branch(id) else { return 0 }
         guard let former else {
-            announceNew(header, text: text, icon: icon, in: branch)
+            announceNew(header, thread, in: branch)
             return 1
         }
         if former.board != header.board { announceMove(of: header, in: branch) }
@@ -175,11 +183,17 @@ extension FederationController {
         return former.board == header.board ? 1 : 2
     }
 
-    func cache(_ thread: RelayedThread, of uuid: String, from id: String) {
+    /// The text of a thread has come.
+    /// - Returns: The same, once it is known who wrote what.
+    func receivedText(_ thread: RelayedThread, of uuid: String, from id: String) -> RelayedThread? {
+        guard let link = link(id), let header = link.boards.threads[uuid] else { return nil }
+        var thread = thread
+        verify(&thread, of: header, from: link.server.fingerprints.identity)
         change { state in
             guard state.links[id]?.boards.threads[uuid] != nil else { return }
             state.links[id]?.cache.put(thread, for: uuid)
         }
+        return thread
     }
 
     /// Call in `work`.
@@ -257,7 +271,7 @@ extension FederationController {
         }
         for (uuid, header) in after.boards.threads where paths.contains(after.path(of: header.board)) {
             guard let former = before.boards.threads[uuid] else {
-                changes.append { self.announceNew(header, text: nil, icon: Data(), in: after) }
+                changes.append { self.announceNew(header, nil, in: after) }
                 continue
             }
             if former.board != header.board { changes.append { self.announceMove(of: header, in: after) } }
@@ -272,13 +286,14 @@ extension FederationController {
         }
     }
 
-    private func announceNew(_ header: ThreadHeader, text: String?, icon: Data, in branch: Branch) {
+    private func announceNew(_ header: ThreadHeader, _ thread: RelayedThread?, in branch: Branch) {
         var header = header
         header.emojis = ""
+        if thread?.isChanged == true { header.author.isChanged = true }
         forEachReader(of: branch) { [header] client, _ in
             let message = self.threadMessage("wired.board.thread_added", header, in: branch, for: client)
-            message.addParameter(field: "wired.board.text", value: text ?? "")
-            message.addParameter(field: "wired.user.icon", value: icon)
+            message.addParameter(field: "wired.board.text", value: thread?.text ?? "")
+            message.addParameter(field: "wired.user.icon", value: thread?.icon ?? Data())
             _ = client.send(message)
         }
     }

@@ -133,6 +133,8 @@ struct RelayedPost: Equatable {
 /// The text of a thread and its posts.
 struct RelayedThread: Equatable {
     var text: String
+    /// Whether it was changed by somebody else than the user of this server who wrote it.
+    var isChanged = false
     var icon: Data
     var reactions: [RelayedPost.Reaction] = []
     var posts: [RelayedPost] = []

@@ -197,6 +197,8 @@ final class FederationStore {
         try queue.write { db in
             try db.execute(sql: "DELETE FROM federation_peers WHERE status = 'unlinked' AND unlinked_at < ?", arguments: [limit])
             try db.execute(sql: "DELETE FROM federation_invitations WHERE expires_at < ?", arguments: [limit])
+            try db.execute(sql: "DELETE FROM federation_written WHERE written_at < ? AND fingerprint NOT IN (SELECT fingerprint FROM federation_peers)",
+                           arguments: [limit])
         }
     }
 

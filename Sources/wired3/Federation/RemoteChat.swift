@@ -47,6 +47,8 @@ struct RemoteChat {
     var joining: [UInt32: Client] = [:]
     var topic = Topic()
     var reactions = MirroredReactions()
+    /// What each member said and did that the other server has not told everybody yet, the oldest first.
+    var pending: [UInt32: [Data]] = [:]
     /// Who is there according to the list being received.
     var listed: Set<UInt32>?
 
@@ -59,6 +61,22 @@ struct RemoteChat {
     var isDeserted: Bool { members.isEmpty && joining.isEmpty }
 
     func member(_ id: UInt32) -> Client? { members.first { $0.userID == id } }
+
+    private static let maxPending = 64
+
+    /// Something a member does there: only that will bear their name, once.
+    static func deed(_ kind: String, _ content: String...) -> Data {
+        Data(SHA256.hash(data: Data(([kind] + content).joined(separator: "\u{0}").utf8)))
+    }
+
+    mutating func note(_ deed: Data, by member: UInt32) { pending[member] = (pending[member, default: []] + [deed]).suffix(Self.maxPending) }
+
+    /// - Returns: `false` when they did not do it, or not again.
+    mutating func take(_ deed: Data, by member: UInt32) -> Bool {
+        guard let index = pending[member]?.firstIndex(of: deed) else { return false }
+        pending[member]?.remove(at: index)
+        return true
+    }
 
     /// Forgets everybody and what they saw.
     mutating func empty() {

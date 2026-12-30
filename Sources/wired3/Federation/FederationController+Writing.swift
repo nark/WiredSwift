@@ -115,9 +115,24 @@ extension FederationController {
         if isNew, let icon = client.icon, !LinkLimits.icon(icon).isEmpty { message.addParameter(field: "wired.user.icon", value: icon) }
         guard accepts(LinkPace.cost(of: message), from: number) else { return replyError("wired.error.link_busy", to: client, request) }
         let key = isNew ? Self.key(number, fields) : nil
-        if let key { message.addParameter(field: "wired.federation.submission", value: submission(key, to: branch.id)) }
+        let submission = key.map { self.submission($0, to: branch.id) }
+        if let submission { message.addParameter(field: "wired.federation.submission", value: submission) }
+        // Before it leaves: when it comes back, it is known to be theirs.
+        let peer = outgoing.server.fingerprints.identity
+        let uuid = submission ?? (fields["wired.board.post"] ?? fields["wired.board.thread"]) as? String
+        if isNew || name == "submit_edit", let uuid {
+            do {
+                try store.noteWritten(uuid, on: peer, Self.written(by: number, message), isNew: isNew)
+            } catch {
+                Logger.error("Cannot remember what a user writes on a linked server: \(error)")
+                return replyError("wired.error.internal_error", to: client, request)
+            }
+        }
 
         outgoing.submit(message) { answer in
+            if let uuid, name == "submit_delete" ? answer == .recorded : isNew && answer != .recorded && answer != .lost {
+                self.perform("forget what a user wrote") { try self.store.forgetWritten(uuid, on: peer) }
+            }
             // Lost: the same text sent again will carry the same identifier, and be there once.
             if let key, answer != .lost { self.change { $0.links[branch.id]?.unanswered[key] = nil } }
             switch answer {
@@ -131,6 +146,15 @@ extension FederationController {
                 self.replyError("wired.error.link_unreachable", to: client, request)
             }
         }
+    }
+
+    private static func written(by user: Int64, _ message: P7Message) -> WrittenText {
+        var written = WrittenText(user: user, nick: message.string(forField: "wired.user.nick") ?? "")
+        // As the other server gives it back.
+        if let subject = message.string(forField: "wired.board.subject") { written.add(.subject, Data(LinkLimits.line(subject, LinkLimits.subject).utf8)) }
+        if let text = message.string(forField: "wired.board.text") { written.add(.text, Data(text.utf8)) }
+        if let icon = message.data(forField: "wired.user.icon") { written.add(.icon, icon) }
+        return written
     }
 
     /// The other server's word is taken for these errors only.

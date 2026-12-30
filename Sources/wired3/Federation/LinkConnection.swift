@@ -85,6 +85,9 @@ struct FederationTiming {
     var grace: TimeInterval = 15
     /// For the text of a thread to come.
     var thread: TimeInterval = 10
+    /// How many messages of a linked server are read each second, and how many each client is sent for it.
+    var reading = 100.0
+    var telling = 20.0
 }
 
 extension P7Message {

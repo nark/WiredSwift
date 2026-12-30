@@ -97,7 +97,7 @@ extension FederationController {
         default:
             return 0
         }
-        return read { $0.chat.remote[number]?.members.isEmpty } == false ? 1 : 0
+        return isSeen(number) ? 1 : 0
     }
 
     /// The list of who is in a chat is complete: the others left during a cut.
@@ -139,18 +139,18 @@ extension FederationController {
     private func appeared(_ key: RemotePerson.Key, _ message: P7Message, _ server: LinkedServer, isListed: Bool) -> Bool {
         guard let card = PersonCard(from: message), let id = App?.usersController?.nextUserID() else { return false }
         let icon = LinkLimits.icon(message.data(forField: "wired.user.icon"))
-        let origin = LinkLimits.line(message.string(forField: "wired.federation.author") ?? "")
-        let (former, current, isSeen) = change { state -> (RemotePerson?, RemotePerson?, Bool) in
+        let origin = originName(message.string(forField: "wired.federation.author")) ?? server.name
+        let (former, current) = change { state -> (RemotePerson?, RemotePerson?) in
             // Nobody is there to see them.
-            guard let chat = state.chat.remote[key.chat], !chat.isDeserted else { return (nil, nil, false) }
+            guard let chat = state.chat.remote[key.chat], !chat.isDeserted else { return (nil, nil) }
             let former = state.chat.people[key]
-            guard former != nil || state.chat.people.count(of: key.peer) < LinkLimits.people else { return (nil, nil, false) }
-            var person = former ?? RemotePerson(id: id, key: key, server: origin.isEmpty ? server.name : origin, card: card, icon: icon,
+            guard former != nil || state.chat.people.count(of: key.peer) < LinkLimits.people else { return (nil, nil) }
+            var person = former ?? RemotePerson(id: id, key: key, server: origin, card: card, icon: icon,
                                                 session: UUID())
             (person.card, person.icon) = (card, icon)
             state.chat.people.put(person)
             if isListed { state.chat.remote[key.chat]?.listed = (chat.listed ?? []).union([person.id]) }
-            return (former, state.chat.people[key], !chat.members.isEmpty)
+            return (former, state.chat.people[key])
         }
         guard let current else { return false }
         if let former {
@@ -159,7 +159,12 @@ extension FederationController {
         } else {
             announceArrival(of: current)
         }
-        return isSeen
+        return isSeen(key.chat)
+    }
+
+    /// Whether somebody is in a chat, and not only about to enter.
+    private func isSeen(_ chat: UInt32) -> Bool {
+        read { $0.chat.remote[chat]?.members.isEmpty } == false
     }
 
     private func receivedSaying(_ message: P7Message, _ number: UInt32, _ key: RemotePerson.Key?) {
@@ -167,8 +172,11 @@ extension FederationController {
         guard let text = message.string(forField: field), text.utf8.count <= LinkLimits.chatText else { return }
         let messageID = message.string(forField: "wired.chat.message.id").flatMap(UUID.init(uuidString:))?.uuidString
         let own = message.uint32(forField: "wired.federation.own_person")
+        let deed = RemoteChat.deed(field, text)
         let author = change { state -> UInt32? in
-            guard let author = own.flatMap({ state.chat.remote[number]?.member($0)?.userID }) ?? key.flatMap({ state.chat.people[$0]?.id }) else { return nil }
+            // The other server does not make a user of this one say what they did not.
+            guard let author = own.map({ state.chat.remote[number]?.take(deed, by: $0) == true ? $0 : nil }) ?? key.flatMap({ state.chat.people[$0]?.id }),
+                  own == nil || state.chat.remote[number]?.member(author) != nil else { return nil }
             if let messageID { state.chat.remote[number]?.reactions.register(messageID) }
             return author
         }
@@ -185,15 +193,18 @@ extension FederationController {
         guard let messageID = message.string(forField: "wired.chat.message.id").flatMap(UUID.init(uuidString:))?.uuidString,
               let emoji = message.string(forField: "wired.chat.reaction.emoji"), !emoji.isEmpty, LinkLimits.line(emoji, 64) == emoji,
               let count = message.uint32(forField: "wired.chat.reaction.count"), let added = message.bool(forField: "wired.federation.added") else { return }
-        let origin = LinkLimits.line(message.string(forField: "wired.federation.author") ?? "")
-        // Nobody passes for a user of this server but them.
-        let author = message.data(forField: "wired.federation.author_id").flatMap { id in
-            seal?.user(id) != nil || read { $0.chat.remote[number]?.members ?? [] }.contains { Self.author($0, seal) == id } ? id : nil
+        let origin = originName(message.string(forField: "wired.federation.author")) ?? server.name
+        // Nobody passes for a user of this server but them, for what they did: then it is told with their nick.
+        let author = message.data(forField: "wired.federation.author_id")
+        let candidates = author == nil ? [] : read { $0.chat.remote[number]?.members ?? [] }.filter { Self.author($0, seal) == author }.map(\.userID)
+        let deed = RemoteChat.deed(added ? "+" : "-", messageID, emoji)
+        let own = change { state -> PersonCard? in
+            candidates.first { state.chat.remote[number]?.take(deed, by: $0) == true }.flatMap { state.chat.cards[$0] }
         }
         let nick = LinkLimits.line(message.string(forField: "wired.user.nick") ?? "")
-        let shown = (author == nil ? Self.fullNick(nick, of: origin.isEmpty ? server.name : origin) : nick).replacingOccurrences(of: "|", with: "-")
+        let shown = (own?.nick ?? Self.fullNick(nick, of: origin)).replacingOccurrences(of: "|", with: "-")
         let isNoted = change { state in
-            state.chat.remote[number]?.reactions.note(emoji, on: messageID, added: added, count: count, nick: shown, own: author) ?? false
+            state.chat.remote[number]?.reactions.note(emoji, on: messageID, added: added, count: count, nick: shown, own: own == nil ? nil : author) ?? false
         }
         guard isNoted else { return }
         let name = added ? "wired.chat.reaction_added" : "wired.chat.reaction_removed"
@@ -213,6 +224,7 @@ extension FederationController {
         announceRemoval(of: id, from: number, by: actor, LinkLimits.clip(message.string(forField: "wired.user.disconnect_message") ?? "", LinkLimits.subject))
         change { state in
             state.chat.remote[number]?.members.removeAll { $0.userID == id }
+            state.chat.remote[number]?.pending[id] = nil
             Self.emptyIfDeserted(number, &state)
         }
         if App?.chatsController?.updateTypingState(chatID: number, userID: id, isTyping: false) == true { showTyping(false, by: id, inChat: number) }
@@ -344,7 +356,7 @@ extension FederationController {
         case "wired.chat.send_typing":
             type(number, chat, client, message)
         case "wired.chat.add_reaction", "wired.chat.remove_reaction":
-            react(chat, client, user, message)
+            react(number, chat, client, user, message)
         case "wired.chat.get_reactions":
             sendReactions(number, chat, client, message)
         default:
@@ -427,6 +439,7 @@ extension FederationController {
             let isJoining = state.chat.remote[number]?.joining.removeValue(forKey: id) != nil
             let isMember = chat.member(id) != nil
             state.chat.remote[number]?.members.removeAll { $0.userID == id }
+            state.chat.remote[number]?.pending[id] = nil
             // In the order of what happens here: somebody may be entering at the same moment.
             if isJoining || isMember { tellDeparture(of: client, chat, state) }
             Self.emptyIfDeserted(number, &state)
@@ -439,16 +452,19 @@ extension FederationController {
     private func mayWrite(_ chat: RemoteChat, _ client: Client) -> Bool { chat.isWritable && Self.knowsSharedChats(client) }
 
     /// Asks the other server, in the name of a user.
-    private func submit(_ request: P7Message, _ client: Client, _ chat: RemoteChat, _ message: P7Message) {
+    /// - Parameter deed: How to recognise it when the other server tells everybody.
+    private func submit(_ request: P7Message, _ client: Client, _ number: UInt32, _ chat: RemoteChat, _ deed: Data, _ message: P7Message) {
         let link = change { state -> OutgoingLink?? in
             var pace = state.chat.talking[client.userID] ?? LinkPace(perSecond: 1, burst: 15)
             defer { state.chat.talking[client.userID] = pace }
             guard pace.accepts(LinkPace.cost(of: message)) else { return nil }
+            state.chat.remote[number]?.note(deed, by: client.userID)
             return .some(Self.outgoing(chat.peer, state))
         }
         guard let link else { return replyError("wired.error.link_busy", to: client, request) }
         guard let link else { return replyAway(to: client, request) }
         link.submit(message) { answer in
+            if case .refused = answer { self.change { _ = $0.chat.remote[number]?.take(deed, by: client.userID) } }
             switch answer {
             case .recorded: self.reply(P7Message(withName: "wired.okay", spec: self.spec), to: client, request)
             case .refused(let error) where error != "wired.error.link_unreachable":
@@ -468,7 +484,7 @@ extension FederationController {
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return replyError("wired.error.invalid_message", to: client, request)
         }
-        submit(request, client, chat, message(isSay ? "chat_say" : "chat_me", chat.share) { message in
+        submit(request, client, number, chat, RemoteChat.deed(field, text), message(isSay ? "chat_say" : "chat_me", chat.share) { message in
             message.addParameter(field: "wired.federation.person", value: client.userID)
             message.addParameter(field: field, value: text)
         })
@@ -498,7 +514,7 @@ extension FederationController {
         }
     }
 
-    private func react(_ chat: RemoteChat, _ client: Client, _ user: User, _ request: P7Message) {
+    private func react(_ number: UInt32, _ chat: RemoteChat, _ client: Client, _ user: User, _ request: P7Message) {
         guard mayWrite(chat, client), user.hasPrivilege(name: "wired.account.chat.add_reactions") else {
             return replyError("wired.error.permission_denied", to: client, request)
         }
@@ -506,11 +522,12 @@ extension FederationController {
               let emoji = request.string(forField: "wired.chat.reaction.emoji"), !emoji.isEmpty, LinkLimits.line(emoji, 64) == emoji else {
             return replyError("wired.error.invalid_message", to: client, request)
         }
-        submit(request, client, chat, message("chat_reaction", chat.share) { message in
+        let isAdded = request.name == "wired.chat.add_reaction"
+        submit(request, client, number, chat, RemoteChat.deed(isAdded ? "+" : "-", messageID, emoji), message("chat_reaction", chat.share) { message in
             message.addParameter(field: "wired.federation.person", value: client.userID)
             message.addParameter(field: "wired.chat.message.id", value: messageID)
             message.addParameter(field: "wired.chat.reaction.emoji", value: emoji)
-            message.addParameter(field: "wired.federation.added", value: request.name == "wired.chat.add_reaction")
+            message.addParameter(field: "wired.federation.added", value: isAdded)
         })
     }
 

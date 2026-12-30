@@ -66,4 +66,18 @@ extension WiredMigrations {
             t.uniqueKey(["fingerprint", "author"])
         }
     }
+
+    // v26: What the users of this server wrote on linked ones: the other server says who wrote what it
+    //      shows, and is not believed when it names somebody of here. Only a digest of the texts is kept.
+    static func v26(_ db: Database) throws {
+        try db.create(table: "federation_written") { t in
+            t.column("fingerprint", .text).notNull()
+            t.column("uuid", .text).notNull()
+            t.column("user_id", .integer).notNull()
+            t.column("nick", .text).notNull()
+            t.column("digests", .blob).notNull()
+            t.column("written_at", .real).notNull()
+            t.primaryKey(["fingerprint", "uuid"])
+        }
+    }
 }

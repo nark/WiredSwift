@@ -559,7 +559,10 @@ final class FederationIntegrationTests: SerializedIntegrationTestCase {
         // Those who look after the origin moderate what comes from elsewhere as the rest.
         try worker.ask("wired.board.edit_post", ["wired.board.post": uuid, "wired.board.text": "Moderated"])
         try eventually("the change is there") { try gardener.texts(thread).last == "Moderated" }
-        XCTAssertEqual(try gardener.posts(thread).first?.bool(forField: "wired.board.own_post"), true)
+        let moderated = try XCTUnwrap(gardener.posts(thread).first)
+        XCTAssertEqual(moderated.bool(forField: "wired.board.own_post"), true)
+        XCTAssertEqual(moderated.string(forField: "wired.user.nick"), "Inès")
+        XCTAssertEqual(moderated.string(forField: "wired.federation.author"), "The Workshop", "it is no longer what they wrote")
         XCTAssertEqual(try worker.ask("wired.board.search", ["wired.board.query": "Moderated"]).first?.string(forField: "wired.federation.author"), garden)
 
         try gardener.ask("wired.board.delete_post", ["wired.board.thread": thread, "wired.board.post": uuid])
