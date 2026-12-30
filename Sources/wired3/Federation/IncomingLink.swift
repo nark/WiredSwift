@@ -137,22 +137,23 @@ final class IncomingLink {
 
     /// Sends what `messages` returns when its turn comes. A server that does not read is not waited for.
     func tell(_ messages: @escaping () -> [P7Message]) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard untold < Self.maxWaiting else {
-            Logger.warning("Linked server \(server.name) does not read what it is sent: closing the connection")
-            return socket.abort()
+        LeafLock.checkNoneIsHeld()
+        let isDeaf = lock.withLock { () -> Bool in
+            guard untold < Self.maxWaiting else { return true }
+            untold += 1
+            writer.async {
+                for message in messages() where self.socket.connected { _ = self.socket.write(message) }
+                self.lock.withLock { self.untold -= 1 }
+            }
+            return false
         }
-        untold += 1
-        writer.async {
-            for message in messages() where self.socket.connected { _ = self.socket.write(message) }
-            self.lock.lock()
-            self.untold -= 1
-            self.lock.unlock()
-        }
+        guard isDeaf else { return }
+        Logger.warning("Linked server \(server.name) does not read what it is sent: closing the connection")
+        socket.abort()
     }
 
     func announce(_ announcement: Announcement) {
+        LeafLock.checkNoneIsHeld()
         lock.lock()
         defer { lock.unlock() }
         guard !waiting.contains(.all), !waiting.contains(announcement) else { return }

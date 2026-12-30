@@ -15,12 +15,13 @@ extension FederationController {
         let peer = server.fingerprints.identity
         work.sync {
             guard link(server.id)?.server.status == .active else { return }
+            let own = App?.chatsController?.chatIDs ?? []
             let isChanged = change { state -> Bool in
                 let known = state.chat.remote.filter { $0.value.peer == peer }
                 for (number, chat) in known where !offered.entries.contains(where: { $0.share == chat.share }) { state.chat.remove(number) }
                 for entry in offered.entries {
                     let number = state.chat.number(peer: peer, share: entry.share)
-                        ?? RemoteChat.number(peer: peer, share: entry.share) { state.chat.remote[$0] != nil || App?.chatsController?.chat(withID: $0) != nil }
+                        ?? RemoteChat.number(peer: peer, share: entry.share) { state.chat.remote[$0] != nil || own.contains($0) }
                     var chat = state.chat.remote[number] ?? RemoteChat(peer: peer, share: entry.share, name: entry.name, isWritable: entry.isWritable)
                     (chat.name, chat.isWritable) = (entry.name, entry.isWritable)
                     state.chat.remote[number] = chat
@@ -41,7 +42,7 @@ extension FederationController {
                 for client in chat.members {
                     let card = PersonCard(client)
                     state.chat.cards[client.userID] = card
-                    link.tell(entry(of: client, card, number, chat, link.seal))
+                    later { link.tell(self.entry(of: client, card, number, chat, link.seal)) }
                 }
             }
         }
@@ -342,7 +343,9 @@ extension FederationController {
             guard let current = state.chat.remote[number], current.member(id) == nil, current.joining[id] == nil else { return false }
             guard let link = Self.outgoing(current.peer, state) else { return nil }
             state.chat.remote[number]?.joining[id] = client
-            link.submit(entry(of: client, card, number, current, link.seal)) { self.joined(number, client, card, $0, message) }
+            later {
+                link.submit(self.entry(of: client, card, number, current, link.seal)) { self.joined(number, client, card, $0, message) }
+            }
             return true
         }
         guard let isAsked else { return replyAway(to: client, message) }
@@ -358,7 +361,7 @@ extension FederationController {
                 state.chat.cards[client.userID] = card
             } else {
                 // Without an answer, they may be there for the other server.
-                if answer == .lost, let chat = state.chat.remote[number] { Self.outgoing(chat.peer, state)?.tell(departure(of: client, chat)) }
+                if answer == .lost, let chat = state.chat.remote[number] { tellDeparture(of: client, chat, state) }
                 Self.emptyIfDeserted(number, &state)
             }
             return state.chat.remote[number]
@@ -394,8 +397,10 @@ extension FederationController {
         return message
     }
 
-    private func departure(of client: Client, _ chat: RemoteChat) -> P7Message {
-        message("chat_leave", chat.share) { $0.addParameter(field: "wired.federation.person", value: client.userID) }
+    /// Call in the change that takes them out.
+    private func tellDeparture(of client: Client, _ chat: RemoteChat, _ state: State) {
+        guard let link = Self.outgoing(chat.peer, state) else { return }
+        later { link.tell(self.message("chat_leave", chat.share) { $0.addParameter(field: "wired.federation.person", value: client.userID) }) }
     }
 
     /// Takes a user of this server out of a chat of another one.
@@ -407,7 +412,7 @@ extension FederationController {
             let isMember = chat.member(id) != nil
             state.chat.remote[number]?.members.removeAll { $0.userID == id }
             // In the order of what happens here: somebody may be entering at the same moment.
-            if isJoining || isMember { Self.outgoing(chat.peer, state)?.tell(departure(of: client, chat)) }
+            if isJoining || isMember { tellDeparture(of: client, chat, state) }
             Self.emptyIfDeserted(number, &state)
             return isMember
         }
@@ -467,11 +472,13 @@ extension FederationController {
     func typingChanged(_ isTyping: Bool, by id: UInt32, inChat number: UInt32) {
         showTyping(isTyping, by: id, inChat: number)
         change { state in
-            guard let chat = state.chat.remote[number], chat.member(id) != nil else { return }
-            Self.outgoing(chat.peer, state)?.tell(message("chat_typing", chat.share) { message in
-                message.addParameter(field: "wired.federation.person", value: id)
-                message.addParameter(field: "wired.chat.typing", value: isTyping)
-            })
+            guard let chat = state.chat.remote[number], chat.member(id) != nil, let link = Self.outgoing(chat.peer, state) else { return }
+            later {
+                link.tell(self.message("chat_typing", chat.share) { message in
+                    message.addParameter(field: "wired.federation.person", value: id)
+                    message.addParameter(field: "wired.chat.typing", value: isTyping)
+                })
+            }
         }
     }
 

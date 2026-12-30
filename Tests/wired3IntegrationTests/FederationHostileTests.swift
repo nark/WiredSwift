@@ -4,85 +4,8 @@ import XCTest
 import WiredSwift
 @testable import wired3Lib
 
-/// A linked server that does what no honest one would. The test plays its part, with the identity and
-/// the secret of a link that exists.
-final class FederationHostileTests: SerializedIntegrationTestCase {
-    private final class Secret: SocketPasswordDelegate {
-        let verifier: String
-        init(_ verifier: String) { self.verifier = verifier }
-        func passwordForUsername(username: String) -> String? { verifier }
-        func passwordSaltForUsername(username: String) -> String? { nil }
-        func isLegacyUser(username: String) -> Bool { false }
-    }
-
-    private var garden: IntegrationServerRuntime!
-    private var gardener: TestClient!
-    private var listener: Socket!
-    private var identity: ServerIdentity!
-    private var server: LinkedServer!
-    private let branch = "Shared by Hostile"
-
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        FederationTiming.current = FederationTiming(connect: 3, reply: 5, linking: 20, firstRetry: 0.2, longestRetry: 0.5, refusedRetry: 3600,
-                                                    ping: 1, silence: 5, grace: 0.3, thread: 1)
-        garden = try IntegrationServerRuntime()
-        try garden.start()
-        garden.ensurePrivilegedUser(username: "gardener", password: "secret")
-        gardener = try TestClient(port: garden.port, username: "gardener", password: "secret")
-        let folder = garden.rootURL.appendingPathComponent("hostile")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        identity = try XCTUnwrap(ServerIdentity(workingDirectory: folder.path))
-        listener = try Socket.tcpListening(port: 0, address: "127.0.0.1")
-        server = LinkedServer(id: UUID().uuidString.lowercased(), secret: Data(repeating: 9, count: 32), name: "Hostile",
-                              address: try XCTUnwrap(ServerAddress(host: "127.0.0.1", port: Int(listener.port()))),
-                              fingerprints: try XCTUnwrap(identity.fingerprints), shown: true, branch: LinkedServer.Branch(name: branch))
-        let federation = try XCTUnwrap(App.federationController)
-        XCTAssertTrue(try federation.store.add(server))
-        federation.change { $0.links[server.id] = FederationController.Link(server: server) }
-    }
-
-    override func tearDownWithError() throws {
-        gardener?.close()
-        listener?.shutdown()
-        listener?.close()
-        try garden?.stop(cleanup: true)
-        FederationTiming.current = FederationTiming()
-        try super.tearDownWithError()
-    }
-
-    /// Lets the server connect to the hostile one, and answers its hello.
-    private func acceptConnection() throws -> P7Socket {
-        App.federationController.connect(server.id)
-        let socket = P7Socket(socket: try listener.accept(), spec: App.spec)
-        let secret = Secret(server.password.sha256())
-        socket.passwordProvider = secret
-        socket.identityProvider = identity
-        try socket.accept(compression: .ALL, cipher: .SECURE_ONLY, checksum: .SECURE_ONLY)
-        XCTAssertEqual(try socket.readMessage(timeout: 5, enforceDeadline: true).name, "wired.federation.hello")
-        XCTAssertTrue(socket.write(P7Message(withName: "wired.okay", spec: App.spec)))
-        withExtendedLifetime(secret) {}
-        return socket
-    }
-
-    private func message(_ name: String, _ fields: [String: Any] = [:]) -> P7Message {
-        let message = P7Message(withName: name, spec: App.spec)
-        for (field, value) in fields { message.addParameter(field: field, value: value) }
-        return message
-    }
-
-    private func header(_ name: String = "wired.federation.thread_headers", uuid: String = UUID().uuidString, board: String = "Board") -> P7Message {
-        let message = message(name)
-        ThreadHeader(uuid: uuid, board: board, subject: "Subject", nick: "Mallory", postDate: Date(), replies: 0, emojis: "").write(to: message, board: board)
-        return message
-    }
-
-    private func announce(_ threads: [String], on socket: P7Socket) {
-        _ = socket.write(message("wired.federation.shares", ["wired.federation.share_ids": [UUID().uuidString], "wired.federation.share_paths": ["Board"]]))
-        threads.forEach { _ = socket.write(header(uuid: $0)) }
-        _ = socket.write(message("wired.federation.thread_headers.done"))
-    }
-
+/// A linked server that does what no honest one would.
+final class FederationHostileTests: HostileServerTestCase {
     func testServerFromBeforeLinksIsRecognised() throws {
         let path = try olderSpecification("3.5", without: ["3.6"], in: garden.rootURL)
         let finished = expectation(description: "the older server is done")
@@ -674,17 +597,5 @@ final class FederationHostileTests: SerializedIntegrationTestCase {
         XCTAssertEqual(last.uint32(forField: "wired.user.id"), mallory)
         XCTAssertNil(last.string(forField: "wired.chat.message.id"))
         XCTAssertEqual(gardener.heard.compactMap(\.name), [])
-    }
-
-    private func connect() throws -> P7Socket {
-        let own = try XCTUnwrap(App.serverController.serverIdentity?.fingerprints)
-        let socket = try LinkConnection.open(XCTUnwrap(ServerAddress("127.0.0.1:\(garden.port)")), as: .peer(server.id), password: server.password,
-                                             expecting: own, spec: App.spec)
-        let statement = try XCTUnwrap(LinkStatement(.hello, from: server.fingerprints, to: own, session: socket, details: [server.id]))
-        let hello = message("wired.federation.hello")
-        hello.add(try XCTUnwrap(identity.linkProof(for: statement)))
-        XCTAssertTrue(socket.write(hello))
-        XCTAssertEqual(try socket.readMessage(timeout: 5, enforceDeadline: true).name, "wired.okay")
-        return socket
     }
 }

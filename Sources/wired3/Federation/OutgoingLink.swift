@@ -54,11 +54,12 @@ final class OutgoingLink {
     private var untold = 0
     private static let maxUntold = 1000
     /// Reads the identifiers given to the users of this server.
-    private(set) lazy var seal = controller.identity.map { AuthorSeal(identity: $0, peer: server.fingerprints.identity) }
+    let seal: AuthorSeal?
 
     init(server: LinkedServer, controller: FederationController) {
         self.server = server
         self.controller = controller
+        seal = controller.identity.map { AuthorSeal(identity: $0, peer: server.fingerprints.identity) }
     }
 
     func start() {
@@ -70,6 +71,7 @@ final class OutgoingLink {
 
     /// Ends the connection, for good.
     func stop(saying goodbye: Bool = false) {
+        LeafLock.checkNoneIsHeld()
         condition.lock()
         isStopped = true
         let socket = isOpen ? self.socket : nil
@@ -286,6 +288,7 @@ final class OutgoingLink {
 
     /// Sends what a user wrote. `completion` is called once, on another thread, soon when the other server is away.
     func submit(_ message: P7Message, completion: @escaping (Answer) -> Void) {
+        LeafLock.checkNoneIsHeld()
         condition.lock()
         guard isOpen, let socket else {
             condition.unlock()
@@ -307,20 +310,20 @@ final class OutgoingLink {
     /// Sends something that needs no answer, unless the other server is away. A server that does not read is
     /// not waited for.
     func tell(_ message: P7Message) {
-        condition.lock()
-        defer { condition.unlock() }
-        guard isOpen, let socket else { return }
-        guard untold < Self.maxUntold else {
-            Logger.warning("Linked server \(server.name) does not read what it is sent: closing the connection")
-            return socket.abort()
+        LeafLock.checkNoneIsHeld()
+        let (socket, isDeaf) = condition.withLock { () -> (P7Socket?, Bool) in
+            guard isOpen, let socket = self.socket else { return (nil, false) }
+            guard untold < Self.maxUntold else { return (socket, true) }
+            untold += 1
+            writer.async {
+                _ = socket.write(message)
+                self.condition.withLock { self.untold -= 1 }
+            }
+            return (socket, false)
         }
-        untold += 1
-        writer.async {
-            _ = socket.write(message)
-            self.condition.lock()
-            self.untold -= 1
-            self.condition.unlock()
-        }
+        guard isDeaf else { return }
+        Logger.warning("Linked server \(server.name) does not read what it is sent: closing the connection")
+        socket?.abort()
     }
 
     private func takeSubmission(_ id: UInt32) -> ((Answer) -> Void)? {

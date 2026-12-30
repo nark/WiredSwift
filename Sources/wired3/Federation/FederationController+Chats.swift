@@ -114,10 +114,13 @@ extension FederationController {
             state.chat.cards[id] = card
             let chats = state.chat.remote.filter { $0.value.member(id) != nil }
             for chat in chats.values {
-                Self.outgoing(chat.peer, state)?.tell(self.message("chat_user_changed", chat.share) { message in
-                    message.addParameter(field: "wired.federation.person", value: id)
-                    card.write(to: message, icon: withIcon ? client.icon ?? Data() : nil)
-                })
+                guard let link = Self.outgoing(chat.peer, state) else { continue }
+                later {
+                    link.tell(self.message("chat_user_changed", chat.share) { message in
+                        message.addParameter(field: "wired.federation.person", value: id)
+                        card.write(to: message, icon: withIcon ? client.icon ?? Data() : nil)
+                    })
+                }
             }
             return chats
         }

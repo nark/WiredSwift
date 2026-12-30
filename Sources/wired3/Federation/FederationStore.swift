@@ -100,7 +100,10 @@ final class FederationStore {
     static let memory: TimeInterval = 30 * 86400
 
     private let database: DatabaseController
-    var queue: DatabaseQueue { database.dbQueue }
+    var queue: DatabaseQueue {
+        LeafLock.checkNoneIsHeld()
+        return database.dbQueue
+    }
 
     init(database: DatabaseController) {
         self.database = database

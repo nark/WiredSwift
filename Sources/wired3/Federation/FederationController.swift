@@ -63,8 +63,10 @@ final class FederationController {
     /// Accepting an invitation takes time, and one at a time is enough.
     let acceptance = DispatchQueue(label: "fr.read-write.wired3.federation-acceptance")
 
-    private let lock = NSLock()
+    /// Protects `state`. See `LeafLock` for what may be done with it.
+    private let lock = LeafLock()
     private var state = State()
+    private let courier = DispatchQueue(label: "fr.read-write.wired3.federation-courier")
     /// Held from the reading of the boards to the writing of `State.sharedWith`.
     let sharedWithLock = NSLock()
 
@@ -75,17 +77,17 @@ final class FederationController {
     }
 
     func read<T>(_ body: (State) -> T) -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        return body(state)
+        lock { body(state) }
     }
 
     @discardableResult
     func change<T>(_ body: (inout State) -> T) -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        return body(&state)
+        lock { body(&state) }
     }
+
+    /// Does something after the change in which this is called, in the order of the changes: a linked server
+    /// that is told that somebody comes, then leaves, must not hear it the other way round.
+    func later(_ action: @escaping () -> Void) { courier.async(execute: action) }
 
     // MARK: - Life
 

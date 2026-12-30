@@ -33,7 +33,7 @@ public class Chat: FetchableRecord, PersistableRecord {
     private var clients: [UInt32: Client] = [:]
     /// Who is there, in the order they arrived: that is how people are listed.
     private var arrivals: [UInt32] = []
-    private var clientsLock: Lock = Lock()
+    private let clientsLock = LeafLock()
 
     // MARK: - FetchableRecord
     /// Initialises a `Chat` from a GRDB database row.
@@ -108,25 +108,23 @@ public class Chat: FetchableRecord, PersistableRecord {
     /// - Parameter userID: The server-assigned numeric user identifier.
     /// - Returns: The matching `Client`, or `nil`.
     public func client(withID userID: UInt32) -> Client? {
-        clientsLock.concurrentlyRead { self.clients[userID] }
+        clientsLock { self.clients[userID] }
     }
 
     /// Iterates over all clients currently in the room, calling `body` for each.
     ///
-    /// The iteration is performed under a shared (concurrent-read) lock.
+    /// The lock is not held meanwhile: `body` may send, or ask who is there. Somebody may have left since.
     ///
     /// - Parameter body: A closure called once per connected `Client`.
     public func withClients(_ body: (Client) -> Void) {
-        clientsLock.concurrentlyRead {
-            for userID in arrivals { if let client = clients[userID] { body(client) } }
-        }
+        clientsLock { arrivals.compactMap { clients[$0] } }.forEach(body)
     }
 
     /// Adds a client to this chat room's in-memory participant list.
     ///
     /// - Parameter client: The `Client` joining the room.
     public func addClient(_ client: Client) {
-        clientsLock.exclusivelyWrite {
+        clientsLock {
             if self.clients.updateValue(client, forKey: client.userID) == nil { self.arrivals.append(client.userID) }
         }
     }
@@ -135,7 +133,7 @@ public class Chat: FetchableRecord, PersistableRecord {
     ///
     /// - Parameter userID: The server-assigned numeric identifier of the client to remove.
     public func removeClient(_ userID: UInt32) {
-        clientsLock.exclusivelyWrite {
+        clientsLock {
             self.clients[userID] = nil
             self.arrivals.removeAll { $0 == userID }
         }
@@ -149,13 +147,13 @@ public class Chat: FetchableRecord, PersistableRecord {
 /// stored in the database.
 public class PrivateChat: Chat {
     private var invitedClients: [Client] = []
-    private var invitedClientsLock: Lock = Lock()
+    private let invitedClientsLock = LeafLock()
 
     /// Records an outstanding invitation for the given client.
     ///
     /// - Parameter client: The `Client` being invited to the private chat.
     public func addInvitation(client: Client) {
-        invitedClientsLock.exclusivelyWrite {
+        invitedClientsLock {
             self.invitedClients.append(client)
         }
     }
@@ -164,7 +162,7 @@ public class PrivateChat: Chat {
     ///
     /// - Parameter client: The `Client` whose invitation should be revoked.
     public func removeInvitation(client: Client) {
-        invitedClientsLock.exclusivelyWrite {
+        invitedClientsLock {
             self.invitedClients.removeAll { (c) -> Bool in
                 c.userID == client.userID
             }
@@ -176,7 +174,7 @@ public class PrivateChat: Chat {
     /// - Parameter client: The `Client` to check.
     /// - Returns: `true` if the client has been invited and the invitation has not been removed.
     public func isInvited(client: Client) -> Bool {
-        invitedClientsLock.concurrentlyRead {
+        invitedClientsLock {
             return self.invitedClients.contains(where: { $0.userID == client.userID })
         }
     }

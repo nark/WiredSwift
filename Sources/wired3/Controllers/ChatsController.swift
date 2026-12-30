@@ -24,20 +24,14 @@ extension ChatsController {
     }
 
     func add(chat: Chat) {
-        self.chatsLock.exclusivelyWrite {
-            if let existing = self.chats[chat.chatID] {
-                Logger.error("Replacing existing chat with duplicate ID: existing={\(self.describe(chat: existing))} incoming={\(self.describe(chat: chat))}")
-            }
-
-            self.publicChats.removeAll { $0.chatID == chat.chatID }
-            self.privateChats.removeAll { $0.chatID == chat.chatID }
-            self.chats[chat.chatID] = chat
-
-            if let privateChat = chat as? PrivateChat {
-                self.privateChats.append(privateChat)
-            } else {
-                self.publicChats.append(chat)
-            }
+        let existing = self.chatsLock { () -> Chat? in
+            allPublicChats.removeAll { $0.chatID == chat.chatID }
+            allPrivateChats.removeAll { $0.chatID == chat.chatID }
+            if chat is PrivateChat { allPrivateChats.append(chat) } else { allPublicChats.append(chat) }
+            return chats.updateValue(chat, forKey: chat.chatID)
+        }
+        if let existing {
+            Logger.error("Replacing existing chat with duplicate ID: existing={\(describe(chat: existing))} incoming={\(describe(chat: chat))}")
         }
     }
 
@@ -47,31 +41,20 @@ extension ChatsController {
             self._chatReactionStores.removeValue(forKey: chat.chatID)
         }
 
-        self.chatsLock.exclusivelyWrite {
-            self.chats[chat.chatID] = nil
-
-            if let privateChat = chat as? PrivateChat {
-                if let i = self.privateChats.firstIndex(where: { (inchat) -> Bool in privateChat.chatID == inchat.chatID }) {
-                    self.privateChats.remove(at: i)
-                }
-            } else {
-                if let i = self.publicChats.firstIndex(where: { (inchat) -> Bool in chat.chatID == inchat.chatID }) {
-                   self.publicChats.remove(at: i)
-               }
-            }
+        self.chatsLock {
+            chats[chat.chatID] = nil
+            allPublicChats.removeAll { $0.chatID == chat.chatID }
+            allPrivateChats.removeAll { $0.chatID == chat.chatID }
         }
     }
 
     func chat(withID chatID: UInt32) -> Chat? {
-        return self.chatsLock.concurrentlyRead {
-            self.chats[chatID]
-        }
+        self.chatsLock { chats[chatID] }
     }
 
     // SECURITY (FINDING_C_009): Protect lastChatID increment with lock to prevent duplicate IDs
     func nextChatID() -> UInt32 {
-        var newID: UInt32 = 0
-        self.chatsLock.exclusivelyWrite {
+        let newID = self.chatsLock { () -> UInt32? in
             var candidate = self.lastChatID
 
             while candidate < UInt32.max {
@@ -79,14 +62,13 @@ extension ChatsController {
 
                 if self.chats[candidate] == nil {
                     self.lastChatID = candidate
-                    newID = candidate
-                    return
+                    return candidate
                 }
             }
-
-            Logger.fatal("Exhausted chat ID space while allocating a new chat ID")
+            return nil
         }
-        return newID
+        if newID == nil { Logger.fatal("Exhausted chat ID space while allocating a new chat ID") }
+        return newID ?? 0
     }
 
     func receiveChat(string: String, _ client: Client, _ message: P7Message, isSay: Bool) {
@@ -288,9 +270,14 @@ extension ChatsController {
 /// background timer that expires stale typing states.
 public class ChatsController: TableController {
     var chats: [UInt32: Chat] = [:]
-    var publicChats: [Chat] = []
-    var privateChats: [Chat] = []
-    var chatsLock: Lock = Lock()
+    var allPublicChats: [Chat] = []
+    var allPrivateChats: [Chat] = []
+    /// Protects the three above.
+    let chatsLock = LeafLock()
+    var chatIDs: Set<UInt32> { chatsLock { Set(chats.keys) } }
+    /// As they are now.
+    var publicChats: [Chat] { chatsLock { allPublicChats } }
+    var privateChats: [Chat] { chatsLock { allPrivateChats } }
     var publicChat: Chat!
 
     private var lastChatID: UInt32 = 1
@@ -333,17 +320,14 @@ public class ChatsController: TableController {
     ///   - client: The requesting client.
     public func getChats(message: P7Message, client: Client) {
         let federation = App.federationController.flatMap { FederationController.knowsSharedChats(client) ? $0 : nil }
-        self.chatsLock.concurrentlyRead {
-            for (chat) in self.publicChats {
-                let response = P7Message(withName: "wired.chat.chat_list", spec: client.socket.spec)
-                response.addParameter(field: "wired.chat.id", value: chat.chatID)
-                response.addParameter(field: "wired.chat.name", value: chat.name)
-                if let servers = federation?.servers(readingChat: chat.chatID), !servers.isEmpty {
-                    response.addParameter(field: "wired.federation.shared_with", value: servers)
-                }
-                App.serverController.reply(client: client, reply: response, message: message)
-
+        for chat in publicChats {
+            let response = P7Message(withName: "wired.chat.chat_list", spec: client.socket.spec)
+            response.addParameter(field: "wired.chat.id", value: chat.chatID)
+            response.addParameter(field: "wired.chat.name", value: chat.name)
+            if let servers = federation?.servers(readingChat: chat.chatID), !servers.isEmpty {
+                response.addParameter(field: "wired.federation.shared_with", value: servers)
             }
+            App.serverController.reply(client: client, reply: response, message: message)
         }
 
         App.federationController?.sendChats(to: client, answering: message)
@@ -477,9 +461,9 @@ public class ChatsController: TableController {
         }
 
         // SECURITY (FINDING_C_008): Enforce per-user private chat limit
-        let userPrivateChatCount = self.chatsLock.concurrentlyRead {
-            self.privateChats.filter { $0.client(withID: client.userID) != nil || ($0 as? PrivateChat)?.isInvited(client: client) == true }.count
-        }
+        let userPrivateChatCount = privateChats.filter {
+            $0.client(withID: client.userID) != nil || ($0 as? PrivateChat)?.isInvited(client: client) == true
+        }.count
         if userPrivateChatCount >= Self.maxPrivateChatsPerUser {
             Logger.warning("User \(client.userID) exceeded private chat limit (\(Self.maxPrivateChatsPerUser))")
             App.serverController.replyError(client: client, error: "wired.error.internal_error", message: message)
@@ -689,7 +673,7 @@ public class ChatsController: TableController {
         chatMessageTimestamps[client.userID] = nil
         chatRateLock.unlock()
         App?.federationController?.userLeft(client)
-        let snapshot = self.chatsLock.concurrentlyRead { self.chats }
+        let snapshot = self.chatsLock { self.chats }
         for (chatID, chat) in snapshot {
             if let c = chat.client(withID: client.userID) {
                 removeUser(chatID: chatID, client: c, broadcastLeave: broadcastLeaves)
@@ -712,7 +696,7 @@ public class ChatsController: TableController {
     }
 
     /// Number of private chats in memory, for tests.
-    var privateChatCount: Int { chatsLock.concurrentlyRead { self.privateChats.count } }
+    var privateChatCount: Int { privateChats.count }
 
     /// Number of sessions with a chat rate-limit history, for tests.
     var trackedChatRateSessions: Int {
@@ -915,9 +899,7 @@ public class ChatsController: TableController {
     /// - Parameter userID: The session user ID to search for.
     /// - Returns: All `Chat` instances the user is currently a member of.
     public func chats(containingUserID userID: UInt32) -> [Chat] {
-        self.chatsLock.concurrentlyRead {
-            self.chats.values.filter { $0.client(withID: userID) != nil }
-        }
+        self.chatsLock { Array(self.chats.values) }.filter { $0.client(withID: userID) != nil }
     }
 
     /// Handles `wired.chat.kick_user` — forcibly removes a user from a chat room.
@@ -1002,10 +984,10 @@ public class ChatsController: TableController {
     /// Duplicate chat IDs (data corruption) are detected and repaired by assigning
     /// a new unique ID and updating the database row.
     public func loadChats() {
-        self.chatsLock.exclusivelyWrite {
+        self.chatsLock {
             self.chats.removeAll()
-            self.publicChats.removeAll()
-            self.privateChats.removeAll()
+            self.allPublicChats.removeAll()
+            self.allPrivateChats.removeAll()
             self.lastChatID = 1
         }
         self.publicChat = nil
@@ -1041,7 +1023,7 @@ public class ChatsController: TableController {
             seenChatIDs.insert(chat.chatID)
             self.add(chat: chat)
             if chat.chatID == 1 { self.publicChat = chat }
-            self.lastChatID = max(self.lastChatID, chat.chatID)
+            self.chatsLock { self.lastChatID = max(self.lastChatID, chat.chatID) }
         }
 
     }

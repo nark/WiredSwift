@@ -93,6 +93,7 @@ public class Client {
 
     /// Queues `message`. Returns `false` if the client is gone or busy with a transfer.
     func send(_ message: P7Message) -> Bool {
+        LeafLock.checkNoneIsHeld()
         guard transfer == nil, !mustClose, socket.connected else { return false }
 
         pendingLock.lock()
