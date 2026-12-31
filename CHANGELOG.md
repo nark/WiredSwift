@@ -2,6 +2,155 @@
 
 All notable changes to WiredSwift are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+## [3.0-beta.32+59] — 2026-12-31
+
+### Bug Fixes
+- Nobody puts an account in a group that has rights they do not have ([`8028016`](https://github.com/nark/WiredSwift/commit/802801623d9d7f486f1658fd3dba8e2fdd57f2f8))
+
+- A thread with very many reactions still opens on linked servers ([`c3ed46f`](https://github.com/nark/WiredSwift/commit/c3ed46fe43805352964684fb211014b381f9823e))
+
+- What a linked server sends has a bound, and takes no identifier, name nor invitation of another ([`8722db1`](https://github.com/nark/WiredSwift/commit/8722db1ea9ba98b5176dbdbe417c90969c9d03d3))
+
+- Who edits accounts may have somebody keep their nick, and Wired 2.5 gives this right to nobody ([`9b22f6d`](https://github.com/nark/WiredSwift/commit/9b22f6d3067a0a121348037ed5889d0278dc1a88))
+
+- Everybody has a nick, and the right not to change it is applied ([`2c3637f`](https://github.com/nark/WiredSwift/commit/2c3637f67fd0f5fed66306ef87e6b5478534fb4b))
+
+- The login of a user without a nick does not go to linked servers ([`0a0ad93`](https://github.com/nark/WiredSwift/commit/0a0ad9384055341b49e0c78e53b77dfed6222fb5))
+
+- An older version of a text is not the word of its author any more ([`fe60d69`](https://github.com/nark/WiredSwift/commit/fe60d69ce34e05ddfe2bbe7ed316a4c2485c76ab))
+
+- Two changes of rights in a row leave a user with the right chats ([`3850a18`](https://github.com/nark/WiredSwift/commit/3850a186136d8c065e0e2b7b7cad65cfc7248295))
+
+- Bounds for each user of a link and each invitation, and links undone whole ([`f66cea2`](https://github.com/nark/WiredSwift/commit/f66cea257a26ed2d53e4dc6613b1df79bb573977))
+
+- Who may not see a shared chat any more, or is banned, is not in it ([`0103a3a`](https://github.com/nark/WiredSwift/commit/0103a3a542627a50b1f0bb04e49f4ecafe32cb84))
+
+- A board that takes the path of a shared one inherits no share ([`e89766f`](https://github.com/nark/WiredSwift/commit/e89766f638ab5c678a551534e344e7c7bfbae5af))
+
+- The server does not start when the tables of the boards cannot be updated ([`d58bb10`](https://github.com/nark/WiredSwift/commit/d58bb10736187f4665f36d9f5ddbcf851a01fd9e))
+
+- A linked server leaves half of the downloads to the users ([`eb0003f`](https://github.com/nark/WiredSwift/commit/eb0003f2a2f4456ea479cd8a16b9fc713fe3a331))
+
+- A write ends at its limit even when the peer reads nothing ([`6396f95`](https://github.com/nark/WiredSwift/commit/6396f951d912f460190f40008182a3f26fedb2fd))
+
+- A linked server cannot take the threads of one linked before it ([`3d32e98`](https://github.com/nark/WiredSwift/commit/3d32e984b18685494946eb29d7acfeb486fb7119))
+
+- A linked server that does not read keeps no user waiting ([`d66035d`](https://github.com/nark/WiredSwift/commit/d66035d561c5791a0e6bde2ac338f98ad84e45c5))
+
+- Another server cannot put words in the mouths of the users of this one ([`3ac99f5`](https://github.com/nark/WiredSwift/commit/3ac99f534c5c3892f90b8d10ff67e1bc7fef7a44)) ⚠️ **BREAKING**
+
+- A linked server cannot send the clients more than they can read ([`e08a4a7`](https://github.com/nark/WiredSwift/commit/e08a4a76acdeb03224e14dd808e594c0de5a7240))
+
+- The locks of the chats and of the links are never held while something else is done ([`81b04ab`](https://github.com/nark/WiredSwift/commit/81b04ab263d986569e36859fde50b7b067168a63))
+
+- Shared folders compare paths by their bytes, as the system does ([`18c3fc7`](https://github.com/nark/WiredSwift/commit/18c3fc7156227e195325f41d42bd20300cc6519d))
+
+- Nothing is said to a client in the middle of a relayed file; test(p7): shared folders and older clients ([`409b706`](https://github.com/nark/WiredSwift/commit/409b7065676a370e8aeefe36d910b9f8b12d9c23))
+
+- A link comes back by itself with the identity it was made with ([`e9b5e7d`](https://github.com/nark/WiredSwift/commit/e9b5e7d882cee52d7938cd632cd22595f9c3ea26))
+
+- A board made private is no longer shared ([`9594257`](https://github.com/nark/WiredSwift/commit/9594257b7a828009bf1ff74e2e783da9b21fbd65))
+
+- The branch of a linked server never covers a board of this one ([`0ef96a4`](https://github.com/nark/WiredSwift/commit/0ef96a401713ffcb59cd1ef8e2bc45cc95519e46))
+
+- Exported key of a session compiles on Linux ([`20d48be`](https://github.com/nark/WiredSwift/commit/20d48be0f707c344b1033659ec0e03a2b94e3087))
+
+
+### Documentation
+- Notes of beta 32 ([`5aea3a8`](https://github.com/nark/WiredSwift/commit/5aea3a8fa07ac012d68ca5115d7a3769437c6a81))
+
+
+### Features
+- What a new linked server shares is shown at once on both sides ([`695329e`](https://github.com/nark/WiredSwift/commit/695329e7a65abf5f110e9756df1c9ca413686c73))
+
+- Users see which folders linked servers can read ([`f1362dd`](https://github.com/nark/WiredSwift/commit/f1362ddbaff9785faf6f037ea19f7469697cc805))
+
+- Users of linked servers talk in shared public chats ([`ac2aa3a`](https://github.com/nark/WiredSwift/commit/ac2aa3a28846c67cede1086e0a5f2e79e5629765))
+
+- Public chats shared between linked servers ([`3eb403e`](https://github.com/nark/WiredSwift/commit/3eb403e22abc7199049ed845a773462daa715d15))
+
+- Users write in the boards shared by a linked server ([`5ed054f`](https://github.com/nark/WiredSwift/commit/5ed054f6568dabcc152fbc0f8dfb3e096ecd449d))
+
+- Users write in the boards shared by a linked server ([`d87be81`](https://github.com/nark/WiredSwift/commit/d87be8198437b27a0efd5c96cecee0ad4702ee0a))
+
+- Hiding and reporting know the people of linked servers ([`68914a2`](https://github.com/nark/WiredSwift/commit/68914a2662918d58ebc2119125e2986940f010ec))
+
+- People can be reported to those who may ban, and hidden on one's own device ([`c12a27e`](https://github.com/nark/WiredSwift/commit/c12a27e1a75c7175b04fcb118e1c399be36d3e6c))
+
+- Folders shared with linked servers, listed and downloaded through them ([`832b70c`](https://github.com/nark/WiredSwift/commit/832b70cea3d8f71381914e29d665523dd8f04159))
+
+- Folders shared between linked servers ([`9b6a2f2`](https://github.com/nark/WiredSwift/commit/9b6a2f2aebafa3ad9e0342b9f32396732d18b72a))
+
+- Users see which boards linked servers can read ([`1def7dd`](https://github.com/nark/WiredSwift/commit/1def7dd54fdad723852f0674fa200ef2be324046))
+
+- Boards say which linked servers can read them ([`97636b1`](https://github.com/nark/WiredSwift/commit/97636b1a86db98489d5dd718d8f46fda80630342))
+
+- Files attached to shared posts are named in the text ([`c0e9222`](https://github.com/nark/WiredSwift/commit/c0e9222bd6a20a193a4e217f16696906088227e3))
+
+- The list of links names the boards shared each way ([`fedb855`](https://github.com/nark/WiredSwift/commit/fedb855c26634f72b755b33f178b7461b3cdac5c))
+
+- Search Everywhere, ⇧⌘F on the Mac and Ctrl+Shift+F on Windows ([`a3e0c46`](https://github.com/nark/WiredSwift/commit/a3e0c4663a7ffc3d5ce7ef20763dd98c4605d575))
+
+- Link two servers and read shared boards ([`8d99fb9`](https://github.com/nark/WiredSwift/commit/8d99fb96425656f11a320bd8780a3e1e0c1b186c))
+
+- Tables of the links between servers ([`b2de258`](https://github.com/nark/WiredSwift/commit/b2de25866beed1a7ca38de6f92f4f2e8dc5506a2))
+
+- What happens to the links between servers ([`1badc61`](https://github.com/nark/WiredSwift/commit/1badc619ad32116f85eb5564bc5f9bc82f6d47d1))
+
+- Invitations, session export and proof of identity between servers ([`9fb5b65`](https://github.com/nark/WiredSwift/commit/9fb5b65f8d86cab2fad3a4ea5522f186df8472b4))
+
+- Wired 3.6, the messages of links between servers ([`385caa3`](https://github.com/nark/WiredSwift/commit/385caa34c1e18b1e1d768860a0924e0ab43040d4))
+
+
+### Other
+- Users see which folders linked servers can read ([`2a7278a`](https://github.com/nark/WiredSwift/commit/2a7278a12700c0b26bb433b73ae462058e4a0628))
+
+- Shared public chats, with the shared folders ([`8a96fa1`](https://github.com/nark/WiredSwift/commit/8a96fa172ce76d19a7e543ecf8ce3e1e3d4b9f0d))
+
+- Writing in shared boards, hiding and reporting, with the shared folders ([`f27937e`](https://github.com/nark/WiredSwift/commit/f27937ebe27ed43d154dcfc5cad3cacb3d889216))
+
+- « Nouveau fil… », the word of the boards everywhere ([`a3f1288`](https://github.com/nark/WiredSwift/commit/a3f128839029118c65eea91ddbaeb3995084112e))
+
+
+### Performance
+- The list of threads reads all their reactions at once ([`87b7ebb`](https://github.com/nark/WiredSwift/commit/87b7ebb6e2cff7fd09a1dce08caebde22ae1232a))
+
+
+### Refactoring
+- Split what the links made too long ([`a9a9ee3`](https://github.com/nark/WiredSwift/commit/a9a9ee36d66bd56c5d6c46c61c7ac6082bcf6cd8))
+
+
+### Testing
+- What never leaves is looked for in all that was seen ([`b4153d1`](https://github.com/nark/WiredSwift/commit/b4153d11a118ab078a259f003f0b622cf5d8146d))
+
+- The stress test tells a user whose answers are late from one who hears nothing ([`b76b87b`](https://github.com/nark/WiredSwift/commit/b76b87beb81839a340107b015be727c078ac1c62))
+
+- The stress test does not take a busy machine for a freeze ([`33ebcc6`](https://github.com/nark/WiredSwift/commit/33ebcc6f5e2295d2dca692924879e535495c2296))
+
+- A test of the login failures stands on its own ([`01cda24`](https://github.com/nark/WiredSwift/commit/01cda24cc3082a5fe28223b2713282f99e9071df))
+
+- The stand-in has the calls that uploads use ([`dcc8f48`](https://github.com/nark/WiredSwift/commit/dcc8f480ca3300c174345d13b494a84b70eb59f7))
+
+- Shared public chats ([`50486a0`](https://github.com/nark/WiredSwift/commit/50486a060266fc65533f45228e384dbf31e626ea))
+
+- A database from before folders were shared ([`7042a78`](https://github.com/nark/WiredSwift/commit/7042a78da5318b1f3c7299f1fd1c79239c52b0e2))
+
+- Writing in shared boards ([`6972979`](https://github.com/nark/WiredSwift/commit/6972979f4604c64827c3919464f972c3867c717d))
+
+- Shared folders, and a linked server that lies about them ([`b253f28`](https://github.com/nark/WiredSwift/commit/b253f28e0dcc4effcf77808954faa5226b0d9444))
+
+- Boards that are read elsewhere ([`66f75d3`](https://github.com/nark/WiredSwift/commit/66f75d34bd2a30995fe9a975cba48a31245a32ba))
+
+- Private boards, identities that change, names of files ([`9604c5c`](https://github.com/nark/WiredSwift/commit/9604c5c4948495f92c75b3d04e4c18d71e153aea))
+
+- A server that does not stop fails the test instead of holding it ([`e324270`](https://github.com/nark/WiredSwift/commit/e32427067193e409c58295c89b126d59eb50026d))
+
+- No warnings, on Linux either ([`e99ea97`](https://github.com/nark/WiredSwift/commit/e99ea97be03b08bcb839df0b3772709258f4f402))
+
+- Codes, proofs, limits, database and a hostile server ([`46cc4fa`](https://github.com/nark/WiredSwift/commit/46cc4fadb878fbf0cd77184e35daeabc58d095c1))
+
+- Two linked servers, one in a process of its own ([`cec7b70`](https://github.com/nark/WiredSwift/commit/cec7b70591036032e4f94a7d62b29c1bc172c3b6))
+
 ## [3.0-beta.31+58] — 2026-12-29
 
 ### Bug Fixes
